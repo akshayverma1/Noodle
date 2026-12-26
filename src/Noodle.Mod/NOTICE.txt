@@ -1,5 +1,5 @@
 Noodle | Road & Rail Tools
-Copyright (c) 2026 akshayverma1
+Copyright (c) 2026 Akshay Verma
 
 The Slope tool adapts the node overlay, path search and connected
 edge adjustment from Network Tools by Luca Rager.

@@ -15,6 +15,7 @@
 *.local.*
 /docs/*
 !/README.md
+!/CONTRIBUTING.md
 !/docs/practice.md
 !/docs/testing.md
 !/docs/guide.md

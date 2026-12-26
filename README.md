@@ -67,7 +67,7 @@ You can actually see this in Noodle. Turn on the **curvature comb** and look at 
 
 Start with the [practice map](docs/practice.md) for examples, or try Noodle in your own city. Save a copy of your city before trying a large edit.
 
-I’d love to see the interchanges you build with Noodle. I’d be just as interested in seeing the ones you _couldn’t_ quite get right. If something still feels fiddly, [file a bug report or share an idea on GitHub Issues](https://github.com/akshayverma1/Noodle/issues). A screenshot and a few steps to reproduce the problem are especially helpful. For bugs, please include your game and Noodle versions and whether Anarchy was on.
+I’d love to see the interchanges you build with Noodle. I’d be just as interested in seeing the ones you _couldn’t_ quite get right. If something still feels fiddly, [file a bug report or share an idea on GitHub Issues](https://github.com/akshayverma1/Noodle/issues). A screenshot and a few steps to reproduce the problem are especially helpful. For bugs, please include your game and Noodle versions and whether Anarchy was on. [How to contribute](CONTRIBUTING.md) includes a sample report and instructions for testing a change.
 
 ## How it works
 
