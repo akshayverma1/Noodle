@@ -1,0 +1,281 @@
+using System;
+using System.Collections.Generic;
+using static System.Math;
+
+namespace Noodle.Core
+{
+    /// <summary>Euler interpolation through editable locations with natural or fixed headings at the ends.</summary>
+    public static partial class ThroughSolver
+    {
+        private struct Span
+        {
+            internal double Length, First, Last;
+            // Derivatives with respect to each of the two knot angles.
+            internal double FirstA, FirstB, LastA, LastB;
+        }
+
+        private static readonly double[] Nodes = {
+            .1252334085114689, .3678314989981802, .5873179542866175, .7699026741943047,
+            .9041172563704749, .9815606342467192 };
+        private static readonly double[] Weights = {
+            .2491470458134028, .2334925365383548, .2031674267230659, .1600783285433462,
+            .1069393259953184, .04717533638651183 };
+
+        // In a chord's coordinate frame, integrate tangent and its partial
+        // derivatives together. Solve the free heading term for zero side drift.
+        private static bool FitSpan(double a, double b, double chord, bool eased, out Span span)
+        {
+            span = default;
+            if (Max(Abs(a), Abs(b)) > PI) return false;
+            double h = (eased ? -2.5 : -3) * (a + b);
+            int bins = eased ? 2 : 1;
+            for (int pass = 0; pass < 9; ++pass)
+            {
+                double x = 0, y = 0, xb = 0, yb = 0, xh = 0, yh = 0;
+                for (int j = 0; j < bins; ++j)
+                for (int q = 0; q < Nodes.Length; ++q)
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    double u = (j + (1 + side * Nodes[q]) / 2) / bins, v = u * (1 - u);
+                    if (eased) v *= 1 + v;
+                    double w = Weights[q] / (2 * bins), angle = a + (b - a) * u + h * v;
+                    double c = w * Cos(angle), s = w * Sin(angle);
+                    x += c; y += s; xb -= s * u; yb += c * u; xh -= s * v; yh += c * v;
+                }
+                if (yh < 1e-6) return false;
+                if (Abs(y) > 1e-13) { h -= y / yh; continue; }
+                if (x < .4) return false;
+                double ha = (yb - x) / yh, hb = -yb / yh;
+                double xa = (-y - xb + xh * ha) / chord, dx = (xb + xh * hb) / chord;
+                double first = b - a + h, last = b - a - h, inv = x / chord;
+                span = new Span {
+                    Length = 1 / inv, First = first * inv, Last = last * inv,
+                    FirstA = (ha - 1) * inv + first * xa, FirstB = (hb + 1) * inv + first * dx,
+                    LastA = (-ha - 1) * inv + last * xa, LastB = (1 - hb) * inv + last * dx
+                };
+                return true;
+            }
+            return false;
+        }
+
+        private static bool TryAngles(IReadOnlyList<LanePose> knots, bool eased, bool lockStart, bool lockEnd,
+            out double[] headings, out Span[] solved, bool closed = false)
+        {
+            headings = null;
+            solved = null;
+            if (knots == null || knots.Count < 2 || knots.Count > 512 ||
+                !knots[knots.Count - 1].IsValid || lockStart && !knots[0].IsValid) return false;
+            int count = knots.Count;
+            var bearing = new double[count - 1];
+            var distance = new double[count - 1];
+            var theta = new double[count];
+            for (int i = 0; i < count - 1; ++i)
+            {
+                var a = knots[i]; var b = knots[i + 1];
+                distance[i] = a.DistanceTo(b);
+                if (!(distance[i] > 1e-7 && distance[i] < ConnectSolver.MaxSamples) || !LanePose.Finite(a.Z)) return false;
+                double angle = Atan2(b.Y - a.Y, b.X - a.X);
+                if (i > 0)
+                {
+                    angle += 2 * PI * Round((bearing[i - 1] - angle) / (2 * PI));
+                    if (Abs(angle - bearing[i - 1]) > PI - 1e-6) return false;
+                    double f = distance[i - 1] / (distance[i - 1] + distance[i]);
+                    theta[i] = bearing[i - 1] + f * (angle - bearing[i - 1]);
+                }
+                bearing[i] = angle;
+            }
+            theta[0] = bearing[0];
+            theta[count - 1] = bearing[count - 2];
+            double Pin(int i)
+            {
+                double angle = Atan2(knots[i].Ty, knots[i].Tx);
+                return angle + 2 * PI * Round((theta[i] - angle) / (2 * PI));
+            }
+            if (lockStart) theta[0] = Pin(0);
+            if (lockEnd) theta[count - 1] = Pin(count - 1);
+            if (closed)
+            {
+                // Duplicate the first knot for sampling, with the angle
+                // unwrapped into the same revolution as the closing chord.
+                double first = bearing[0], last = bearing[count - 2];
+                double revolution = 2 * PI * Round((last - first) / (2 * PI));
+                double turn = first + revolution - last;
+                if (Abs(turn) >= PI - 1e-6) return false;
+                theta[0] = first - turn * distance[0] / (distance[0] + distance[count - 2]);
+                theta[count - 1] = theta[0] + revolution;
+            }
+            var spans = new Span[count - 1];
+            var lower = new double[count];
+            var diagonal = new double[count];
+            var upper = new double[count];
+            var delta = new double[count];
+            var trial = new double[count];
+            var influence = closed ? new double[count] : null;
+
+            // Each curvature discontinuity depends on at most three angles.
+            // The natural boundary conditions make the outer curvatures zero.
+            double Evaluate(double[] angles, bool derivatives)
+            {
+                double max = 0;
+                for (int i = 0; i < count; ++i)
+                {
+                    if (i < count - 1 && !FitSpan(angles[i] - bearing[i], angles[i + 1] - bearing[i],
+                        distance[i], eased, out spans[i])) return double.PositiveInfinity;
+                    // A fixed direction replaces that end's natural curvature
+                    // equation. Its Newton correction is always zero.
+                    if (i == 0 && (lockStart || closed) || i == count - 1 && (lockEnd || closed))
+                    {
+                        diagonal[i] = 1;
+                        delta[i] = 0;
+                        continue;
+                    }
+                    var l = i == 0 ? default : spans[i - 1];
+                    var r = i == count - 1 ? default : spans[i];
+                    double scale = Min(distance[Max(0, i - 1)], distance[Min(i, count - 2)]);
+                    double jump = (r.First - l.Last) * scale;
+                    max = Max(max, Abs(jump));
+                    if (!derivatives) continue;
+                    lower[i] = l.LastA * scale;
+                    upper[i] = -r.FirstB * scale;
+                    diagonal[i] = (l.LastB - r.FirstA) * scale;
+                    delta[i] = jump;
+                }
+                if (closed)
+                {
+                    var l = spans[count - 2];
+                    var r = spans[0];
+                    double scale = Min(distance[0], distance[count - 2]);
+                    double jump = (r.First - l.Last) * scale;
+                    max = Max(max, Abs(jump));
+                    if (derivatives)
+                    {
+                        lower[0] = l.LastA * scale;
+                        upper[0] = -r.FirstB * scale;
+                        diagonal[0] = (l.LastB - r.FirstA) * scale;
+                        delta[0] = jump;
+                    }
+                }
+                return max;
+            }
+
+            for (int iteration = 0; iteration < 15; ++iteration)
+            {
+                double error = Evaluate(theta, true);
+                if (!LanePose.Finite(error)) return false;
+                if (error < 1e-10) break;
+                if (iteration == 14) return false;
+                // A closed curve adds the first unknown to the two end
+                // equations. Eliminate the interior once for both the residual
+                // and the response to a change of the common seam angle.
+                int lo = closed ? 1 : 0, hi = closed ? count - 2 : count - 1;
+                if (closed)
+                {
+                    Array.Clear(influence, 0, count);
+                    influence[lo] = -lower[lo];
+                    influence[hi] -= upper[hi];
+                }
+                for (int i = lo; i <= hi; ++i)
+                {
+                    if (Abs(diagonal[i]) < 1e-9) return false;
+                    if (i == hi) break;
+                    double f = lower[i + 1] / diagonal[i];
+                    diagonal[i + 1] -= f * upper[i];
+                    delta[i + 1] -= f * delta[i];
+                    if (closed) influence[i + 1] -= f * influence[i];
+                }
+                for (int i = hi; i >= lo; --i)
+                {
+                    delta[i] = (delta[i] - (i < hi ? upper[i] * delta[i + 1] : 0)) / diagonal[i];
+                    if (closed) influence[i] = (influence[i] - (i < hi ? upper[i] * influence[i + 1] : 0)) / diagonal[i];
+                }
+                if (closed)
+                {
+                    double pivot = diagonal[0] + upper[0] * influence[lo] + lower[0] * influence[hi];
+                    if (Abs(pivot) < 1e-9) return false;
+                    delta[count - 1] = delta[0] = (delta[0] - upper[0] * delta[lo] - lower[0] * delta[hi]) / pivot;
+                    for (int i = lo; i <= hi; ++i) delta[i] += influence[i] * delta[0];
+                }
+                bool improved = false;
+                for (double step = 1; step >= 1.0 / 64; step *= .5)
+                {
+                    for (int i = 0; i < count; ++i) trial[i] = theta[i] + step * delta[i];
+                    if (!(Evaluate(trial, false) < error)) continue;
+                    var tmp = theta; theta = trial; trial = tmp;
+                    improved = true;
+                    break;
+                }
+                if (!improved) return false;
+            }
+
+            for (int i = 0; i < count - 1; ++i)
+                if (Max(Abs(theta[i] - bearing[i]), Abs(theta[i + 1] - bearing[i])) > 2.2) return false;
+            headings = theta;
+            solved = spans;
+            return true;
+        }
+
+        /// <summary>
+        /// Refit two existing cubics through a moved node. A supplied grade
+        /// (percent) fixes both the heading and grade at that connected end.
+        /// Free ends use natural curvature. No display samples are needed.
+        /// </summary>
+        public static bool TryMove(LanePose a, LanePose middle, LanePose b, double? startGrade, double? endGrade,
+            out NativeSegment first, out NativeSegment second)
+        {
+            first = second = default;
+            if (!LanePose.Finite(startGrade ?? 0) || !LanePose.Finite(endGrade ?? 0) ||
+                !TryAngles(new[] { a, middle, b }, false, startGrade.HasValue, endGrade.HasValue,
+                    out var headings, out var spans)) return false;
+            LanePose At(LanePose p, int i, double k) =>
+                new LanePose(p.X, p.Y, p.Z, Cos(headings[i]), Sin(headings[i]), k);
+            var from = At(a, 0, spans[0].First);
+            var to = At(b, 2, spans[1].Last);
+            var join = At(middle, 1, spans[0].Last);
+            double l = spans[0].Length, r = spans[1].Length;
+            double rise = 100 * (b.Z - a.Z) / (l + r);
+            first = new NativeSegment(from, join, l, startGrade ?? 100 * (middle.Z - a.Z) / l, rise);
+            second = new NativeSegment(join, to, r, rise, endGrade ?? 100 * (b.Z - middle.Z) / r);
+            return true;
+        }
+
+        public static bool TrySolve(IReadOnlyList<LanePose> knots, out ConnectPath result, bool eased = false,
+            double spacing = 1.2, double grade = 0, bool lockStart = false, bool lockEnd = false, bool closed = false)
+        {
+            result = null;
+            if (closed)
+            {
+                if (knots == null || knots.Count < 3 || knots.Count >= 512 || lockStart || lockEnd || grade != 0) return false;
+                var ring = new List<LanePose>(knots) { knots[0] };
+                knots = ring;
+            }
+            if (!(spacing >= .05 && spacing <= 4) || !LanePose.Finite(grade) ||
+                !TryAngles(knots, eased, lockStart, lockEnd, out var theta, out var spans, closed)) return false;
+            int count = knots.Count;
+            var plan = new List<LanePose> { new LanePose(knots[0].X, knots[0].Y, 0, Cos(theta[0]), Sin(theta[0])) };
+            var pieces = new List<Clothoid>();
+            double length = 0;
+            for (int i = 0; i < count - 1; ++i)
+            {
+                var arc = spans[i];
+                double n = Max(eased ? 16 : 4, Max(Ceiling(arc.Length / spacing),
+                    Ceiling(arc.Length * Max(Abs(arc.First), Abs(arc.Last)) / .05)));
+                if (!(n <= ConnectSolver.MaxSamples - plan.Count)) return false;
+                int start = plan.Count - 1;
+                double x = knots[i].X, y = knots[i].Y;
+                for (int j = 1; j <= (int)n; ++j)
+                {
+                    double t = j / n;
+                    ConnectSolver.Integrate(theta[i], arc.First, arc.Last, arc.Length, (j - 1) / n, t, ref x, ref y, eased);
+                    double heading = theta[i] + ConnectSolver.TurnAt(t, arc.First, arc.Last, arc.Length, eased);
+                    if (j == (int)n) { x = knots[i + 1].X; y = knots[i + 1].Y; }
+                    var p = new LanePose(x, y, 0, Cos(heading), Sin(heading));
+                    length += p.DistanceTo(plan[plan.Count - 1]);
+                    plan.Add(p);
+                }
+                pieces.Add(new Clothoid(arc.First, arc.Last, arc.Length, start, plan.Count - 1, eased));
+            }
+            result = new ConnectPath(plan, pieces, knots[0].Z, knots[0].Z + grade * length / 100, grade);
+            return true;
+        }
+    }
+}

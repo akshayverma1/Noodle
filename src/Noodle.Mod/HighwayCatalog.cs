@@ -1,0 +1,322 @@
+using System;
+using System.Collections.Generic;
+using Game.Net;
+using Game.Prefabs;
+using Noodle.Core;
+using Unity.Collections;
+using Unity.Entities;
+using Flags = Game.Prefabs.RoadFlags;
+
+namespace Noodle.Mod
+{
+    // One entry per unlocked road or track. Counts describe the actual
+    // normal cross-section, never a guess from the display name. This also
+    // works for Road Builder designs that have never been placed in the city.
+    internal sealed class HighwayCatalog
+    {
+        internal sealed class Entry
+        {
+            internal Entity Prefab;
+            internal int Index, Lanes, Back;
+            internal bool Reverse, Standard, Highway, Custom, RegularStreet;
+            internal TrackTypes Track;
+            internal bool Rail => Track != TrackTypes.None;
+            internal int Group => Rail ? 3 : Highway ? 1 : 2;
+            internal string Name;
+            internal float Width, Speed;
+            internal float[] Offsets, ForwardOffsets, BackwardOffsets;
+            internal float[] DrivingOffsets => Reverse ? BackwardOffsets : ForwardOffsets;
+            // Offsets are measured to the driver's right in each direction.
+            // The line between opposing lanes can be off the prefab centre
+            // on an asymmetric road. Shoulder widths need not match, either.
+            internal float Median(bool reverse)
+            {
+                var f = ForwardOffsets;
+                var b = BackwardOffsets;
+                bool keepRight = f[0] > -b[0];
+                float middle = keepRight ? f[0] - b[0] : f[f.Length - 1] - b[b.Length - 1];
+                return middle * (reverse ? -.5f : .5f);
+            }
+
+            internal double ShiftFrom(Entry before, float width, bool beforeReverse, bool reverse, bool right) =>
+                Back > 0 && before?.Back > 0 ? before.Median(beforeReverse) - Median(reverse) :
+                    ParallelFork.ThroughOffset(width, Width, right);
+            internal bool Fits(int forward, int back) =>
+                (Lanes == forward && Back == back) || (back > 0 && Back == forward && Lanes == back);
+
+            // Orient an asymmetric road to preserve the opposite direction.
+            internal Entry Facing(int forward, int back)
+            {
+                if (!Fits(forward, back)) return null;
+                return Oriented(Lanes == forward ? Reverse : !Reverse);
+            }
+
+            internal Entry Oriented(bool reverse)
+            {
+                if (Reverse == reverse) return this;
+                var copy = (Entry)MemberwiseClone();
+                copy.Lanes = Back;
+                copy.Back = Lanes;
+                copy.Reverse = !Reverse;
+                return copy;
+            }
+        }
+
+        private readonly List<Entry> entries = new List<Entry>();
+        internal IReadOnlyList<Entry> Entries => entries;
+        internal string[] Names { get; private set; } = Array.Empty<string>();
+        internal int[] Counts { get; private set; } = Array.Empty<int>();
+        internal int[] BackCounts { get; private set; } = Array.Empty<int>();
+        internal int[] Groups { get; private set; } = Array.Empty<int>();
+        internal int[] TrackKinds { get; private set; } = Array.Empty<int>();
+        internal int[] TrackCounts { get; private set; } = Array.Empty<int>();
+        internal bool[] Custom { get; private set; } = Array.Empty<bool>();
+        internal float[] Widths { get; private set; } = Array.Empty<float>();
+        internal int[] Standard { get; private set; } = new int[5];
+        internal Entry At(int index) => index > 0 && index <= entries.Count ? entries[index - 1] : null;
+        internal Entry RampRecommendation => Stock(1) ?? entries.Find(e => e.Highway && e.Lanes == 1 && e.Back == 0);
+
+        // Match the actual prefab. A tie keeps A, including custom roads.
+        // Count both directions so a two-way street is compared by its
+        // whole cross-section. A two-way connector also needs a return lane
+        // at each open end.
+        internal static Entry Match(Entry a, Entry b, HighwayLanes start, HighwayLanes end)
+        {
+            if (a == null || b == null || a == b) return a ?? b;
+            if (a.Back == 0 && b.Back > 0 && start?.Along == false) return a;
+            if (b.Back == 0 && a.Back > 0 && end?.Along == false) return b;
+            return b.Lanes + b.Back < a.Lanes + a.Back ? b : a;
+        }
+
+        internal Entry AutoConnector(ConnectSession session, Entry source, Entry target)
+        {
+            var a = session.A;
+            var b = session.B;
+            var change = a?.ChangedLanes > 0 ? a.Transition : b?.ChangedLanes > 0 ? b.Transition : null;
+            if (change != null)
+                return Variant(change.Wide.Type, change.Offsets.Length - change.Through, 0);
+            return Match(source, target, a, b);
+        }
+
+        internal Entry Connector(ConnectSession session, Entry source, Entry target)
+        {
+            var a = session.A;
+            var b = session.B;
+            var entry = At(session.ConnectorChoice(source, target)) ?? AutoConnector(session, source, target);
+            if (entry == null || entry.Back == 0 || entry.Lanes == entry.Back) return entry;
+            // The catalog puts the larger direction first. If only B matches
+            // the chosen street, preserve its direction of travel at the join.
+            var atA = a == null ? null : entry.Facing(a.Count, a.Opposite);
+            return atA ?? (b == null ? null : entry.Facing(b.Count, b.Opposite)) ?? entry;
+        }
+        internal Entry Find(Entity prefab) => entries.Find(e => e.Prefab == prefab);
+        internal Entry Stock(int lanes) => lanes >= 1 && lanes <= Standard.Length ? At(Standard[lanes - 1]) : null;
+
+        // A track fork uses a one-way branch. Prefer a double track when
+        // bringing two one-way lines together, so both can run at once.
+        internal Entry TrackVariant(TrackTypes family, bool twoWay, int choice)
+        {
+            bool Matches(Entry type) => type != null && type.Track == family && type.Lanes == 1 &&
+                type.Back == (twoWay ? 1 : 0);
+            if (!TrackGeometry.Supported(family)) return null;
+            if (choice != 0) return Matches(At(choice)) ? At(choice) : null;
+            Entry best = null;
+            foreach (var entry in entries)
+            {
+                if (!Matches(entry)) continue;
+                if (best == null || best.Custom && !entry.Custom || best.Custom == entry.Custom &&
+                    entry.Offsets.Length > best.Offsets.Length) best = entry;
+            }
+            return best;
+        }
+
+        // Match stable prefab IDs, never translated display names. Gates,
+        // quays and dedicated parking roads can have identical lane counts
+        // and even a closer width or speed than the street we want.
+        internal static bool IsRegularStreet(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return false;
+            int split = id.IndexOf(" - ", StringComparison.Ordinal);
+            if (split >= 0)
+            {
+                if (!id.EndsWith(" lane", StringComparison.Ordinal) &&
+                    !id.EndsWith(" lanes", StringComparison.Ordinal)) return false;
+                id = id.Substring(0, split);
+            }
+            int space = id.IndexOf(' ');
+            if (space <= 0) return false;
+            string size = id.Substring(0, space);
+            if (size != "Small" && size != "Medium" && size != "Large" && size != "XL") return false;
+            string kind = id.Substring(space + 1);
+            return kind == "Road" || kind == "Road Oneway" || kind == "Road Asymmetric" || kind == "Road Divided";
+        }
+
+        // Only select a compatible family automatically. Explicit choices may
+        // cross families, but they must retain the requested traffic pattern.
+        internal Entry Variant(Entity source, int lanes, int back, int choice = 0)
+        {
+            if (choice != 0) return At(choice)?.Rail == false ? At(choice).Facing(lanes, back) : null;
+            var prior = Find(source);
+            if (prior == null || prior.Rail) return null;
+            if (prior.Fits(lanes, back)) return prior.Facing(lanes, back);
+            if (back == 0 && prior.Highway && !prior.Custom && Stock(lanes) != null) return Stock(lanes);
+            return AutomaticVariant(entries, prior, lanes, back);
+        }
+
+        internal static Entry AutomaticVariant(IReadOnlyList<Entry> options, Entry prior, int lanes, int back)
+        {
+            float best = float.PositiveInfinity;
+            Entry match = null;
+            for (int i = 0; i < options.Count; i++)
+            {
+                var item = options[i];
+                if (item.Rail || item.Highway != prior.Highway || !item.Fits(lanes, back) ||
+                    !item.Highway && !item.RegularStreet) continue;
+                float score = (item.Custom == prior.Custom ? 0 : 4) + Math.Abs(item.Speed - prior.Speed) * 3 +
+                    Math.Abs(item.Width - prior.Width - (lanes + back - prior.Lanes - prior.Back) * 4);
+                if (score >= best) continue;
+                best = score;
+                match = item;
+            }
+            return match?.Facing(lanes, back);
+        }
+
+        internal static bool Available(EntityManager em, Entity prefab, bool includeTracks = false) =>
+            em.Exists(prefab) && !em.HasComponent<Game.Common.Deleted>(prefab) &&
+            em.HasComponent<PlaceableNetData>(prefab) &&
+            (em.HasComponent<RoadData>(prefab) || includeTracks && em.HasComponent<TrackData>(prefab)) &&
+            em.HasComponent<NetGeometryData>(prefab) &&
+            (!em.HasComponent<Locked>(prefab) || !em.IsComponentEnabled<Locked>(prefab));
+
+        private static string DisplayName(string id, bool highway, bool custom)
+        {
+            var locale = Game.SceneFlow.GameManager.instance.localizationManager.activeDictionary;
+            if (locale != null && locale.TryGetValue("Assets.NAME[" + id + "]", out var title) &&
+                !string.IsNullOrWhiteSpace(title) && title != id) return title.Trim();
+            if (!string.IsNullOrWhiteSpace(id) && !Guid.TryParse(id, out _) && (!custom || id.Length < 55)) return id;
+            return highway ? "Custom highway" : "Custom road";
+        }
+
+        internal void Refresh(EntityManager em, PrefabSystem prefabs, EntityQuery roads,
+            BufferLookup<NetSubSection> subSections, BufferLookup<NetSectionPiece> sectionPieces,
+            ComponentLookup<NetPieceData> pieceData, ComponentLookup<NetVertexMatchData> matches, bool leftHand)
+        {
+            entries.Clear();
+            using (var list = roads.ToEntityArray(Allocator.Temp))
+            using (var pieces = new NativeList<NetCompositionPiece>(Allocator.Temp))
+            {
+                foreach (var p in list)
+                {
+                    if (!Available(em, p, true) || !em.HasBuffer<NetGeometrySection>(p) ||
+                        !prefabs.TryGetPrefab<NetGeometryPrefab>(p, out var asset)) continue;
+                    bool rail = !em.HasComponent<RoadData>(p);
+                    var road = rail ? default : em.GetComponentData<RoadData>(p);
+                    var track = rail ? em.GetComponentData<TrackData>(p) : default;
+                    // Station pieces and internal variants can be placeable
+                    // too. Only offer track types in the construction menu.
+                    if (rail ? !(asset is TrackPrefab) || !em.HasComponent<UIObjectData>(p) ||
+                        em.GetComponentData<UIObjectData>(p).m_Group == Entity.Null ||
+                        !TrackGeometry.Supported(track.m_TrackType) : !(asset is RoadPrefab)) continue;
+                    bool highway = !rail && (road.m_Flags & Flags.UseHighwayRules) != 0;
+                    var data = em.GetComponentData<NetGeometryData>(p);
+                    if ((data.m_Flags & (GeometryFlags.RequireElevated | GeometryFlags.Marker | GeometryFlags.OnWater)) != 0 ||
+                        !(data.m_DefaultWidth > 0)) continue;
+                    var name = prefabs.GetPrefabName(p);
+                    pieces.Clear();
+                    NetCompositionHelpers.GetCompositionPieces(pieces, em.GetBuffer<NetGeometrySection>(p, true).AsNativeArray(),
+                        HighwaySection.TrafficSide(data.m_Flags, leftHand), subSections, sectionPieces);
+                    // Raw section offsets are relative to each individual
+                    // piece. Lay them out first so the aiming preview shows
+                    // the built road's lane spacing, shoulders and median.
+                    var layout = new NetCompositionData();
+                    NetCompositionHelpers.CalculateCompositionData(ref layout, pieces.AsArray(), pieceData, matches);
+                    int forward = 0, backward = 0;
+                    var offsets = new List<float>();
+                    var forwardOffsets = new List<float>();
+                    var backwardOffsets = new List<float>();
+                    foreach (var piece in pieces)
+                    {
+                        if (!em.HasBuffer<NetPieceLane>(piece.m_Piece)) continue;
+                        bool invert = (piece.m_SectionFlags & NetSectionFlags.Invert) != 0;
+                        bool flip = (piece.m_SectionFlags & NetSectionFlags.FlipLanes) != 0;
+                        foreach (var lane in em.GetBuffer<NetPieceLane>(piece.m_Piece, true))
+                        {
+                            if (!em.HasComponent<NetLaneData>(lane.m_Lane)) continue;
+                            var laneFlags = em.GetComponentData<NetLaneData>(lane.m_Lane).m_Flags | lane.m_ExtraFlags;
+                            if ((laneFlags & (LaneFlags.Master | LaneFlags.Secondary | LaneFlags.Virtual)) != 0) continue;
+                            if (rail)
+                            {
+                                if (!em.HasComponent<TrackLaneData>(lane.m_Lane) ||
+                                    (em.GetComponentData<TrackLaneData>(lane.m_Lane).m_TrackTypes & track.m_TrackType) == 0) continue;
+                            }
+                            else
+                            {
+                                if (!em.HasComponent<CarLaneData>(lane.m_Lane) || (laneFlags & (LaneFlags.Parking |
+                                    LaneFlags.BicyclesOnly | LaneFlags.PublicOnly | LaneFlags.Twoway)) != 0) continue;
+                                var car = em.GetComponentData<CarLaneData>(lane.m_Lane);
+                                if ((car.m_RoadTypes & RoadTypes.Car) == 0 ||
+                                    (car.m_RestrictedCarTypes & Game.Vehicles.CarTypes.PersonalCar) != 0) continue;
+                            }
+                            float x = piece.m_Offset.x + (invert ? -lane.m_Position.x : lane.m_Position.x);
+                            // A bidirectional single track has one physical
+                            // centreline but serves both travel directions.
+                            bool shared = (laneFlags & LaneFlags.Twoway) != 0;
+                            bool backLane = invert != flip || (laneFlags & LaneFlags.Invert) != 0;
+                            if (shared || backLane)
+                            { ++backward; backwardOffsets.Add(-x); }
+                            if (shared || !backLane) { ++forward; forwardOffsets.Add(x); }
+                            offsets.Add(x);
+                        }
+                    }
+                    if (forward + backward == 0 || Math.Max(forward, backward) > 32) continue;
+                    bool reverse = backward > forward;
+                    int count = Math.Max(forward, backward), back = Math.Min(forward, backward);
+                    var stock = back == 0 && name == $"Highway Oneway - {count} lane" + (count == 1 ? "" : "s");
+                    bool custom = !asset.isBuiltin && !stock;
+                    offsets.Sort();
+                    forwardOffsets.Sort();
+                    backwardOffsets.Sort();
+                    entries.Add(new Entry { Prefab = p, Lanes = count, Back = back, Standard = stock,
+                        Name = DisplayName(name, highway, custom), Width = data.m_DefaultWidth, Reverse = reverse,
+                        ForwardOffsets = forwardOffsets.ToArray(), BackwardOffsets = backwardOffsets.ToArray(),
+                        Highway = highway, Custom = custom, Track = track.m_TrackType,
+                        RegularStreet = !rail && !highway && !custom && IsRegularStreet(name),
+                        Speed = rail ? track.m_SpeedLimit : road.m_SpeedLimit, Offsets = offsets.ToArray() });
+                }
+            }
+            entries.Sort((x, y) => x.Group != y.Group ? x.Group.CompareTo(y.Group) :
+                x.Track != y.Track ? x.Track.CompareTo(y.Track) :
+                x.Back != y.Back ? x.Back.CompareTo(y.Back) :
+                x.Lanes != y.Lanes ? x.Lanes.CompareTo(y.Lanes) :
+                x.Standard != y.Standard ? y.Standard.CompareTo(x.Standard) : string.CompareOrdinal(x.Name, y.Name));
+            Names = new string[entries.Count + 1];
+            Counts = new int[Names.Length];
+            BackCounts = new int[Names.Length];
+            Groups = new int[Names.Length];
+            TrackKinds = new int[Names.Length];
+            TrackCounts = new int[Names.Length];
+            Custom = new bool[Names.Length];
+            Widths = new float[Names.Length];
+            Standard = new int[5];
+            Names[0] = "Auto";
+            var occurrences = new Dictionary<string, int>();
+            for (int i = 1; i < Names.Length; ++i)
+            {
+                var item = entries[i - 1];
+                item.Index = i;
+                occurrences.TryGetValue(item.Name, out int number);
+                occurrences[item.Name] = number + 1;
+                if (number > 0) item.Name += " (" + (number + 1) + ")";
+                Names[i] = item.Name;
+                Counts[i] = item.Lanes;
+                BackCounts[i] = item.Back;
+                Widths[i] = item.Width;
+                Groups[i] = item.Group;
+                TrackKinds[i] = (int)item.Track;
+                TrackCounts[i] = item.Rail ? item.Offsets.Length : 0;
+                Custom[i] = item.Custom;
+                if (item.Standard && item.Lanes <= Standard.Length) Standard[item.Lanes - 1] = i;
+            }
+        }
+    }
+}

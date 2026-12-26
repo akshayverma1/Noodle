@@ -1,0 +1,318 @@
+.noodle-workspace, .noodle-markers {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    pointer-events: none;
+}
+.noodle-launcher, .noodle-panel, .noodle-tooltip {
+    pointer-events: auto;
+    color: #f4f8fc;
+    font-size: 15rem;
+}
+.noodle-panel {
+    position: absolute;
+    top: 56rem;
+    left: 6rem;
+    width: 356rem;
+    max-height: calc(100vh - 184rem);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background-color: rgba(22, 37, 51, .98);
+    border-radius: 11rem;
+    box-shadow: 0 4rem 18rem rgba(0, 0, 0, .4);
+}
+.noodle-editor { left: 60rem; }
+.noodle-row { display: flex; flex-direction: row; align-items: center; }
+.noodle-flex, .noodle-label, .noodle-title { flex-grow: 1; }
+.noodle-secondary { color: #bacee0; font-size: 13.5rem; }
+.noodle-icon {
+    width: 18rem;
+    height: 18rem;
+    flex-shrink: 0;
+    background-size: contain;
+    background-repeat: no-repeat;
+    background-position: center;
+    pointer-events: none;
+}
+.noodle-icon-logo-small { width: 26rem; height: 26rem; }
+.noodle-named { justify-content: center; pointer-events: none; }
+.noodle-named .noodle-icon { margin-right: 5rem; }
+.noodle-button {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    height: 32rem;
+    flex-shrink: 0;
+    border-radius: 5rem;
+    padding: 0 9rem;
+    color: #ecf3f9;
+    font-size: 14.5rem;
+    background-color: #324c60;
+    pointer-events: auto;
+}
+.noodle-button.noodle-quiet, .noodle-button.noodle-action { background-color: transparent; }
+.noodle-button.noodle-action, .noodle-button.noodle-increment { padding: 0; width: 32rem; }
+.noodle-button.noodle-quiet { color: #cbe9f7; }
+.noodle-button:hover, .noodle-button.noodle-quiet:hover, .noodle-button.noodle-action:hover { background-color: #466880; color: white; }
+.noodle-button.noodle-selected { color: white; background-color: #147ba8; }
+.noodle-button.noodle-selected:hover { background-color: #148cbf; }
+.noodle-launcher { margin-left: 6rem; align-self: center; }
+.noodle-launcher .noodle-button { width: 40rem; height: 40rem; padding: 0; background-color: #1b3346; border-radius: 9rem; }
+.noodle-launcher .noodle-button.noodle-selected { background-color: #146587; }
+.noodle-launcher .noodle-button:hover { background-color: #28749a; }
+.noodle-launcher .noodle-icon { width: 31rem; height: 31rem; }
+.noodle-header { padding: 9rem 8rem 9rem 14rem; flex-shrink: 0; background-color: #253f52; }
+.noodle-header .noodle-action { margin-left: 2rem; }
+.noodle-header .noodle-icon-logo-small { margin-right: 7rem; }
+.noodle-header .noodle-icon { opacity: 1; }
+.noodle-header .noodle-action .noodle-icon { width: 20rem; height: 20rem; }
+.noodle-title { font-size: 18rem; font-weight: bold; }
+.noodle-tools {
+    width: 48rem;
+    padding: 4rem;
+    flex-direction: column;
+    overflow-y: auto;
+    background-color: #102331;
+}
+.noodle-tools .noodle-tool { height: 40rem; width: 40rem; border-radius: 6rem; padding: 0; }
+.noodle-tools .noodle-tool + .noodle-tool { margin-top: 2rem; }
+.noodle-tool { background-color: transparent; color: #c8d8e4; }
+.noodle-tool .noodle-icon { width: 22rem; height: 22rem; opacity: .9; }
+.noodle-tool.noodle-selected .noodle-icon, .noodle-tool:hover .noodle-icon { opacity: 1; }
+.noodle-tooltip-title { font-size: 16rem; font-weight: bold; color: #99e3ff; margin-bottom: 4rem; }
+.noodle-selection { margin-top: 8rem; font-size: 14rem; color: #bacee0; }
+.noodle-selection .noodle-button { height: 24rem; color: #91dbfa; }
+.noodle-move-note { margin-bottom: 8rem; color: #ffcf94; }
+.noodle-move-edit { margin-bottom: 8rem; }
+.noodle-content { padding: 14rem; min-height: 0; flex-shrink: 1; overflow-y: auto; }
+.noodle-guide { margin-top: 9rem; padding: 9rem; background-color: #213d51; border-radius: 5rem; font-size: 14rem; }
+.noodle-explain { margin: 8rem 0; font-size: 14rem; }
+.noodle-shortcuts .noodle-choice { margin-top: 3rem; min-height: 24rem; }
+.noodle-content > .noodle-guide, .noodle-content > .noodle-advanced, .noodle-content > .noodle-profiles { margin-top: 0; }
+.noodle-switches .noodle-action { margin-right: 4rem; }
+.noodle-switches .noodle-anarchy.noodle-disabled .noodle-icon { opacity: .42; }
+.noodle-switches .noodle-action { background-color: #293e50; }
+.noodle-switches .noodle-action.noodle-selected { background-color: #147ba8; }
+.noodle-switches .noodle-action .noodle-icon { width: 20rem; height: 20rem; }
+.noodle-switches .noodle-anarchy { margin: 0; width: 32rem; padding: 0; }
+.noodle-switches .noodle-anarchy .noodle-icon { width: 24rem; height: 24rem; }
+.noodle-switches { justify-content: flex-start; }
+.noodle-pill { margin-right: 4rem; height: 32rem; padding: 0 7rem; font-size: 13.5rem; color: #c7d5e1; background-color: #293e50; }
+.noodle-pill .noodle-icon { width: 16rem; height: 16rem; opacity: .73; }
+.noodle-pill .noodle-named .noodle-icon { margin-right: 4rem; }
+.noodle-pill.noodle-on { background-color: #185372; color: #e9faff; }
+.noodle-pill.noodle-on .noodle-icon { opacity: 1; }
+.noodle-steps .noodle-choice .noodle-toggle .noodle-button { min-width: 58rem; }
+.noodle-toggle { border-radius: 6rem; background-color: #0f202e; padding: 2rem; flex-shrink: 0; }
+.noodle-toggle .noodle-button { height: 29rem; flex-grow: 1; flex-basis: 0; flex-shrink: 1; padding: 0 6rem; font-size: 14rem; }
+.noodle-toggle .noodle-option { background-color: transparent; color: #c8d7e4; }
+.noodle-toggle .noodle-option:hover { background-color: #29455a; color: white; }
+.noodle-toggle .noodle-option .noodle-icon { opacity: .77; }
+.noodle-choice, .noodle-ramp-direction { margin-top: 7rem; min-height: 29rem; justify-content: space-between; }
+.noodle-choice .noodle-toggle .noodle-button { min-width: 91rem; }
+.noodle-choice .noodle-toggle { width: 190rem; }
+.noodle-picker .noodle-toggle .noodle-button { flex-basis: auto; }
+.noodle-steps .noodle-choice .noodle-toggle { width: 255rem; }
+.noodle-policy-heading { margin-top: 9rem; }
+.noodle-policy { margin-top: 4rem; }
+.noodle-policy .noodle-toggle { width: 100%; }
+.noodle-policy .noodle-toggle .noodle-button { flex-basis: auto; padding: 0 7rem; }
+.noodle-ramp-direction .noodle-toggle { flex-grow: 1; flex-shrink: 1; flex-basis: 0; }
+.noodle-ramp-direction .noodle-toggle + .noodle-toggle { margin-left: 8rem; }
+.noodle-block { padding-top: 1rem; margin-top: 8rem; border-top: 1rem solid #31485b; }
+.noodle-shape-row, .noodle-section-title { margin-top: 7rem; }
+.noodle-shape-row .noodle-toggle { width: 100%; }
+.noodle-draw .noodle-shape-row .noodle-toggle .noodle-button { flex-basis: auto; }
+.noodle-section-title { font-size: 15rem; font-weight: bold; }
+.noodle-summary { font-size: 15rem; color: #b0e6fd; font-weight: bold; }
+.noodle-network > .noodle-summary { margin-top: 8rem; }
+.noodle-reset-centre { width: 100%; margin-top: 7rem; }
+.noodle-shifts { margin-top: 5rem; font-size: 13.5rem; justify-content: space-between; }
+.noodle-from { color: #7bdcff; }
+.noodle-to { color: #ffc474; }
+.noodle-badge {
+    width: 21rem; height: 21rem; margin-right: 8rem; border-radius: 11rem;
+    color: #14283a; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 13rem;
+}
+.noodle-a { background-color: #6ed8ff; }
+.noodle-b { background-color: #ffb660; }
+.noodle-lane-change .noodle-toggle { width: 215rem; }
+.noodle-lane-change .noodle-choice .noodle-button { min-width: 65rem; }
+.noodle-lane-result { font-weight: bold; }
+.noodle-field { margin-top: 6rem; min-height: 33rem; }
+.noodle-field-label { flex-grow: 1; flex-basis: 0; margin-right: 12rem; }
+.noodle-line { min-height: 21rem; }
+.noodle-line .noodle-icon { width: 16rem; height: 16rem; opacity: .78; margin-right: 6rem; }
+.noodle-line .noodle-fit { font-size: 12.5rem; padding: 0 6rem; height: 22rem; }
+.noodle-adjust { flex-shrink: 0; }
+.noodle-increment .noodle-icon { width: 16rem; height: 16rem; }
+.noodle-number {
+    width: 74rem;
+    margin: 0 3rem;
+    height: 32rem;
+    padding-right: 6rem;
+    border-radius: 5rem;
+    border: 1rem solid #38546a;
+    background-color: #0c1b27;
+}
+.noodle-number:hover, .noodle-number.noodle-focus { border-color: #70d8ff; }
+.noodle-number.noodle-bad { border-color: #ffb16e; }
+.noodle-input, .noodle-search {
+    color: #f8fbff;
+    border: 0;
+    background-color: transparent;
+    font-size: 15rem;
+    pointer-events: auto;
+}
+.noodle-input, .noodle-unit { height: 20rem; line-height: 20rem; font-size: 14rem; }
+.noodle-input { flex-grow: 1; width: 0; min-width: 0; padding: 0 3rem; text-align: right; font-weight: bold; }
+.noodle-unit { color: #bacee0; flex-shrink: 0; }
+.noodle-track { position: relative; height: 15rem; margin: 1rem 6rem 0 0; pointer-events: auto; }
+.noodle-track > div { position: absolute; pointer-events: none; }
+.noodle-rail, .noodle-fill { top: 6rem; left: 0; height: 3rem; border-radius: 2rem; }
+.noodle-rail { width: 100%; background-color: #3e5b70; }
+.noodle-fill { background-color: #44b8e9; }
+.noodle-thumb { top: 2rem; margin-left: -6rem; width: 12rem; height: 12rem; border-radius: 6rem; background-color: #99e3ff; }
+.noodle-track:hover .noodle-thumb, .noodle-track:focus .noodle-thumb { background-color: white; }
+.noodle-road-link, .noodle-list-item {
+    justify-content: flex-start; height: 48rem; width: 100%; padding: 4rem 10rem; margin-top: 7rem;
+    background-color: #294154; text-align: left;
+}
+.noodle-road-line, .noodle-inline-road { width: 100%; }
+.noodle-road-info { min-width: 0; flex-grow: 1; flex-shrink: 1; flex-basis: 0; }
+.noodle-road-line .noodle-road-info { margin-right: 9rem; }
+.noodle-caption .noodle-label { color: #96defc; font-size: 13rem; white-space: nowrap; flex-shrink: 0; margin-right: 6rem; }
+.noodle-caption .noodle-secondary { font-size: 12.5rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.noodle-road-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: bold; font-size: 15rem; }
+.noodle-road-line .noodle-road-name, .noodle-inline-road .noodle-road-name { max-width: 292rem; }
+.noodle-road-role { color: #96defc; font-size: 13.5rem; min-width: 72rem; margin-right: 5rem; flex-shrink: 0; }
+.noodle-inline-road .noodle-road-name { flex-grow: 1; min-width: 0; flex-shrink: 1; font-weight: normal; font-size: 14rem; }
+.noodle-road-link.noodle-compact { margin-top: 4rem; height: 30rem; background-color: #21384a; color: #cae6f2; }
+.noodle-network .noodle-road-link.noodle-compact { margin-top: 6rem; height: 34rem; }
+.noodle-road-link.noodle-compact:hover { background-color: #375a72; }
+.noodle-missing .noodle-road-name { color: #ffc17d; }
+.noodle-picker { left: 422rem; width: 372rem; }
+.noodle-picker-top { padding: 12rem 14rem 6rem; flex-shrink: 0; }
+.noodle-picker-top .noodle-toggle { margin-top: 6rem; }
+.noodle-picker-top .noodle-toggle .noodle-button { flex-grow: 1; }
+.noodle-auto { width: 100%; }
+.noodle-search-row { margin-top: 10rem; }
+.noodle-search-row .noodle-button { margin-left: 6rem; }
+.noodle-search { margin-left: 8rem; height: 36rem; width: 0; flex-grow: 1; border-radius: 6rem; padding: 6rem 9rem;
+    background-color: #0b1b28; border: 1rem solid #43637a; }
+.noodle-search:focus { border-color: #6cd6ff; }
+.noodle-road-list { min-height: 0; max-height: 536rem; flex-shrink: 1; overflow-y: auto; padding: 0 14rem 14rem; }
+.noodle-road-heading { margin: 9rem 0 2rem; color: #96defc; font-size: 13rem; font-weight: bold; }
+.noodle-road-end { flex-shrink: 0; padding: 3rem 7rem; border-radius: 5rem; font-size: 13rem; font-weight: bold;
+    background-color: #143449; color: #b7eaff; }
+.noodle-recommended { padding: 0 14rem; flex-shrink: 0; }
+.noodle-list-item { margin-top: 5rem; }
+.noodle-list-item .noodle-road-name { max-width: 336rem; }
+.noodle-list-item.noodle-selected .noodle-secondary { color: white; }
+.noodle-empty { padding: 14rem 0; }
+.noodle-inspector { left: auto; right: 16rem; width: 376rem; }
+.noodle-example-row { justify-content: space-between; margin-top: 7rem; }
+.noodle-example-row .noodle-button { width: 169rem; }
+.noodle-inspector .noodle-auto { margin-top: 8rem; }
+.noodle-advanced { margin-top: 7rem; }
+.noodle-actions {
+    padding: 14rem; border-top: 1rem solid #395365; flex-shrink: 0;
+    background-color: #142331;
+}
+.noodle-history .noodle-button { flex-basis: 0; flex-grow: 1; }
+.noodle-history .noodle-button + .noodle-button { margin-left: 8rem; }
+.noodle-footer .noodle-quiet { margin-right: 8rem; }
+.noodle-footer .noodle-button.noodle-build { flex-grow: 1; font-size: 15rem; font-weight: bold; background-color: #11785d; }
+.noodle-footer .noodle-button.noodle-build:hover { background-color: #10866a; }
+.noodle-footer .noodle-button.noodle-review { background-color: #9f641c; }
+.noodle-footer .noodle-button.noodle-review:hover { background-color: #b57428; }
+.noodle-footer .noodle-button.noodle-disabled, .noodle-button.noodle-disabled, .noodle-button.noodle-disabled:hover,
+.noodle-footer .noodle-button.noodle-disabled:hover { color: #97aebf; background-color: #263a4b; }
+.noodle-button.noodle-disabled .noodle-icon { opacity: .46; }
+.noodle-balance .noodle-named { color: white; }
+.noodle-balance.noodle-disabled .noodle-named { opacity: .55; }
+.noodle-balance.noodle-disabled .noodle-icon { opacity: 1; }
+/* Re-selecting these values is a no-op. Keep the chosen value readable. */
+.noodle-toggle .noodle-button.noodle-selected.noodle-disabled, .noodle-button.noodle-fit.noodle-selected.noodle-disabled {
+    background-color: #147ba8;
+    color: white;
+}
+.noodle-tooltip {
+    position: absolute; top: 64rem; left: 422rem; max-width: 298rem;
+    color: #f8fbff; font-size: 15rem; padding: 10rem 13rem;
+    border-radius: 8rem; background-color: rgba(10, 24, 36, .98);
+    box-shadow: 0 3rem 14rem rgba(0, 0, 0, .35); pointer-events: none;
+}
+.noodle-pin {
+    position: absolute; display: flex; flex-direction: row; align-items: center; justify-content: center;
+    width: 28rem; height: 28rem; margin: -14rem 0 0 -14rem;
+    border: 2rem solid #f9fbff; border-radius: 15rem; background-color: #d36017;
+    box-shadow: 0 2rem 5rem rgba(0, 0, 0, .5); pointer-events: none;
+}
+.noodle-pin-a, .noodle-pin-center-a { background-color: #087fac; }
+.noodle-pin-b, .noodle-pin-center-b { background-color: #b36711; }
+.noodle-pin-corner { border-radius: 4rem; }
+.noodle-pin-center { background-color: #106f8b; }
+.noodle-pin.noodle-hot { border-color: #fff79a; background-color: #124761; }
+.noodle-grade-settings { padding-top: 7rem; }
+.noodle-advanced .noodle-section-title { color: #9edcf7; padding-top: 9rem; }
+.noodle-advanced > .noodle-section-title:first-child { padding-top: 0; margin-top: 0; }
+.noodle-check-button { padding: 0; font-weight: bold; }
+.noodle-check { width: 19rem; height: 19rem; margin-right: 8rem; border: 1rem solid #63839b; border-radius: 4rem; background-color: #0c1b27; color: white; text-align: center; }
+.noodle-check-button[aria-checked="true"] .noodle-check { background-color: #147ba8; border-color: #7bdcff; }
+.noodle-grade-settings > .noodle-line { color: #bbd7e9; font-weight: bold; height: 30rem; }
+.noodle-limit-line { width: 320rem; height: 1rem; background-color: rgba(255, 165, 91, .7); }
+.noodle-limit-mark { width: 2rem; height: 40rem; background-color: #ff9948; }
+.noodle-turn-mark { top: 9rem; width: 2rem; height: 22rem; background-color: #ff9bcd; }
+.noodle-footer .noodle-button.noodle-disabled.noodle-over-limit { color: #ffcf94; background-color: #573a25; }
+.noodle-pass { top: 0; height: 40rem; width: 2rem; background-color: #91c1dd; }
+.noodle-upper, .noodle-pass-key { background-color: #ffcc7c; }
+.noodle-pass-key { width: 4rem; height: 14rem; margin-right: 7rem; border-radius: 2rem; }
+.noodle-crossing-summary { font-size: 15rem; margin-top: 8rem; color: #ffdb9d; }
+.noodle-profiles { margin-top: 10rem; padding: 12rem 14rem; border-radius: 8rem; background-color: #0c1c29; }
+.noodle-plot-heading { font-size: 15rem; margin-bottom: 4rem; }
+.noodle-reading { font-weight: bold; }
+.noodle-curvature .noodle-reading { color: #fda6d8; }
+.noodle-profiles .noodle-plot + .noodle-plot { margin-top: 10rem; }
+.noodle-grade .noodle-reading { color: #88ceff; }
+.noodle-grade .noodle-segment { background-color: #88ceff; }
+.noodle-grade-range { justify-content: space-between; padding-top: 4rem; color: #b9cede; font-size: 14rem; }
+.noodle-extreme { cursor: crosshair; }
+.noodle-extreme span { color: #88ceff; font-weight: bold; }
+.noodle-extreme:hover, .noodle-extreme:hover span { color: #fff; }
+.noodle-slope-profile { padding: 10rem 4rem 0; }
+.noodle-limit-readout { margin-top: 6rem; font-size: 13rem; color: #b0dced; }
+.noodle-slope .noodle-shape-row .noodle-toggle .noodle-button { flex-basis: auto; }
+.noodle-elevation .noodle-reading { color: #7fe5c0; }
+.noodle-grid { position: relative; width: 320rem; height: 40rem; background-color: #152a3a; }
+.noodle-grid > div { position: absolute; pointer-events: none; }
+.noodle-vertical, .noodle-probe { top: 0; width: 1rem; height: 40rem; background-color: #283f51; }
+.noodle-quarter { left: 80rem; }
+.noodle-half { left: 160rem; }
+.noodle-three-quarters { left: 240rem; }
+.noodle-zero { top: 20rem; left: 0; height: 1rem; width: 320rem; background-color: #426074; }
+.noodle-elevation .noodle-zero { background-color: #283f51; }
+.noodle-trace { top: 0; left: 0; width: 320rem; height: 40rem; }
+.noodle-segment {
+    position: absolute;
+    height: 2rem;
+    transform-origin: left center;
+    pointer-events: none;
+}
+.noodle-curvature .noodle-segment { background-color: #fda6d8; }
+.noodle-elevation .noodle-segment { background-color: #7fe5c0; }
+.noodle-probe { background-color: #f4f8fc; }
+.noodle-dot {
+    position: absolute;
+    width: 7rem;
+    height: 7rem;
+    left: -3rem;
+    border-radius: 4rem;
+    background-color: #ffffff;
+    pointer-events: none;
+}
+.noodle-distance { margin-top: 5rem; justify-content: space-between; color: #b9cede; font-size: 14rem; }

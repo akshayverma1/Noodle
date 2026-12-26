@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Noodle.Core/Noodle.Core.csproj" />
+    <Compile Include="../../src/Noodle.Mod/CourseSlice.cs" Link="CourseSlice.cs" />
+    <Compile Include="../../src/Noodle.Mod/RoadPlan.Courses.cs" Link="RoadPlan.Courses.cs" />
+    <Compile Include="../../src/Noodle.Mod/HighwayLanes.cs" Link="HighwayLanes.cs" />
+    <Compile Include="../../src/Noodle.Mod/HighwayCatalog.cs" Link="HighwayCatalog.cs" />
+    <Compile Include="../../src/Noodle.Mod/PreviewArrows.cs" Link="PreviewArrows.cs" />
+    <Compile Include="../../src/Noodle.Mod/LaneTransition.cs" Link="LaneTransition.cs" />
+    <Compile Include="../../src/Noodle.Mod/HighwaySection.cs" Link="HighwaySection.cs" />
+    <Compile Include="../../src/Noodle.Mod/TrackGeometry.cs" Link="TrackGeometry.cs" />
+    <Compile Include="../../src/Noodle.Mod/ConnectSession.cs" Link="ConnectSession.cs" />
+    <Compile Include="../../src/Noodle.Mod/DesignValue.cs" Link="DesignValue.cs" />
+    <Compile Include="../../src/Noodle.Mod/DrawSession.cs" Link="DrawSession.cs" />
+    <Compile Include="../game/MeasureRoad.cs" Link="MeasureRoad.cs" />
+    <Compile Include="../game/JunctionTrace.cs" Link="JunctionTrace.cs" />
+    <Compile Include="../Noodle.Tests/LoopLayouts.cs" Link="LoopLayouts.cs" />
+    <None Update="Data/DrivenLanes*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Reference Include="Game" HintPath="$(CSII_MANAGEDPATH)/Game.dll" Private="false" />
+    <Reference Include="Colossal.Core" HintPath="$(CSII_MANAGEDPATH)/Colossal.Core.dll" Private="false" />
+    <Reference Include="Colossal.Localization" HintPath="$(CSII_MANAGEDPATH)/Colossal.Localization.dll" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(CSII_MANAGEDPATH)/UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="Colossal.Mathematics" HintPath="$(CSII_MANAGEDPATH)/Colossal.Mathematics.dll" Private="false" />
+    <Reference Include="Unity.Entities" HintPath="$(CSII_MANAGEDPATH)/Unity.Entities.dll" Private="false" />
+    <Reference Include="Unity.Collections" HintPath="$(CSII_MANAGEDPATH)/Unity.Collections.dll" Private="false" />
+    <Reference Include="Unity.Mathematics" HintPath="$(CSII_MANAGEDPATH)/Unity.Mathematics.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="CheckGamePath" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(CSII_MANAGEDPATH)/Game.dll')"
+           Text="Set CSII_MANAGEDPATH to the installed game's Cities2_Data/Managed directory." />
+  </Target>
+</Project>

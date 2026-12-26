@@ -1,0 +1,679 @@
+// Small reproducible regressions on a fresh, unsaved practice map.
+// The actual tool prepares/validates/applies every edit. Assertions read
+// the live network, including the logical node and the physical mouths.
+using System;
+using System.Collections.Generic;
+using Colossal.Mathematics;
+using Game.Net;
+using Game.Tools;
+using Unity.Entities;
+using Unity.Mathematics;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+
+namespace Noodle.Mod
+{
+    public sealed partial class ConnectUISystem
+    {
+        internal int ToggleEvents;
+
+        internal bool CheckLoopProfile()
+        {
+            if (sampledPath?.Crossing == null || sampledPath != tool.DisplayPath) return false;
+            double min = double.PositiveInfinity, max = double.NegativeInfinity;
+            for (int i = 0; i < grades.Length; i++)
+            {
+                if (grades[i] < min) min = grades[i];
+                if (grades[i] > max) max = grades[i];
+                SetCursor(i);
+                if (Math.Abs(tool.CursorFraction * sampledPath.Length - distances[i]) > .001) return false;
+            }
+            SetCursor(-1);
+            if (tool.CursorFraction >= 0 || !(min < 0 && max > 0)) return false;
+            for (int i = 0; i <= 10000; i++)
+            {
+                double g = sampledPath.GradeAt(i * sampledPath.Length / 10000);
+                if (g < min - 1e-6 || g > max + 1e-6) return false;
+            }
+            Mod.Log.Info($"PASS loop profile {min:F3}% to {max:F3}%, {grades.Length} map probes");
+            return true;
+        }
+    }
+
+    public sealed partial class ConnectTool
+    {
+        private Handle parallelPress;
+
+        // Capture the real map grip once per press. Calculate each cursor
+        // position from the straight source, independently of the grip axis.
+        internal void TestParallelDrag(double signedGap, bool press = false)
+        {
+            if (press)
+            {
+                CollectHandles();
+                int index = Array.FindIndex(handles, 0, handleCount, h => h.Kind == Grip.Gap);
+                if (index < 0) throw new Exception("No Parallel handle");
+                parallelPress = handles[index];
+            }
+            var axis = Design.Chain.Axis(0);
+            var normal = MathUtils.Right(math.normalize(axis.d.xz - axis.a.xz));
+            double distance = Math.Sign(signedGap) * (Design.Chain.Sections[0].Width + Math.Abs(signedGap));
+            var cursor = (axis.a.xz + axis.d.xz) * .5f + (float)distance * normal;
+            DragParallel(parallelPress, cursor - parallelPress.Point.xz);
+        }
+    }
+
+    public sealed partial class MapSmokeTest
+    {
+        private int interactionStep, inputWait;
+        private readonly List<HighwayPick> grips = new List<HighwayPick>();
+        private MoveEdit[] groupEdits;
+        private HighwayPick rampJoin;
+        private RoadPlan armPlan, lanePlan, cornerPlan;
+        private bool fitFailed;
+        private readonly float3[] laneMouths = new float3[3];
+        private Keyboard testKeys;
+        private Mouse testPointer;
+
+        // Unity may start synthetic devices disabled in a background test.
+        // Touch only the disposable devices created by this suite.
+        private static T TestDevice<T>() where T : InputDevice
+        {
+            var device = InputSystem.AddDevice<T>();
+            if (!device.enabled) InputSystem.EnableDevice(device);
+            return device;
+        }
+
+        private HighwayCatalog.Entry PracticeStreet(int lanes, int back = 0)
+        {
+            foreach (var e in tool.Highways.Entries)
+            {
+                if (!e.RegularStreet || e.Back != back || e.Lanes != lanes) continue;
+                if (back == 2 ? e.Width == 24 && Math.Abs(e.Offsets[0]) < 5 :
+                    e.Width == 16 && Math.Abs(e.Offsets[0]) < 4) return e;
+            }
+            throw new Exception($"Missing standard {lanes}+{back} street");
+        }
+
+        private void RunInteractions()
+        {
+            try { RunInteractionStep(); }
+            catch (Exception error) when (interactionStep > 21 && interactionStep <= 467 && editorChecks.Count == 0)
+            {
+                // The shared seed is in place. Preserve this failure but
+                // collect results from the independent checks in this load.
+                editorErrors.Add("interaction step " + (interactionStep - 1));
+                Mod.Log.Warn("Interaction failure: " + error);
+                if (testKeys?.added == true) InputSystem.RemoveDevice(testKeys);
+                if (testPointer?.added == true) InputSystem.RemoveDevice(testPointer);
+                StartEditorChecks();
+                interactionStep = 467;
+            }
+        }
+
+        private void RunInteractionStep()
+        {
+            int step = interactionStep++;
+            var d = tool.Design;
+            float3 P(float x, float z) => origin + new float3(x, 0, z);
+            float3 Row(int i, int j) => P(-420 + i * 68, 280 + 90 * j);
+            var delta = new float3(3, 0, 11);
+            var loopStart = P(-125, -205);
+            var loopEnd = P(-125, -359);
+            var wideEnd = P(130, 180);
+            var narrowStart = P(280, 180);
+            // The longer approach used to swing about 25 m away from the
+            // corner. Keep the second road a little off the world axes.
+            var cornerA = P(90, -160);
+            var exit = new float3(math.sin(math.radians(3f)), 0, math.cos(math.radians(3f)));
+            var cornerB = cornerA + new float3(220, 0, 0) + 60 * exit;
+            void Need(bool ok, string message)
+            {
+                if (ok) return;
+                TracePreview();
+                throw new Exception($"Interaction {step}: {message}. {tool.BuildStatus} {tool.MoveNote}");
+            }
+            HighwayPick NodeAt(float3 at, WorkMode mode)
+            {
+                var edge = GradeEdge(at, false);
+                var node = EntityManager.GetComponentData<Edge>(edge).m_End;
+                bool ok = HighwayPick.TryPick(EntityManager, node, at, mode, left, out var pick, out var reason);
+                Need(ok && pick.Node == node, "No pick at " + at + " " + reason);
+                return pick;
+            }
+            void CheckGrips(bool moved)
+            {
+                Need(d.Selection.Length == grips.Count && d.Placing, "Selection lost");
+                foreach (var grip in grips)
+                {
+                    var position = EntityManager.GetComponentData<Node>(grip.Node).m_Position;
+                    Need(math.distance(position, grip.Position + (moved ? delta : float3.zero)) < .015f,
+                        "Group displacement changed at " + position);
+                }
+            }
+            if (step == 0)
+            {
+                quitAt = UnityEngine.Time.realtimeSinceStartup + 240;
+                var courses = new List<NetCourse>();
+                var types = new List<Entity>();
+                void Straight(float3 from, float3 to, int lanes, float3? logical = null, bool street = false, int back = 0)
+                {
+                    var course = RoadPlan.Course(NetUtils.StraightCurve(from, to), Entity.Null, Entity.Null, 0, 1);
+                    if (logical.HasValue) course.m_StartPosition.m_Position = logical.Value;
+                    courses.Add(course);
+                    types.Add((street ? PracticeStreet(lanes, back) : tool.Highways.Stock(lanes)).Prefab);
+                }
+                for (int j = 0; j < 2; ++j)
+                for (int i = 0; i < 5; ++i)
+                {
+                    Straight(Row(i, j), Row(i + 1, j), 2);
+                    // Group redo leaves both of these rows displaced. Use
+                    // untouched, equally spaced nodes for later grip tests.
+                    Straight(EditorRow(i, j), EditorRow(i + 1, j), 2);
+                }
+                Straight(P(465, 150), P(535, 175), 1);
+                Straight(P(535, 175), P(605, 150), 1);
+                // Two straight, same-prefab highways with a shared logical
+                // node and a 2 m lateral offset at their mouths.
+                Straight(P(100, 60), P(225, 60), 2);
+                Straight(P(225, 62), P(350, 62), 2, P(225, 60));
+                Straight(P(55, 365), P(185, 365), 3);
+                Straight(P(185, 365), P(300, 365), 3);
+                Straight(P(300, 365), P(430, 365), 3);
+                Straight(loopStart - new float3(88, 0, 0), loopStart, 3);
+                Straight(loopEnd, loopEnd - new float3(88, 0, 0), 3);
+                // A pre-existing 3% to level to 2% step, read in both
+                // directions to check the unedited approach tangents.
+                Straight(P(-550, -220) + new float3(0, 2.4f, 0), P(-470, -220), 1);
+                Straight(P(-470, -220), P(-400, -220), 1);
+                Straight(P(-400, -220), P(-330, -220), 1);
+                Straight(P(-330, -220), P(-260, -220), 1);
+                Straight(P(-260, -220), P(-180, -220) + new float3(0, 1.6f, 0), 1);
+                // Continuous stock highways, a lane drop, and an undivided
+                // street that widens into a divided one. Alternate storage
+                // direction on the street independently of driving direction.
+                for (int i = 0; i < 6; ++i)
+                {
+                    float x = -620 + i * 60;
+                    Straight(P(x, -140), P(x + 60, -140), i < 3 ? 3 : 2);
+                    var west = P(x, -315);
+                    var eastEnd = P(x + 60, -315);
+                    int lanes = i < 3 ? 1 : 2;
+                    bool invert = i == 1 || i == 4;
+                    Straight(invert ? eastEnd : west, invert ? west : eastEnd, lanes, street: true, back: lanes);
+                }
+                Straight(P(-500, -60), P(-315, -60), 3);
+                Straight(P(-285, 0), P(-100, 0), 3);
+                Straight(P(265, -310), P(315, -310), 1);
+                Straight(P(385, -270), P(572, -270), 1);
+                Straight(cornerA - new float3(80, 0, 0), cornerA, 1);
+                Straight(cornerB, cornerB + 80 * exit, 1);
+                Straight(P(-525, -405), P(-400, -405), 3, street: true);
+                Straight(P(-250, -405), P(-125, -405), 2, street: true);
+                Straight(P(125, -635), P(325, -635), 1);
+                Straight(P(325, -515), P(125, -515), 1);
+                Straight(P(-580, 90), P(-440, 90), 1);
+                Straight(P(-440, 210), P(-580, 210), 1);
+                Straight(P(-435, 530), P(-245, 530), 1, street: true, back: 1);
+                // Independent streets for automatic crossings, terminal
+                // branches, node reuse and the no-junction warning.
+                Straight(P(480, 310), P(615, 310), 1, street: true, back: 1);
+                Straight(P(70, 520), P(240, 520), 1, street: true, back: 1);
+                Straight(P(290, 520), P(455, 520), 1, street: true, back: 1);
+                Straight(P(-80, 520), P(-10, 520), 1, street: true, back: 1);
+                Straight(P(-10, 520), P(45, 520), 1, street: true, back: 1);
+                Straight(P(-460, -540), P(-290, -540), 1, street: true, back: 1);
+                Straight(P(5, 180), wideEnd, 2, street: true, back: 2);
+                // The single lane should head east from B. The catalog
+                // normally orients the double lane in the forward direction.
+                var far = P(405, 180);
+                bool east = PracticeStreet(2, 1).Reverse;
+                Mod.Log.Info($"Test street pair {PracticeStreet(2, 2).Name} to {PracticeStreet(2, 1).Name}");
+                Straight(east ? narrowStart : far, east ? far : narrowStart, 2, street: true, back: 1);
+                tool.TestPlan = new RoadPlan(types[0], courses.ToArray(), types: types.ToArray());
+            }
+            if (step == 12) Apply("Seed interaction cases");
+
+            if (step == 21)
+            {
+                tool.Command("move");
+                grips.Add(NodeAt(Row(1, 0), WorkMode.Move));
+                grips.Add(NodeAt(Row(3, 0), WorkMode.Move));
+                grips.Add(NodeAt(Row(4, 1), WorkMode.Move));
+                // Virtual input is confined to this test process. Release
+                // both buttons before the next tool update to catch lost taps.
+                testKeys = TestDevice<Keyboard>();
+                testPointer = TestDevice<Mouse>();
+            }
+            if (step >= 22 && step <= 31)
+            {
+                int press = (step - 22) / 2;
+                if (step % 2 == 0)
+                {
+                    inputWait = 0;
+                    InputSystem.QueueStateEvent(testKeys, new KeyboardState(press % 2 == 0 ? Key.LeftShift : Key.RightShift));
+                    InputSystem.QueueStateEvent(testPointer, new MouseState().WithButton(MouseButton.Left));
+                    InputSystem.QueueStateEvent(testPointer, new MouseState());
+                    InputSystem.QueueStateEvent(testKeys, new KeyboardState());
+                }
+                else
+                {
+                    // The game can run a simulation tick before Unity next
+                    // processes the device queue. Never resend a missed click.
+                    if (!tool.ReceivedShiftClick && ++inputWait < 10)
+                    {
+                        --interactionStep;
+                        return;
+                    }
+                    Need(tool.ReceivedShiftClick, $"Shift click lost between updates (keys {testKeys.enabled}, mouse {testPointer.enabled})");
+                    if (inputWait > 0) Mod.Log.Info($"Shift click arrived after {inputWait} extra ticks");
+                    tool.PressNetwork(grips[press < 3 ? press : 1]);
+                    Need(d.Selection.Length == (press < 3 ? press + 1 : press - 1), "Shift selection count");
+                }
+            }
+            if (step == 32)
+            {
+                InputSystem.RemoveDevice(testPointer);
+                InputSystem.RemoveDevice(testKeys);
+                Need(!tool.ReceivedShiftClick, "Shift click repeated");
+                Mod.Log.Info("PASS left and right Shift clicks, quick release and deselect");
+                tool.PickNetwork(grips[0]);
+                CheckGrips(false);
+                tool.PlaceNetwork(grips[0].Position + delta);
+            }
+            if (step == 39)
+            {
+                groupEdits = tool.Pending?.Moves;
+                Need(tool.CanBuild && groupEdits?.Length == 2, "Expected two separate stretches in one preview");
+                tool.ReleaseMove(true, true);
+            }
+            if (step == 48)
+            {
+                CheckGrips(true);
+                Need(tool.CanRetune && tool.CanUndo, "No group undo or stiffness adjustment");
+                tool.Command("set-stiffness:77");
+            }
+            if (step == 59) Apply("Apply group stiffness");
+            if (step == 70)
+            {
+                CheckGrips(true);
+                tool.Command("undoMove");
+            }
+            if (step == 81)
+            {
+                CheckGrips(true);
+                foreach (var edit in groupEdits)
+                    Need(edit.Target.Read(EntityManager, edit.Pivot) != null, "Undo skipped the drag");
+                Need(d.Stiffness == 45 && tool.CanRetune && tool.CanRedo, "History after stiffness");
+                tool.Command("undoMove");
+            }
+            if (step == 92)
+            {
+                CheckGrips(false);
+                foreach (var edit in groupEdits)
+                    Need(edit.Source.Read(EntityManager, edit.Pivot) != null, "Group undo lost geometry");
+                tool.Command("redoMove");
+            }
+            if (step == 103)
+            {
+                CheckGrips(true);
+                tool.Command("redoMove");
+            }
+            if (step == 114)
+            {
+                CheckGrips(true);
+                Need(!tool.CanRedo && d.Stiffness == 77, "Stiffness redo");
+                Mod.Log.Info("PASS three grips across two roads, independent stiffness undo/redo and selection");
+                tool.Command("reset");
+                tool.Command("single");
+                grips.Clear();
+                var seam = NodeAt(P(225, 60), WorkMode.Move);
+                Need(seam.Second != null && math.distance(seam.First.Axis.d, seam.Second.Axis.a) > 1.95f,
+                    "Fixture lacks a real offset");
+                grips.Add(seam);
+                tool.PickNetwork(seam);
+                tool.PlaceNetwork(seam.Position + delta);
+            }
+            if (step == 126)
+            {
+                Need(tool.CanBuild, "Offset node would not move");
+                groupEdits = tool.Pending.Moves;
+                tool.ReleaseMove(true, true);
+            }
+            if (step == 138)
+            {
+                CheckGrips(true);
+                var grip = d.Pick;
+                Need(math.distance(grip.First.Axis.d, grip.Second.Axis.a) < .015f, "Offset not closed");
+                tool.Command("undoMove");
+            }
+            if (step == 150)
+            {
+                CheckGrips(false);
+                Need(groupEdits[0].Source.Read(EntityManager, 1) != null, "Undo changed an offset mouth");
+                Mod.Log.Info("PASS move and exact undo at a shared node with 2 m offset mouths");
+                tool.Command("split");
+                rampJoin = NodeAt(P(185, 365), WorkMode.Split);
+                Need(rampJoin.HoldLast, "Far end is not attached");
+                tool.PickNetwork(rampJoin);
+                tool.Command("ramp-remove");
+                tool.Command("right");
+            }
+            if (step == 164)
+            {
+                armPlan = tool.Pending;
+                Apply("Build ramp at an attached straight");
+            }
+            if (step == 178)
+            {
+                var c = EntityManager.GetComponentData<Curve>(rampJoin.Second.Id).m_Bezier;
+                var old = rampJoin.Second.Axis;
+                Need(math.distance(c.a - old.a, c.d - old.d) < .015f && HighwayLanes.Straight(c) &&
+                    JoinPoint.Same(c, armPlan.Courses[armPlan.Design.FirstPart].m_Curve), "Ramp rotated the through segment");
+                var next = EntityManager.GetComponentData<Curve>(GradeEdge(P(430, 365), false)).m_Bezier;
+                Need(math.distance(next.a, P(300, 365)) < .015f && HighwayLanes.Straight(next), "Ramp moved the next road");
+                StraightLanes(rampJoin.First.Id, rampJoin.Second.Id, true, "Attached ramp");
+                Mod.Log.Info("PASS ramp aligned the through lanes without rotating or moving the next road");
+                tool.Command("connect");
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(loopStart, false), loopStart, out a, out _), "Loop A");
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(loopEnd, true), loopEnd, out b, out _), "Loop B");
+                var streetA = P(-400, -405);
+                var streetB = P(-250, -405);
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(streetA, false), streetA, out var avenue, out _), "Street A");
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(streetB, true), streetB, out var street, out _), "Street B");
+                var narrow = P(385, -270);
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(narrow, true), narrow, out var one, out _), "Highway B");
+                void Picks(HighwayLanes first, HighwayLanes second)
+                {
+                    tool.Command("reset");
+                    tool.Session.Pick(first);
+                    tool.Session.Pick(second);
+                }
+                var ramp = tool.Highways.Stock(1);
+                Need(tool.Highways.RampRecommendation == ramp, "Missing one-lane highway recommendation");
+                Picks(a, b);
+                Need(tool.Connector == tool.Highways.Stock(3), "Same highway default");
+                Picks(a, one);
+                Need(tool.Connector == ramp, "Narrow highway at B");
+                Picks(one, a);
+                Need(tool.Connector == ramp, "Narrow highway at A");
+                Picks(a, b);
+                tool.Command("road-" + ramp.Index);
+                Picks(avenue, street);
+                Need(tool.Connector == PracticeStreet(2), "Highway preference leaked into a street");
+                tool.Command("road-" + PracticeStreet(3).Index);
+                Picks(a, b);
+                Need(tool.Connector == ramp, "Forgot preferred highway");
+                tool.Command("road-0");
+                Need(tool.Connector == tool.Highways.Stock(3), "Auto did not restore highway matching");
+                Picks(avenue, street);
+                Need(tool.Connector == PracticeStreet(3), "Forgot preferred street");
+                tool.Command("road-0");
+                Need(tool.Connector == PracticeStreet(2), "Auto did not restore street matching");
+                Mod.Log.Info("PASS Connect matched both highway widths and streets, remembered separate choices and restored Auto");
+                Picks(a, b);
+                tool.Command("loop");
+                tool.Command("road-" + ramp.Index);
+                if (tool.Session.Slide) tool.Command("slide");
+            }
+            for (int lane = 1; lane <= 3; ++lane)
+            {
+                if (step == 180 + (lane - 1) * 18)
+                {
+                    tool.Command("set-a:" + lane);
+                    tool.Command("set-b:" + lane);
+                    if (lane == 3)
+                    {
+                        tool.Command("under");
+                        tool.Command("set-grade:-5");
+                    }
+                }
+                if (step != 194 + (lane - 1) * 18) continue;
+                var plan = tool.Pending;
+                Need(plan != null && plan.Start.Contact.HasValue && plan.End.Contact.HasValue, "Loop lost lane " + lane);
+                var start = plan.Courses[0].m_Curve.a;
+                var end = plan.Courses[plan.Courses.Length - 1].m_Curve.d;
+                laneMouths[lane - 1] = start;
+                Mod.Log.Info($"Loop A{lane} to B{lane} from {start} to {end}, {tool.CanBuild} {tool.BuildStatus}");
+                if (!tool.CanBuild) TracePreview();
+                Need(tool.CanBuild, "Native loop preview did not connect both selected lanes " + lane);
+                Need(math.distance(start, plan.Start.Contact.Value) < .025f &&
+                    math.distance(end, plan.End.Contact.Value) < .025f, "Loop centre missed the selected lane");
+                if (lane > 1) Need(math.distance(start, laneMouths[lane - 2]) > 2.5f, "Loop did not shift with the lane");
+                if (lane == 3)
+                {
+                    Need(World.GetExistingSystemManaged<ConnectUISystem>().CheckLoopProfile(), "Loop profile or map cursor");
+                    lanePlan = plan;
+                    Apply("Build a one-lane loop from lane three");
+                }
+            }
+            if (step == 247)
+            {
+                var first = EntityManager.GetComponentData<Curve>(GradeEdge(laneMouths[2], true)).m_Bezier;
+                Need(math.distance(first.a, lanePlan.Start.Contact.Value) < .025f, "Loop centred after apply");
+                var tail = EntityManager.GetComponentData<Curve>(GradeEdge(lanePlan.End.Contact.Value, false)).m_Bezier;
+                var junction = EntityManager.GetComponentData<Curve>(b.Edge).m_Bezier;
+                double Grade(float3 v) => 100 * v.y / math.length(v.xz);
+                double gradeJump = Math.Abs(Grade(tail.d - tail.c) - Grade(junction.b - junction.a));
+                Need(!lanePlan.Reference.Crossing.Over && lanePlan.Reference.Crossing.LowerGrade == -5 &&
+                    gradeJump < .02, "Built loop ended with a grade step of " + gradeJump);
+                Mod.Log.Info($"PASS built -5% exit to level road, actual slope difference {gradeJump:F4}%");
+                Need(RouteProbe.Check(EntityManager, a.Edge, b.Edge, out var lanes), "Loop lanes " + lanes);
+                Need(PathProbe.Check(World, a.Edge, b.Edge, out var route), "Loop routing " + route);
+                Mod.Log.Info("PASS loop picks and built third-lane loop " + lanes + " " + route);
+                tool.Command("reset");
+                tool.Command("road-" + tool.Highways.Stock(1).Index);
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(P(-500, -60), true), P(-400, -54), out a, out _), "Ramp A");
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(P(-100, 0), false), P(-200, -6), out b, out _), "Ramp B");
+                tool.Session.Pick(a);
+                tool.Command("set-a:1");
+                tool.Session.Pick(b);
+                tool.Command("set-b:3");
+                tool.Command("balance");
+            }
+            if (step == 260)
+            {
+                fitFailed = !tool.CanBuild;
+                Mod.Log.Info($"Balance with a receiving lane: {tool.CanBuild} {tool.BuildStatus}");
+                var s = tool.Session;
+                Need(s.ChangeA == -1 && s.ChangeB == 1 && s.AngleA == (s.Anarchy ? 0 : 6) && s.AngleA == s.AngleB,
+                    "Wrong angles for a lane drop and gain");
+                Mod.Log.Info($"PASS Balance fork angles {s.AngleA:F1}° and {s.AngleB:F1}°, Anarchy {s.Anarchy}");
+                if (!tool.CanBuild) TracePreview();
+                tool.Command("reset");
+                tool.Command("loop");
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(P(315, -310), false), P(315, -310), out a, out _), "Short A");
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(P(385, -270), true), P(385, -270), out b, out _), "Short B");
+                tool.Session.Pick(a);
+                tool.Session.Pick(b);
+            }
+            if (step == 273)
+            {
+                Need(!tool.Session.Slide && tool.Session.ShiftA == 0 && tool.Session.ShiftB == 0, "Fixed changed the picks");
+                tool.Command("slide");
+            }
+            if (step == 286)
+            {
+                var s = tool.Session;
+                Mod.Log.Info($"Sliding short ends: {s.ShiftA:F2}/{s.RoomA:F2} and {s.ShiftB:F2}/{s.RoomB:F2}, " +
+                    $"radius {s.Radius:F2}, holding {s.HoldingPicks}, {tool.CanBuild} {tool.BuildStatus}");
+                Need(tool.CanBuild && s.ShiftA > 1 && s.ShiftB > 1, "Short free approaches did not slide");
+                Need(!fitFailed, "Balanced four-lane merge failed");
+                Mod.Log.Info("PASS balanced merge and sliding approaches");
+                tool.Command("parallel");
+                tool.PickNetwork(NodeAt(P(315, -310), WorkMode.Parallel));
+                tool.Command("collapse");
+            }
+            if (step == 291)
+            {
+                Need(tool.ToolbarOnly && !tool.Active && tool.Pending == null, "Closing a panel left a map tool");
+                tool.Command("parallel");
+            }
+            if (step == 297)
+            {
+                Need(tool.Active && !tool.ToolbarOnly && d.CopyBeside && d.Pick != null &&
+                    math.distance(d.Pick.Position, P(315, -310)) < .015f,
+                    "Parallel did not restore its draft");
+                var edge = GradeEdge(P(265, -310), true);
+                var node = EntityManager.GetComponentData<Edge>(edge).m_Start;
+                Need(HighwayPick.TryPick(EntityManager, node, P(265, -310), WorkMode.Parallel, left,
+                    out var end, out var error), "Parallel end " + error);
+                tool.PickNetwork(end);
+                tool.Command("copyOpposite");
+                tool.Command("right");
+                tool.Command("set-gap:4");
+            }
+            void CheckParallel(bool right, double gap)
+            {
+                Need(d.Right == right && Math.Abs(d.Gap - gap) < .01 && d.FlipCopy, "Parallel side, gap or direction");
+                Need(tool.CanBuild && d.Chain?.Count == 1 && d.Path != null, "Parallel preview");
+                var source = d.Chain.Axis(0);
+                var normal = MathUtils.Right(math.normalize(source.d.xz - source.a.xz));
+                var copy = tool.Pending.Courses[0].m_Curve;
+                var distance = math.dot(copy.a.xz - source.a.xz, normal);
+                Need(Math.Abs(distance - (right ? 1 : -1) * (d.Chain.Sections[0].Width + gap)) < .015 &&
+                    copy.a.x > copy.d.x, "Parallel copy was on the wrong side or reversed");
+            }
+            if (step == 310) { CheckParallel(true, 4); tool.TestParallelDrag(-7.5, true); }
+            if (step == 323) { CheckParallel(false, 7.5); tool.TestParallelDrag(5); }
+            if (step == 336) { CheckParallel(true, 5); tool.TestParallelDrag(-4); }
+            if (step == 349) { CheckParallel(false, 4); tool.TestParallelDrag(8, true); }
+            if (step == 362)
+            {
+                CheckParallel(true, 8);
+                Mod.Log.Info("PASS Parallel grip crossed both ways, preserving direction and edge gap");
+                tool.Command("connect");
+                var narrow = PracticeStreet(2, 1);
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(wideEnd, false), wideEnd, out a, out _, true, left)
+                    && a.Count == 2 && a.Opposite == 2, "Wide street at A");
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(narrowStart, narrow.Reverse), narrowStart, out b, out _, false, left)
+                    && b.Count == 1 && b.Opposite == 2, "Asymmetric street at B");
+                tool.Session.Pick(a);
+                tool.Session.Pick(b);
+            }
+            if (step == 378)
+            {
+                var entry = tool.Pending?.BuildType;
+                Need(entry != null && entry.Prefab == PracticeStreet(2, 1).Prefab && entry.Lanes == 1 && entry.Back == 2,
+                    "Preview reversed the narrower street at B");
+                Need(tool.BuildStatus.EndsWith("1 out · 2 back"), "Incorrect asymmetric street lane count");
+                var arrows = new PreviewArrows(entry);
+                Need(arrows.Both && (arrows.Outward - arrows.Return) * (left ? -1 : 1) > 2,
+                    "Green arrows do not follow the two street carriageways");
+                Mod.Log.Info($"PASS street preview arrows at {arrows.Outward:F2} and {arrows.Return:F2} m, LHT {left}");
+                Apply("Auto 2+2 to 1+2 street");
+            }
+            if (step == 395)
+            {
+                Need(PathProbe.Check(World, a.Edge, b.Edge, out string forward, both: true), "Street A to B " + forward);
+                Need(PathProbe.Check(World, b.Edge, a.Edge, out string back, both: true), "Street B to A " + back);
+                Need(RouteProbe.Check(EntityManager, b.Edge, a.Edge, out string lanes, both: true), "Return lanes " + lanes);
+                Mod.Log.Info("PASS Auto built a 1+2 street matching B, both directions routed and both return lanes connected");
+                tool.Command("reset");
+                tool.Command("road-0");
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(cornerA, false), cornerA, out a, out _), "Corner A");
+                Need(HighwayLanes.TryPick(EntityManager, GradeEdge(cornerB, true), cornerB, out b, out _), "Corner B");
+                tool.Session.Pick(a);
+                tool.Session.Pick(b);
+            }
+            if (step == 410)
+            {
+                cornerPlan = tool.Pending;
+                var path = cornerPlan?.Reference;
+                Need(path != null && !path.IsLoop && path.Pieces.Count == 4 &&
+                    Math.Abs(path.Pieces[0].Length - 160) < .05 && path.Pieces[0].Start == 0 && path.Pieces[0].End == 0,
+                    "Corner lost its straight approach");
+                var arrows = new PreviewArrows(cornerPlan.BuildType);
+                Need(!arrows.Both && !arrows.Reverse && arrows.Scale > 0, "One-way corner should only point forward");
+                tool.Command("set-bend:2");
+            }
+            if (step == 423)
+            {
+                var grip = cornerPlan.Reference.BendPoint;
+                var edited = tool.Pending?.Reference;
+                Need(tool.CanBuild && edited != null && Math.Abs(edited.BendPoint.X - grip.X) < .01 &&
+                    Math.Abs(edited.BendPoint.Y - grip.Y - 2) < .01, "Corner handle missed its target");
+                tool.Command("set-bend:0");
+            }
+            if (step == 436)
+            {
+                Need(tool.CanBuild && Math.Abs(tool.Pending.Reference.Length - cornerPlan.Reference.Length) < .001,
+                    "Restoring the corner changed its shape");
+                Mod.Log.Info("PASS edited the corner by 2 m and restored the tangent");
+                cornerPlan = tool.Pending;
+                Apply("Build 87 degree corner");
+            }
+            if (step == 453)
+            {
+                Need(PathProbe.Check(World, a.Edge, b.Edge, out var route), "Corner routing " + route);
+                Need(RouteProbe.Check(EntityManager, a.Edge, b.Edge, out var lanes), "Corner lanes " + lanes);
+                var chain = RouteProbe.Chain(EntityManager, a.Edge, b.Edge);
+                // A cubic stays inside the convex hull of its controls. Test
+                // all of them against both approach lines after native Apply.
+                float away = 0;
+                void CheckCorner(float3 p)
+                {
+                    float fromExit = exit.z * (cornerB.x - p.x) - exit.x * (cornerB.z - p.z);
+                    away = math.max(away, -math.min(p.z - cornerA.z, fromExit));
+                }
+                for (int i = 2; i < chain.Count - 1; i += 2)
+                {
+                    var c = EntityManager.GetComponentData<Curve>(chain[i]).m_Bezier;
+                    CheckCorner(c.a);
+                    CheckCorner(c.b);
+                    CheckCorner(c.c);
+                    CheckCorner(c.d);
+                }
+                Need(away < .005f, "Corner veered out by " + away);
+                Mod.Log.Info("PASS 87 degree Curve with a 160 m straight, outward deviation " + away + " m. " +
+                    MeasureRoad.Compare(EntityManager, a.Edge, b.Edge, cornerPlan));
+                tool.Command("split");
+                tool.Command("ramp-auto");
+                tool.PickNetwork(NodeAt(P(-245, 530), WorkMode.Split));
+            }
+            if (step == 466)
+            {
+                Need(d.LaneAction == 1 && d.Wider?.Prefab == PracticeStreet(2, 1).Prefab &&
+                    d.Second?.Prefab == PracticeStreet(1).Prefab, "Wrong automatic ramp roads");
+                Need(tool.CanBuild, "Automatic street ramp blocked");
+                Mod.Log.Info("PASS automatic main road and ramp on a two-way street: " + d.Wider.Name + " and " + d.Second.Name);
+                StartEditorChecks();
+            }
+            if (step > 466 && editorChecks.Count != 0)
+            {
+                RunEditorCheck();
+                --interactionStep;
+                return;
+            }
+            if (step == 467)
+            {
+                tool.Command("draw");
+                Need(tool.Drawing && !d.CopyBeside, "Draw did not open independently");
+                Mod.Log.Info("PASS toolbar collapse and Parallel resume");
+                tool.Command("cancel");
+                testKeys = TestDevice<Keyboard>();
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftCtrl, Key.LeftShift, Key.R));
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState());
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.N));
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState());
+            }
+            if (step == 476)
+            {
+                Need(World.GetExistingSystemManaged<ConnectUISystem>().ToggleEvents == 0, "Unexpected shortcut");
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.RightCtrl, Key.LeftShift, Key.N));
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState());
+            }
+            if (step == 485)
+            {
+                Need(World.GetExistingSystemManaged<ConnectUISystem>().ToggleEvents == 1, "Ctrl + Shift + N missed");
+                InputSystem.RemoveDevice(testKeys);
+                if (tool.ToolbarOnly || tool.Active) tool.Command("cancel");
+                Mod.Log.Info("PASS Ctrl + Shift + N, bare N and previous chord ignored");
+                if (editorErrors.Count != 0) throw new Exception("Editor checks failed: " + string.Join(", ", editorErrors));
+                Mod.Log.Info("PASS interaction suite");
+                frame = 500;
+                quitAt = UnityEngine.Time.realtimeSinceStartup + 3;
+            }
+        }
+    }
+}

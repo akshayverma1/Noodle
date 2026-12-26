@@ -1,0 +1,418 @@
+// Independent checks in one disposable city. A failed edit should not
+// prevent collecting results for unrelated tools in the same session.
+using System;
+using System.Collections.Generic;
+using Game.Net;
+using Unity.Entities;
+using Unity.Mathematics;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+
+namespace Noodle.Mod
+{
+    public sealed partial class ConnectTool
+    {
+        internal Action<float> TestContactDrag(bool first)
+        {
+            CollectHandles();
+            var kind = first ? Grip.A : Grip.B;
+            int index = Array.FindIndex(handles, 0, handleCount, h => h.Kind == kind);
+            if (index < 0) throw new Exception("No grip " + kind);
+            var press = handles[index];
+            return shift => DragContact(press, new float2(shift, 0));
+        }
+    }
+
+    public sealed partial class MapSmokeTest
+    {
+        private readonly Queue<(string title, int frames, Action<int> tick)> editorChecks =
+            new Queue<(string, int, Action<int>)>();
+        private readonly List<string> editorErrors = new List<string>();
+        private int editorTick;
+
+        private void RunEditorCheck()
+        {
+            if (editorTick < 0) { editorTick++; return; }
+            var test = editorChecks.Peek();
+            try
+            {
+                test.tick(editorTick++);
+                if (editorTick <= test.frames) return;
+                Mod.Log.Info("PASS " + test.title);
+            }
+            catch (Exception error)
+            {
+                editorErrors.Add(test.title);
+                Mod.Log.Warn($"Editor check {test.title} at tick {editorTick - 1}: {error}");
+                if (tool.Pending?.Drawing != null)
+                    foreach (var join in tool.Pending.Drawing.Junctions) Mod.Log.Info("Junction " + join.Trace);
+                TracePreview();
+                if (testKeys?.added == true) InputSystem.RemoveDevice(testKeys);
+                if (testPointer?.added == true) InputSystem.RemoveDevice(testPointer);
+            }
+            editorChecks.Dequeue();
+            editorTick = -4;
+        }
+
+        private float3 EditorRow(int index, int row) => origin + new float3(-195 + index * 68, 0, 637 + row * 90);
+
+        private void StartEditorChecks()
+        {
+            void Need(bool ok, string what)
+            {
+                if (!ok) throw new Exception($"{what}. {tool.BuildStatus} {tool.MoveNote}");
+            }
+            float3 P(float x, float z) => origin + new float3(x, 0, z);
+            float3 Row(int i, int j) => EditorRow(i, j);
+            HighwayPick NodeAt(float3 position, WorkMode mode)
+            {
+                var node = EntityManager.GetComponentData<Edge>(GradeEdge(position, false)).m_End;
+                Need(HighwayPick.TryPick(EntityManager, node, position, mode, left, out var result, out var reason),
+                    "Cannot select " + position + " " + reason);
+                return result;
+            }
+            void Connect()
+            {
+                tool.Command("connect");
+                tool.Command("reset");
+                tool.Command("road-" + tool.Highways.Stock(1).Index);
+            }
+            var d = tool.Design;
+            editorChecks.Enqueue(("Alt-click to toggle a corner", 36, step =>
+            {
+                if (step == 0)
+                {
+                    tool.Command("move");
+                    tool.Command("spread");
+                    testKeys = TestDevice<Keyboard>();
+                    testPointer = TestDevice<Mouse>();
+                }
+                if (step == 3 || step == 21)
+                {
+                    inputWait = 0;
+                    InputSystem.QueueStateEvent(testKeys, new KeyboardState(step == 3 ? Key.LeftAlt : Key.RightAlt));
+                    InputSystem.QueueStateEvent(testPointer, new MouseState().WithButton(MouseButton.Left));
+                    InputSystem.QueueStateEvent(testPointer, new MouseState());
+                    InputSystem.QueueStateEvent(testKeys, new KeyboardState());
+                }
+                if (step == 4 || step == 22)
+                {
+                    if (!tool.ReceivedAltClick && ++inputWait < 10) { --editorTick; return; }
+                    Need(tool.ReceivedAltClick && !tool.ReceivedShiftClick, "Alt click lost between updates");
+                    var grip = NodeAt(P(535, 175), WorkMode.Move);
+                    Need(d.Corners.Contains(grip.Node) == (step == 22), "Wrong initial corner flag");
+                    tool.PressNetwork(grip);
+                }
+                if (step == 36)
+                {
+                    InputSystem.RemoveDevice(testKeys);
+                    InputSystem.RemoveDevice(testPointer);
+                    Need(!tool.MoveBusy && d.Placing && d.CanMark && !d.Sharp && !d.Corners.Contains(d.Pick.Node),
+                        "Failed to smooth the corner");
+                    Mod.Log.Info("PASS Alt-click sharp and smooth, both keys, including quick releases");
+                }
+            }));
+
+            RoadPlan shortLoop = null;
+            MoveEdit loopEdit = null;
+            editorChecks.Enqueue(("Elastic move of a crossing loop", 76, step =>
+            {
+                if (step == 0)
+                {
+                    Connect();
+                    tool.Command("loop");
+                    if (!tool.Session.Slide) tool.Command("slide");
+                    Need(HighwayLanes.TryPick(EntityManager, GradeEdge(P(315, -310), false), P(315, -310), out a, out _), "Slide A");
+                    Need(HighwayLanes.TryPick(EntityManager, GradeEdge(P(385, -270), true), P(385, -270), out b, out _), "Slide B");
+                    tool.Session.Pick(a);
+                    tool.Session.Pick(b);
+                }
+                if (step == 13)
+                {
+                    shortLoop = tool.Pending;
+                    Need(shortLoop?.Reference?.Crossing != null, "Missing self-crossing loop");
+                    Apply("Build isolated crossing loop");
+                }
+                if (step == 30)
+                {
+                    tool.Command("move");
+                    tool.Command("spread");
+                    var at = shortLoop.Courses[shortLoop.Courses.Length / 2].m_Curve.d;
+                    var grip = NodeAt(at, WorkMode.Move);
+                    tool.PickNetwork(grip);
+                    tool.PlaceNetwork(grip.Position + new float3(4, 0, 1));
+                }
+                if (step == 44)
+                {
+                    loopEdit = tool.Pending?.Moves?[0];
+                    Need(tool.CanBuild && loopEdit != null && !loopEdit.Seed.Whole && loopEdit.Seed.CanAdjust &&
+                        !loopEdit.Seed.Start.HasValue && !loopEdit.Seed.End.HasValue &&
+                        math.distance(loopEdit.Target.Positions[0], loopEdit.Source.Positions[0]) < 2 &&
+                        math.distance(loopEdit.Target.Positions[loopEdit.Pivot], loopEdit.Source.Positions[loopEdit.Pivot]) > 4 &&
+                        math.isfinite(tool.Pending.Separation), "Elastic did not deform the open loop or lost clearance");
+                    Mod.Log.Info("Elastic loop deck gap " + tool.Pending.Separation);
+                    tool.ReleaseMove(true, true);
+                }
+                if (step == 59)
+                {
+                    Need(!tool.MoveBusy && tool.CanRetune && loopEdit.Target.Read(EntityManager, loopEdit.Pivot) != null,
+                        "Elastic loop did not commit");
+                    tool.Command("undoMove");
+                }
+                if (step == 76)
+                {
+                    Need(!tool.MoveBusy && loopEdit.Source.Read(EntityManager, loopEdit.Pivot) != null,
+                        "Undo did not restore the loop");
+                    Mod.Log.Info("PASS elastic move and exact undo on an isolated self-crossing loop");
+                }
+            }));
+
+            void Anarchy(bool enabled)
+            {
+                if (Has("Anarchy") && tool.Anarchy.Enabled != enabled) tool.Command("anarchy");
+            }
+
+            foreach (string shape in new[] { "straight", "curve" })
+            {
+                var start = shape == "straight" ? P(-440, 90) : P(325, -635);
+                var end = shape == "straight" ? P(-440, 210) : P(325, -515);
+                editorChecks.Enqueue(("Opposing highway " + shape + " along existing lanes", 15, step =>
+                {
+                    if (step == 0)
+                    {
+                        Connect();
+                        Anarchy(true);
+                        tool.Command(shape);
+                        var offset = new float3(shape == "straight" ? 70 : 100, 0, 0);
+                        Need(HighwayLanes.TryPick(EntityManager, GradeEdge(start, false), start - offset, out var u, out _, true), "A");
+                        Need(HighwayLanes.TryPick(EntityManager, GradeEdge(end, true), end - offset, out var v, out _, false), "B");
+                        tool.Session.Pick(u);
+                        tool.Session.Pick(v);
+                        tool.Command("keep");
+                    }
+                    if (step != 15) return;
+                    Need(tool.CanBuild && tool.Pending.Start.Interior && tool.Pending.End.Interior &&
+                        tool.Pending.Reference.Crossing == null, "Could not connect opposing carriageways at midpoints");
+                }));
+                editorChecks.Enqueue(("Built and routed opposing highway " + shape, 33, step =>
+                {
+                    if (step == 0)
+                    {
+                        Connect();
+                        Anarchy(false);
+                        tool.Command(shape);
+                        Need(HighwayLanes.TryPick(EntityManager, GradeEdge(start, false), start, out a, out _, true), "A");
+                        Need(HighwayLanes.TryPick(EntityManager, GradeEdge(end, true), end, out b, out _, false), "B");
+                        tool.Session.Pick(a);
+                        tool.Session.Pick(b);
+                    }
+                    if (step == 15)
+                    {
+                        var path = tool.Pending?.Reference;
+                        Need(tool.CanBuild && path != null && !path.IsLoop && path.Crossing == null &&
+                            (shape == "straight" ? math.abs(path.Length - 120) < .01 : path.Length > 175),
+                            "Unbuildable opposing connection");
+                        Apply("Opposing highway " + shape + " without Anarchy");
+                    }
+                    if (step == 33)
+                    {
+                        Anarchy(true);
+                        Need(RouteProbe.Check(EntityManager, a.Edge, b.Edge, out var lanes), "Lane links " + lanes);
+                        Need(PathProbe.Check(World, a.Edge, b.Edge, out var route), "Routing " + route);
+                    }
+                }));
+            }
+
+            editorChecks.Enqueue(("Slope hover includes the last edge and retains the selected stretch", 30, step =>
+            {
+                if (step == 0)
+                {
+                    Anarchy(true);
+                    tool.Command("slope");
+                }
+                if (step == 4)
+                {
+                    var start = NodeAt(Row(1, 1), WorkMode.Slope);
+                    var near = NodeAt(Row(3, 1), WorkMode.Slope);
+                    var hit = GradeEdge(Row(3, 1), true);
+                    Need(tool.SlopeEnd(hit, near) == near && d.Chain == null, "Hover before A");
+                    tool.PickNetwork(start);
+                    Need(d.AwaitingEnd && d.Chain == null, "Single pick highlighted a segment");
+                    var end = tool.SlopeEnd(hit, near);
+                    Need(end.Node == NodeAt(Row(4, 1), WorkMode.Slope).Node, "Hover stopped before the segment");
+                    Need(tool.SlopeEnd(near.Node, near) == near, "Direct node hover extended the selection");
+                    tool.PickNetwork(end);
+                }
+                if (step == 19)
+                {
+                    Need(d.Chain?.Count == 3 && d.EndPick != null, "Selected highlight disappeared");
+                    tool.Command("back");
+                }
+                if (step == 30) Need(d.AwaitingEnd && d.Chain == null, "Old route survived Back");
+            }));
+
+            editorChecks.Enqueue(("Slope matches sloping neighbours in both selection orders", 54, step =>
+            {
+                var start = P(-470, -220);
+                var end = P(-260, -220);
+                if (step == 0 || step == 18)
+                {
+                    tool.Command("slope");
+                    tool.Command("reset");
+                    tool.Command("slope-between");
+                    tool.PickNetwork(NodeAt(step == 0 ? start : end, WorkMode.Slope));
+                    tool.PickNetwork(NodeAt(step == 0 ? end : start, WorkMode.Slope));
+                }
+                if (step == 14 || step == 33)
+                {
+                    var profile = tool.Design.Slope;
+                    Need(tool.CanBuild && profile != null &&
+                        Math.Abs(profile.GradeAt(0) + (step == 14 ? 3 : 2)) < .01 &&
+                        Math.Abs(profile.GradeAt(profile.Length) - (step == 14 ? 2 : 3)) < .01,
+                        "Did not inherit the adjacent road grades");
+                    if (step == 33) Apply("Ease into sloped roads");
+                }
+                if (step == 54)
+                {
+                    double Grade(float3 vector) => 100 * vector.y / math.length(vector.xz);
+                    var l = EntityManager.GetComponentData<Curve>(GradeEdge(start, false)).m_Bezier;
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        var r = EntityManager.GetComponentData<Curve>(GradeEdge(l.d, true)).m_Bezier;
+                        Need(Math.Abs(Grade(l.d - l.c) - Grade(r.b - r.a)) < .01, "Built slope has a step at " + l.d);
+                        l = r;
+                    }
+                }
+            }));
+
+            QueueHoverChecks(Connect);
+            editorChecks.Enqueue(("Snap to ordinary nodes and drag A and B both ways", 15, step =>
+            {
+                if (step == 0)
+                {
+                    Connect();
+                    tool.Command("curve");
+                    foreach (bool first in new[] { true, false })
+                    {
+                        int i = first ? 1 : 4, row = first ? 0 : 1;
+                        var node = NodeAt(Row(i, row), WorkMode.Move).Node;
+                        var hit = Row(i, row) + new float3(0, 0, first ? 2 : -2);
+                        Need(HighwayLanes.TryPick(EntityManager, node, hit, out var picked, out _, first, left) &&
+                            picked.Transition?.Continuous == true && picked.Transition.Node == node, "Snap to road node");
+                        tool.Session.Pick(picked);
+                        var drag = tool.TestContactDrag(first);
+                        foreach (float shift in new[] { 29f, -29f, 0f, first ? 97f : -97f, 0f })
+                        {
+                            drag(shift);
+                            var chosen = first ? tool.Session.A : tool.Session.B;
+                            Need(shift == 0 ? chosen.Transition?.Node == node :
+                                chosen.Along && math.abs(chosen.Pose(chosen.NearestLane).X - hit.x - shift) < .2,
+                                "Incorrect station after dragging " + shift);
+                        }
+                    }
+                }
+                if (step != 15) return;
+                Need(tool.CanBuild && tool.Pending.Start.Existing && tool.Pending.End.Existing &&
+                    tool.Pending.Start.After == null && tool.Pending.End.After == null &&
+                    tool.Session.KeepA && tool.Session.KeepB, "Existing node join changed a through road");
+            }));
+
+            void DrawStreet()
+            {
+                tool.Command("draw");
+                tool.Command("reset");
+                tool.Command("defaults");
+                tool.Command("set-drawRoad:" + PracticeStreet(1, 1).Index);
+            }
+            foreach (string shape in new[] { "four-way", "T-end", "T-start at node", "angled four-way" })
+            {
+                bool oblique = shape == "angled four-way";
+                bool cross = oblique || shape == "four-way", reuse = shape == "T-start at node";
+                float x = oblique ? 545 : cross ? 155 : reuse ? -10 : 370;
+                var junction = P(x, oblique ? 310 : 520);
+                var west = oblique ? P(480, 310) : P(cross ? 70 : reuse ? -80 : 290, 520);
+                var east = oblique ? P(615, 310) : P(cross ? 240 : reuse ? 45 : 455, 520);
+                var begin = oblique ? P(510, 240) : P(x, 450);
+                var finish = oblique ? P(585, 390) : P(x, 600);
+                editorChecks.Enqueue(("Draw " + shape + " with through and turning routes", 34, step =>
+                {
+                    if (step == 0)
+                    {
+                        DrawStreet();
+                        Anarchy(oblique);
+                        var host = GradeEdge(west, true);
+                        Need(tool.TryDrawJunction(host, junction + new float3(reuse ? -1 : 0, 0, 1), out var branch) &&
+                            branch.Junction && (branch.Node != Entity.Null) == reuse &&
+                            math.distance(branch.At, junction) < .02f, "Branch did not snap to the street");
+                        tool.PlaceDrawPoint(reuse ? branch : new DrawPoint(begin));
+                        tool.PlaceDrawPoint(reuse || cross ? new DrawPoint(finish) : branch);
+                    }
+                    if (step == 15)
+                    {
+                        Need(tool.Draft.Review == (!cross && !reuse) && tool.CanBuild && !tool.NeedsReview &&
+                            tool.Pending?.Drawing?.Junctions.Count == 1, "Missing road intersection or unexpected warning");
+                        if (cross)
+                        {
+                            Need(tool.Pending.Courses.Length == 2, "Extra sections around a crossing on level ground");
+                            foreach (var course in tool.Pending.Courses)
+                                Need(math.distance(course.m_Curve.a, course.m_Curve.d) > 60, "Short stub in the junction");
+                        }
+                        tool.Command(tool.Draft.Review ? "build" : "buildDraw");
+                    }
+                    if (step != 34) return;
+                    Need(tool.Draft.Count == 0, "Build needed a second press");
+                    var a = GradeEdge(west, true);
+                    var b = GradeEdge(east, false);
+                    var node = EntityManager.GetComponentData<Edge>(a).m_End;
+                    Need(node == EntityManager.GetComponentData<Edge>(b).m_Start &&
+                        HighwaySection.Degree(EntityManager, node) == (cross ? 4 : 3), "Built incorrect junction");
+                    void Path(Entity from, Entity to)
+                    {
+                        var corridor = new List<Entity> { from, node, to };
+                        Need(PathProbe.Check(World, from, to, out var report, both: true, corridor: corridor),
+                            "Unroutable junction " + report);
+                    }
+                    Path(a, b);
+                    Path(b, a);
+                    foreach (var item in EntityManager.GetBuffer<ConnectedEdge>(node, true))
+                    {
+                        var arm = item.m_Edge;
+                        if (arm == a || arm == b) continue;
+                        Path(arm, a);
+                        Path(a, arm);
+                    }
+                }));
+            }
+
+            QueueSlopeChecks(Anarchy);
+            editorChecks.Enqueue(("Draw validates a low overpass before the first Build press", 33, step =>
+            {
+                if (step == 0)
+                {
+                    DrawStreet();
+                    Anarchy(true);
+                    tool.Command("intersections-off");
+                    tool.Command("set-height:3");
+                    tool.PlaceDrawPoint(new DrawPoint(P(-375, -610)));
+                    tool.PlaceDrawPoint(new DrawPoint(P(-375, -470)));
+                }
+                if (step == 15)
+                {
+                    Need(!tool.Draft.Review && (!tool.CanBuild || tool.NeedsReview), "Unreviewed green crossing");
+                    if (tool.Anarchy.Enabled)
+                    {
+                        Need(tool.CanBuild && tool.NeedsReview && tool.Pending.Drawing.Junctions.Count == 0,
+                            "Missing low crossing warning");
+                        tool.Command("buildDraw");
+                    }
+                }
+                if (step == 33)
+                {
+                    if (tool.Anarchy.Enabled)
+                        Need(tool.Draft.Count == 0, "Yellow Build needed a second click");
+                    else Need(!tool.CanBuild, "Blocked crossing unexpectedly enabled");
+                }
+            }));
+        }
+    }
+}

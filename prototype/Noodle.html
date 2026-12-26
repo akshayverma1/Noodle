@@ -1,0 +1,2385 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Noodle · Highway editor</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#202c2a;--muted:#697370;--rule:#e1e6e3;--paper:#fff;--accent:#ef6326;--tint:#f1f4f2;--mono:'SFMono-Regular',Consolas,'Liberation Mono',monospace;--panel:clamp(294px,23vw,345px);--head:60px;--profile:clamp(148px,22vh,224px)}
+html,body{margin:0;height:100%;overflow:hidden;color:var(--ink);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;background:var(--paper);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit;outline-offset:3px}
+button{display:inline-flex;justify-content:center;align-items:center;gap:7px;background:transparent;border:0;border-radius:7px;cursor:pointer;min-width:34px;min-height:34px;padding:0 8px;white-space:nowrap;font-weight:500;user-select:none;-webkit-tap-highlight-color:transparent}
+button:disabled{opacity:.3;cursor:default}button:enabled:hover{background:#edf1ee}button:active:enabled{transform:translateY(1px)}
+button:focus-visible,input:focus-visible{outline:2px solid #ed7839}button.on,button.on:hover{color:white;background:var(--ink)}
+i{display:inline-flex;align-items:center;justify-content:center;flex:none}i svg{width:19px;height:19px}
+[hidden]{display:none!important}.grow{flex:1}
+header{height:var(--head);padding:0 19px 0 22px;display:flex;align-items:center;gap:3px;border-bottom:1px solid #d6dcd8;position:relative;z-index:6}
+.brand{display:flex;align-items:center;gap:9px;letter-spacing:-.8px;font-size:21px;font-weight:690;padding-right:21px}
+.brand svg{width:29px}.menuwrap{position:relative}.rowbtn{padding:0 10px;gap:9px}
+#project{font-weight:500;font-size:15px;margin-left:10px}header .brand:after,.bar{display:block;content:"";height:21px;width:1px;background:var(--rule);margin:0 9px}
+header .brand:after{margin-left:12px;margin-right:-20px}
+#save{border:1px solid #dce1df;margin-left:10px;box-shadow:0 1px 2px #142f2510}
+#save i svg{width:16px}.rowbtn i:last-child svg,#charttoggle i:last-child svg{width:14px;height:14px}
+.popup,.float{background:#fff;box-shadow:0 2px 4px #283c3012,0 5px 17px #283c3014,0 0 0 1px #152f2312;border-radius:11px;padding:5px}
+.popup{position:absolute;top:calc(100% + 8px);width:220px;left:0}.popup.right{left:auto;right:0}
+.popup button{display:flex;width:100%;justify-content:flex-start;padding:0 12px;font-size:14px}.popup .sub{margin:10px 12px 6px}.popup hr{border:none;border-top:1px solid var(--rule)}
+main{display:grid;grid-template-columns:minmax(0,1fr) var(--panel);height:calc(100dvh - var(--head))}
+.workspace{display:flex;flex-direction:column;min-width:0;min-height:0}
+#viewport{position:relative;flex:1;min-height:0;overflow:hidden;background:#e2eadd;isolation:isolate}
+canvas{display:block;width:100%;touch-action:none;outline:none;user-select:none}
+#map{height:100%;cursor:grab}.float{position:absolute;display:flex;align-items:center;gap:2px}
+#tools{top:19px;left:50%;transform:translateX(-50%);padding:5px}
+#tools button{padding:0 13px;height:37px;gap:8px;font-size:14px;letter-spacing:-.12px}
+#tools button.on i{color:#ff9460}
+#view{bottom:18px;right:18px;padding:3px;gap:0;border-radius:9px}
+#view button{padding:0;min-width:31px;min-height:30px;font-size:12px;font-weight:550}
+#view .bar{margin:0 5px;height:16px}#view i svg{width:17px}#zoom{width:48px}
+.north,#scale{position:absolute;font:600 11px var(--mono);color:#47594f;pointer-events:none;text-align:center;text-shadow:0 0 4px white,0 0 4px white}
+.north{top:22px;right:26px;display:grid;justify-items:center;gap:3px}.north svg{width:18px}
+#scale{left:22px;bottom:23px;line-height:1}#scale:after{content:"";display:block;border:solid currentColor;border-width:0 1.5px 1.5px;height:4px;margin-top:1px;box-shadow:0 1px #fff9}
+#toast,#instructions{position:absolute;text-align:center;z-index:3;left:50%;transform:translateX(-50%);background:#1f2c2aef;color:white;box-shadow:0 2px 6px #1232;font-size:13px;font-weight:500;padding:9px 15px;border-radius:9px;max-width:80%;width:max-content;pointer-events:none}
+#toast{bottom:66px}#instructions{top:77px}
+aside{display:flex;flex-direction:column;border-left:1px solid var(--rule);min-height:0;z-index:1}
+#inspector{overflow-y:auto;flex:1;scrollbar-width:thin}aside section{padding:20px 23px;border-bottom:1px solid var(--rule)}
+aside section:last-child{border-bottom:0}aside section:first-child{padding-top:24px;padding-bottom:19px}
+h2,h3,p{margin:0}h2{font-weight:630;letter-spacing:-.7px;font-size:22px;line-height:1.2}
+.sub{color:var(--muted);font:600 11px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;text-transform:uppercase;letter-spacing:1.15px}
+aside p,dialog p{line-height:1.52;color:var(--muted);font-size:14px;margin-top:9px;text-wrap:pretty}
+.labelrow{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.labelrow>button{min-width:29px;min-height:28px;padding:0 5px;margin-right:-6px;color:var(--muted)}
+.labelrow>button i svg{width:17px;height:17px}
+.labelrow>button:hover{color:#bd4520}
+.h3,h3{font-size:14px;font-weight:600;letter-spacing:-.2px}
+.field{margin-top:17px}.field:first-child{margin-top:0}.field>label,.field>.labelrow{font-size:14px;font-weight:500}
+.counter{display:inline-flex;gap:3px;align-items:center;border:1px solid #dce1dd;border-radius:6px;height:31px;background:#fcfdfc;font:13px var(--mono);box-shadow:0 1px 1px #00000005;overflow:hidden}
+.counter input{width:56px;appearance:textfield;-moz-appearance:textfield;background:none;border:0;padding:4px 0 4px 5px;text-align:right;outline:none;font-size:13px}
+.counter input::-webkit-outer-spin-button,.counter input::-webkit-inner-spin-button{appearance:none}
+.counter span{padding-right:8px;color:#67726d}
+.counter:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px #ee632516}
+input[type=range]{height:17px;appearance:none;display:block;width:100%;background:linear-gradient(to right,var(--range,#425a50) var(--progress),#e3e7e4 var(--progress)) no-repeat center/100% 3px;cursor:ew-resize;margin:7px 0 0}
+input[type=range]::-webkit-slider-thumb{appearance:none;width:14px;height:14px;background:white;box-shadow:0 0 0 1.4px var(--range,#425a50),0 2px 4px #0002;border-radius:50%}
+input[type=range]::-moz-range-thumb{width:13px;height:13px;background:white;border:1.5px solid var(--range,#425a50);border-radius:50%}
+.field.grade .counter,.field.grade .counter span{color:#b7440b}.grade{--range:var(--accent)}
+.seg{display:flex;padding:3px;background:#eef1ef;border-radius:8px;gap:2px;margin-top:9px}
+.seg button{flex:1;min-width:0;min-height:29px;padding:0 6px;font-size:13px;color:#626c68}
+.seg button.active,.seg button.active:hover{background:white;color:var(--ink);box-shadow:0 1px 3px #20352820,0 0 0 1px #1c2f2306;font-weight:590}
+.seg button:hover{background:#ffffff70}.seg svg{width:15px;height:15px}
+#foot{padding:16px 22px;border-top:1px solid var(--rule)}#foot:empty{display:none}
+.primary{min-height:40px;letter-spacing:-.1px;width:100%;background:var(--ink);color:#fff;font-weight:550;border-radius:8px}.primary:hover:enabled{background:#334742}.primary i svg{width:17px}
+.secondary{width:100%;margin-top:6px}
+.note{font-size:13px;color:var(--muted);line-height:1.45;margin-top:12px}
+#profile{position:relative;height:var(--profile);border-top:1px solid #d9dfda;display:flex;flex-direction:column;background:white}
+.chartbar{height:49px;flex:none;display:flex;align-items:center;padding:0 24px 0 13px}
+#charttoggle{font-weight:600;font-size:14px;letter-spacing:-.15px}
+#summary{display:flex;gap:22px;font-size:13px;color:#65736e}
+#summary b{font:500 13px var(--mono);color:var(--ink);padding-left:7px}
+#summary span:last-child b{color:#c44408}
+#chart{flex:1;min-height:0}#profile.collapsed{height:49px}#profile.collapsed #chart{display:none}
+.collapsed #charttoggle i:last-child{transform:rotate(180deg)}
+dialog{color:inherit;max-width:min(490px,94vw);max-height:90dvh;border:none;border-radius:15px;padding:25px;box-shadow:0 18px 72px #061a1140}dialog::backdrop{background:#1c282757;backdrop-filter:blur(3px)}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:14px 16px;margin:22px 0}dd{margin:0;color:#52615b}dt{font-weight:600}kbd{border:1px solid var(--rule);border-radius:4px;padding:2px 5px;font:12px var(--mono);margin-right:4px}.tips{border-top:1px solid var(--rule);padding-top:16px;line-height:1.65;color:var(--muted)}
+@media(min-width:1450px){aside section{padding:24px 26px}.field{margin-top:21px}}
+@media(max-height:770px){aside section,aside section:first-child{padding:15px 19px}.field{margin-top:12px}#foot{padding:11px 19px}.seg{margin-top:6px}.field input[type=range]{margin-top:3px}.note{margin-top:7px}aside p{margin-top:6px}#tools{top:12px}}
+@media(max-width:1090px){#tools button{padding:0 9px;gap:6px}#summary{gap:14px}.north{right:14px}.chartbar{padding-right:15px}}
+@media(max-width:890px){#tools button{padding:0 11px}#tools button span{display:none}#summary span:nth-child(2){display:none}.brand{font-size:18px}header{padding:0 12px}#summary b{padding-left:4px}.chartbar{padding:0 10px 0 5px}#tools{top:12px}.north{top:16px}}
+@media(max-width:730px){:root{--head:48px;--profile:116px}main{display:flex;flex-direction:column}.workspace{flex:1}aside{display:block;height:clamp(180px,34dvh,340px);overflow:auto;border-left:0;border-top:1px solid var(--rule)}#inspector{overflow:visible}aside section,aside section:first-child{padding:14px 17px}aside h2{font-size:19px}.brand{font-size:0;gap:0;padding:0}.brand:after,#save span,#save i:last-child,#help,header .bar{display:none}#project{margin:0;padding:0 4px;font-size:13px}#title{max-width:38vw;overflow:hidden;text-overflow:ellipsis}#save{margin:0;padding:3px}header{padding:0 7px;gap:1px}.field{margin-top:10px}#tools button{height:32px;padding:0 9px}.chartbar{height:36px}#charttoggle{font-size:13px;padding:0 4px}#charttoggle i:first-child{display:none}#summary{gap:11px;font-size:11px}#summary b{font-size:12px}#scale{bottom:15px;left:11px}#view{bottom:9px;right:10px}#instructions{top:64px}#foot{padding:12px 17px}#profile.collapsed{height:36px}}
+@media(max-width:400px){#summary span:first-child{display:none}}
+
+.comb button{font-size:13px;padding:0;min-height:26px;gap:8px;margin-top:10px;color:var(--muted)}
+.comb button:hover:enabled{background:transparent;color:var(--ink)}
+.comb button span{display:inline-block;width:25px;border-radius:12px;background:#d9dfdb;padding:2px;transition:background .13s}
+.comb button span:after{content:'';width:11px;height:11px;border-radius:50%;background:white;display:block;box-shadow:0 1px 3px #0002;transition:transform .13s}
+.comb button[aria-pressed="true"] span{background:#235d52}.comb button[aria-pressed="true"] span:after{transform:translateX(10px)}
+#lanes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.target{display:block;position:relative;min-width:0;font-weight:550;font-size:13px}
+.target select{margin-top:6px;display:block;width:100%;max-width:100%;appearance:none;background:var(--ui,#fff);border:1px solid var(--rule);height:33px;border-radius:6px;font-size:13px;color:var(--ink);padding:0 18px 0 8px;cursor:pointer}
+.target i{position:absolute;pointer-events:none;bottom:10px;right:6px}
+.target i svg{width:13px;height:13px}
+.field .seg button[data-key="k"]{padding:0 2px;font-size:12px}
+#combplot{color:light-dark(#126254,#94d2c1);font-size:12px;margin:3px 0 4px}
+#combplot svg{display:block;width:100%;height:40px;margin-top:4px}
+#combplot .labelrow{gap:3px;font-weight:500}
+#combplot .labelrow span:last-child{font-size:11.5px;font-family:var(--mono)}
+.warn{color:light-dark(#a9471b,#ffa37e)}
+@media(max-height:840px){aside section,aside section:first-child{padding:13px 17px}.field{margin-top:11px}aside p{font-size:13px}.comb button{margin-top:6px}}
+
+#combplot svg{height:46px;cursor:crosshair;touch-action:pan-y}
+#arcinfo{font-size:12px;font-variant-numeric:tabular-nums;margin-top:7px}
+#arcinfo:empty{display:none}
+#fitnote{font-size:12px}
+#inspector .field.transition .labelrow label{font-size:13px}
+@media(max-width:480px){#summary{white-space:nowrap}}
+
+.options{margin-top:8px;color:var(--muted);font-size:13px}
+.options summary{cursor:pointer;min-height:24px;line-height:24px;font-weight:500}
+.options summary:hover{color:var(--ink)}
+.options .field{margin:7px 0 14px;color:var(--ink)}
+#slideinfo{font-size:12px;line-height:1.45;margin:6px 0 3px;min-height:18px}
+#arcinfo{margin:2px 0 0}
+.field.spiralLength .counter input{width:58px}
+
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 34 32" width="32" height="32" fill="none" stroke-width="5.8" stroke="currentColor"><path d="M5 30L14 2M15 30L24 2"/><path d="M25 30Q29 19 23 13" stroke="#f3672a"/></svg>Noodle</div>
+  <div class="menuwrap"><button id="project" class="rowbtn" aria-expanded="false"><span id="title"></span><i data-i="chevron"></i></button><div id="presets" class="popup" hidden></div></div>
+  <div class="grow"></div>
+  <button id="undo" aria-label="Undo" title="Undo (⌘ Z)"><i data-i="undo"></i></button><button id="redo" aria-label="Redo" title="Redo (⇧ ⌘ Z)"><i data-i="redo"></i></button><span class="bar"></span>
+  <button id="help" aria-label="How to use Noodle" title="How to use Noodle (?)"><i data-i="help"></i></button>
+  <div class="menuwrap"><button id="save" class="rowbtn" aria-label="Project files" aria-expanded="false"><i data-i="download"></i><span>File</span><i data-i="chevron"></i></button><div id="files" class="popup right" hidden>
+    <button id="download">Save project (.json)</button><button id="upload">Open project…</button><button id="picture">Export plan (.png)</button>
+  </div></div>
+  <input type="file" id="opener" accept=".json,application/json" hidden>
+</header>
+<main>
+ <section class="workspace">
+  <div id="viewport">
+    <canvas id="map" tabindex="0" aria-label="Road plan. Select and drag road handles. Use the tool palette to edit or build roads."></canvas>
+    <nav id="tools" class="float" aria-label="Road tools"></nav>
+    <div id="instructions" hidden></div>
+    <div class="north" aria-hidden="true">N<svg viewBox="0 0 20 25"><path d="M10 1L18 23L10 18L2 23Z" fill="#fff" stroke="#34483f" stroke-width="1.3"/><path d="M10 1V18L2 23Z" fill="#34483f"/></svg></div>
+    <div id="scale">50 m</div>
+    <div id="view" class="float">
+      <button id="grid" title="Toggle grid (G)" aria-label="Toggle grid"><i data-i="grid"></i></button><span class="bar"></span>
+      <button id="minus" title="Zoom out" aria-label="Zoom out"><i data-i="minus"></i></button><button id="zoom" title="Reset zoom">100%</button><button id="plus" title="Zoom in" aria-label="Zoom in"><i data-i="plus"></i></button>
+      <span class="bar"></span><button id="fit" title="Recenter view (F)" aria-label="Recenter view"><i data-i="fit"></i></button>
+    </div>
+    <div id="toast" role="status" hidden></div>
+  </div>
+  <section id="profile">
+    <div class="chartbar"><button id="charttoggle" aria-expanded="true"><i data-i="slope"></i>Elevation profile<i data-i="chevron"></i></button><div class="grow"></div><div id="summary"></div></div>
+    <canvas id="chart" aria-label="Elevation in metres along the selected road. Drag the orange handle to edit grade."></canvas>
+  </section>
+ </section>
+ <aside><div id="inspector"></div><div id="foot"></div></aside>
+</main>
+<dialog id="guide">
+  <div class="labelrow"><h2>Using Noodle</h2><button id="close" aria-label="Close"><i data-i="close"></i></button></div>
+  <p>Choose an example from the project menu or start on a blank map. Changes apply as you drag. Save a project file to keep a copy.</p>
+  <dl>
+    <dt><kbd>V</kbd> Move</dt><dd>Drag a road node to reshape its neighbours. Double-click a base road to insert a node.</dd>
+    <dt><kbd>D</kbd> Draw</dt><dd>Click to place points. Press Enter or double-click to finish.</dd>
+    <dt><kbd>S</kbd> Split lane</dt><dd>Click a highway to peel off its outer lane. Drag along it to set the parallel run. Move the last handle to steer the ramp.</dd>
+    <dt><kbd>B</kbd> Divide</dt><dd>Click a two-way road. Drag along it to adjust the transition, then across it to set the gap.</dd>
+    <dt><kbd>C</kbd> Connect</dt><dd>Pick a lane at each end. Use the two lane selectors for fine adjustments. Lane 1 is on the driver’s left. The letters after the lane number show compass direction.</dd>
+    <dt>Loop</dt><dd>Drag the handle on the arc to resize it. On straight approaches, Slide on lanes moves the joins just enough to keep one continuous turn. Fixed keeps the original points and sets a minimum radius. Spiral length controls each end and scales with the radius.</dd>
+    <dt>Comb</dt><dd>Longer teeth show tighter turns. Equal teeth mark a constant radius. In the graph, shading marks the circular section. Trace the graph to inspect the radius and elevation together.</dd>
+    <dt>Grade</dt><dd>+4% gains 4 metres per 100 metres horizontally. Grades follow the order of the handles.</dd>
+    <dt>Continuity</dt><dd>Under Advanced, Clothoid · G2 changes curvature linearly along each spiral. Eased · G3 blends the rate of change too. The eased transition uses a cubic curvature profile.</dd>
+  </dl>
+  <div class="tips">Scroll to zoom · Drag empty space to pan · Hold Space to pan over roads · F to recenter · Esc to cancel · ⌘/Ctrl Z to undo</div>
+</dialog>
+<script>
+(function(){
+'use strict';
+let Geo,drawTerrain;
+// All coordinates and distances are in metres. Paths are immutable once measured.
+(() => {
+  'use strict';
+  const eps = 1e-8;
+  const clamp = (x,a=0,b=1) => Math.max(a,Math.min(x,b));
+  const order = k => clamp(Math.round(k),2,4);
+  const copy = p => ({x:p.x,y:p.y});
+  const diff = (a,b) => ({x:a.x-b.x,y:a.y-b.y});
+  const move = (p,v,d) => ({x:p.x+d*v.x,y:p.y+d*v.y});
+  const mag = v => Math.hypot(v.x,v.y);
+  const scale = (v,d) => ({x:v.x*d,y:v.y*d});
+  const unit = (v,fallback={x:1,y:0}) => mag(v)>eps ? scale(v,1/mag(v)) : fallback;
+  const dot = (u,v) => u.x*v.x+u.y*v.y;
+  const cross = (u,v) => u.x*v.y-u.y*v.x;
+  const right = u => ({x:-u.y,y:u.x});
+  const distance = (a,b) => mag(diff(a,b));
+  function smooth(t,k=2) {
+    if(t<=0) return 0;
+    if(t>=1) return 1;
+    // Evaluate the short half for numerical stability at the far end.
+    if(t>.5) return 1-smooth(1-t,k);
+    switch(order(k)) {
+      case 3: return t**4*(35+t*(-84+t*(70-20*t)));
+      case 4: return t**5*(126+t*(-420+t*(540+t*(-315+70*t))));
+      default: return t**3*(10+t*(-15+6*t));
+    }
+  }
+
+  // Interpolate by minimizing the integral of squared acceleration (G2)
+  // or jerk (G3) over the entire alignment, parameterized by chord length.
+  // Every knot has one shared set of derivatives. Unconstrained spans yield
+  // natural cubics or quintics. The extra two degrees accommodate prescribed
+  // heading, curvature and flat contacts without breaking continuity.
+  const choose=Array.from({length:11},(_,n)=>{
+    const row=[1];
+    for(let i=1;i<=n;i++) row.push(row[i-1]*(n-i+1)/i);
+    return row;
+  });
+  const energyCache=new Map();
+  function gram(k,derivative) {
+    const key=10*k+derivative;
+    if(energyCache.has(key)) return energyCache.get(key);
+    const n=2*k+1, degree=n-derivative;
+    // Each unit endpoint datum in turn as a Bernstein basis polynomial.
+    const basis=Array.from({length:n+1},(_,i)=>{
+      const end=i>k, m=i%(k+1);
+      let b=new Float64Array(n+1), factor=1;
+      for(let j=1;j<=m;j++) factor*=(end?-1:1)/(n-j+1);
+      for(let j=m;j<=k;j++) b[end?n-j:j]=choose[j][m]*factor;
+      for(let j=n;j>degree;j--) for(let t=0;t<j;t++) b[t]=j*(b[t+1]-b[t]);
+      return b;
+    });
+    // Exact product integrals of Bernstein polynomials on [0,1].
+    const G=basis.map(a=>basis.map(b=>{
+      let x=0;
+      for(let i=0;i<=degree;i++) for(let j=0;j<=degree;j++)
+        x+=a[i]*b[j]*choose[degree][i]*choose[degree][j]/choose[2*degree][i+j];
+      return x/(2*degree+1);
+    }));
+    energyCache.set(key,G);
+    return G;
+  }
+  function derivatives(p,k) {
+    const last=p.length-1, h=p.slice(1).map((q,i)=>distance(q,p[i]));
+    const N=k*p.length, band=2*k-1;
+    const fixed=[], jets=p.map((q,i)=>{
+      const d=[copy(q)], end=i===0||i===last;
+      const ahead=unit(diff(p[Math.min(last,i+1)],p[Math.max(0,i-1)]));
+      if(q.dir) d[1]=unit(q.dir,ahead);
+      if(q.flat) {
+        for(let j=2;j<=k;j++) d[j]={x:0,y:0};
+      } else if(Number.isFinite(q.curv)) {
+        d[1]??=ahead;
+        d[2]=scale(right(d[1]),q.curv);
+        if(k>=3) d[3]=scale(d[1],-q.curv*q.curv);
+      } else if(end) {
+        d[2]={x:0,y:0};
+        if(d[1] && k>=3) d[3]={x:0,y:0};
+      }
+      for(let j=1;j<=k;j++) fixed.push(d[j]);
+      return d;
+    });
+    const G=gram(k,k), B=gram(k,2);
+    const rows=Array.from({length:N},()=>new Float64Array(band+1));
+    const x=new Float64Array(N), y=new Float64Array(N);
+    for(let i=0;i<last;i++){
+      // Subtract the current span's origin to avoid cancellation with large
+      // absolute map coordinates. Powers of h convert derivatives to [0,1].
+      const span=h[i], delta=diff(p[i+1],p[i]);
+      const ids=[], powers=[];
+      for(let side=0;side<2;side++) for(let j=1;j<=k;j++){
+        const id=(i+side)*k+j-1;
+        ids.push(id);
+        powers.push(span**j);
+      }
+      const weight=span**(1-2*k);
+      // On a long span beside a short one, pure jerk minimization can carry
+      // a tight bend much too far. Blend in bending energy at chord ratios
+      // over 2:1, using the cubed ratio to balance the velocity coefficients.
+      const ratio=span/Math.min(span,h[i-1]??span,h[i+1]??span);
+      const stiffness=k===3 ? 2*Math.max(0,ratio-2)**3 : 0;
+      for(let s=0;s<ids.length;s++){
+        const u=ids[s];
+        if(fixed[u]) continue;
+        const index=s+1+(s>=k?1:0), row=G[index].map((a,j)=>a+stiffness*B[index][j]), factor=weight*powers[s];
+        x[u]-=factor*row[k+1]*delta.x;
+        y[u]-=factor*row[k+1]*delta.y;
+        for(let t=0;t<ids.length;t++){
+          const v=ids[t],a=factor*row[t+1+(t>=k?1:0)]*powers[t];
+          if(fixed[v]) {
+            x[u]-=a*fixed[v].x;
+            y[u]-=a*fixed[v].y;
+          } else if(v>=u) rows[u][v-u]+=a;
+        }
+      }
+    }
+    // Symmetric band elimination. Each span touches only two adjacent jets.
+    for(let i=0;i<N;i++) {
+      if(fixed[i]) continue;
+      const a=rows[i], width=Math.min(band,N-1-i);
+      for(let j=1;j<=width;j++) {
+        if(!a[j]) continue;
+        const f=a[j]/a[0];
+        x[i+j]-=f*x[i]; y[i+j]-=f*y[i];
+        for(let l=j;l<=width;l++) rows[i+j][l-j]-=f*a[l];
+      }
+    }
+    for(let i=N-1;i>=0;i--) {
+      if(fixed[i]) continue;
+      const a=rows[i];
+      for(let j=1;j<=Math.min(band,N-1-i);j++){
+        x[i]-=a[j]*x[i+j]; y[i]-=a[j]*y[i+j];
+      }
+      x[i]/=a[0];y[i]/=a[0];
+      jets[Math.floor(i/k)][i%k+1]={x:x[i],y:y[i]};
+    }
+    return jets;
+  }
+  const exactDirections=new WeakMap();
+  function spline(points,k=2,step=2) {
+    const p=[];
+    for(const a of points) {
+      if(!p.length || distance(p[p.length-1],a)>eps) p.push(a);
+      else if(a.dir || a.flat || Number.isFinite(a.curv)) p[p.length-1]=a;
+    }
+    if(p.length<2) return p.map(copy);
+    k=Math.min(3,order(k)); // Legacy 4 requests use the G3 fairing model.
+    const n=2*k+1, out=[copy(p[0])];
+    const jets=derivatives(p,k);
+    const tangents=[unit(jets[0][1])];
+    for(let i=1;i<p.length;i++) {
+      const h=distance(p[i-1],p[i]), controls=new Array(n+1);
+      // Convert endpoint derivatives to Bernstein controls. Signed powers of
+      // this span's length rescale the same physical derivatives at both ends.
+      for(const side of [0,1]) {
+        const d=jets[i-1+side], length=side ? -h : h;
+        for(let j=0;j<=k;j++) {
+          let q=d[0], factor=1;
+          for(let m=1;m<=j;m++) {
+            factor*=length/(n-m+1);
+            q=move(q,d[m],choose[j][m]*factor);
+          }
+          controls[side ? n-j : j]=q;
+        }
+      }
+      const count=Math.max(4,Math.ceil(h/Math.max(.05,step)));
+      for(let j=1;j<count;j++) {
+        const t=j/count, s=1-t;
+        let x=0,y=0,w=s**n,dx=0,dy=0;
+        for(let m=0;m<=n;m++) {
+          x+=w*controls[m].x; y+=w*controls[m].y;
+          if(m<n) {
+            const dw=w*(n-m)/s;
+            dx+=dw*(controls[m+1].x-controls[m].x);
+            dy+=dw*(controls[m+1].y-controls[m].y);
+          }
+          w*=t*(n-m)/(s*(m+1));
+        }
+        out.push({x,y});
+        tangents.push(unit({x:dx,y:dy},tangents[tangents.length-1]));
+      }
+      out.push(copy(p[i]));
+      tangents.push(unit(jets[i][1],tangents[tangents.length-1]));
+    }
+    exactDirections.set(out,tangents);
+    return out;
+  }
+
+  const cache=new WeakMap();
+  function measure(path) {
+    if(cache.has(path)) return cache.get(path);
+    const d=new Float64Array(path.length), dirs=[];
+    for(let i=1;i<path.length;i++) {
+      const v=diff(path[i],path[i-1]);
+      d[i]=d[i-1]+mag(v);
+      dirs.push(unit(v,dirs[i-2]));
+    }
+    const tangents=exactDirections.get(path)||path.map((_,i)=> i===0 ? dirs[0]||{x:1,y:0} :
+      i===dirs.length ? dirs[i-1] : unit(move(dirs[i-1],dirs[i],1),dirs[i]));
+    const result={d,tangents,length:d[d.length-1]||0};
+    cache.set(path,result);
+    return result;
+  }
+  const len=path=>measure(path).length;
+  function at(path,d) {
+    const m=measure(path);
+    if(m.length<eps) return {x:path[0]?.x??0,y:path[0]?.y??0,tx:1,ty:0};
+    d=clamp(d,0,m.length);
+    let i=0,j=path.length-1;
+    while(j-i>1) {
+      const h=(i+j)>>1;
+      if(m.d[h]<=d) i=h; else j=h;
+    }
+    const t=(d-m.d[i])/(m.d[j]-m.d[i]||1);
+    const q=move(path[i],diff(path[j],path[i]),t);
+    const a=m.tangents[i],b=m.tangents[j],v=unit(move(a,diff(b,a),t),a);
+    return {...q,tx:v.x,ty:v.y};
+  }
+  function near(path,p) {
+    const m=measure(path);
+    let gap=path.length ? distance(p,path[0]) : Infinity, d=0;
+    for(let i=1;i<path.length;i++) {
+      const u=path[i-1],v=diff(path[i],u),w=diff(p,u);
+      const t=clamp(dot(w,v)/(dot(v,v)||1)), g=Math.hypot(w.x-t*v.x,w.y-t*v.y);
+      if(g<gap) {gap=g;d=m.d[i-1]+t*(m.d[i]-m.d[i-1]);}
+    }
+    return {...at(path,d),d,gap};
+  }
+  function offset(path,delta) {
+    const m=measure(path);
+    return path.map((p,i)=>move(p,right(m.tangents[i]),
+      typeof delta==='function' ? delta(m.d[i],m.length) : delta));
+  }
+  function cut(path,start=0,end=len(path)) {
+    if(!path.length) return [];
+    const m=measure(path);
+    start=clamp(start,0,m.length); end=clamp(end,0,m.length);
+    if(start>end) return cut(path,end,start).reverse();
+    const out=[copy(at(path,start))];
+    for(let i=1;i<path.length-1;i++)
+      if(m.d[i]>start+eps && m.d[i]<end-eps) out.push(copy(path[i]));
+    if(end>start+eps) out.push(copy(at(path,end)));
+    return out;
+  }
+
+  function withTangents(path,dirs){if(path.length===dirs.length){exactDirections.set(path,dirs);cache.delete(path)}return path}
+  // Preserve analytic headings and curvature laws when composing a route.
+  function combine(parts) {
+    const path=[],tangents=[],pieces=[];
+    for(const p of parts) {
+      if(!p.length) continue;
+      const first=Math.max(0,path.length-1),dirs=measure(p).tangents;
+      for(const piece of p.pieces||[])pieces.push({...piece,first:first+piece.first});
+      for(let i=path.length?1:0;i<p.length;i++){path.push(p[i]);tangents.push(dirs[i])}
+    }
+    path.pieces=pieces;path.spiral=parts.every(p=>p.spiral!==false);
+    if(parts.some(p=>p.easeFallback))path.easeFallback=true;
+    return withTangents(path,tangents);
+  }
+  function stationAt(path,i){return measure(path).d[i]}
+  // Hermite curvature interpolates the boundary rates on curved approach lanes.
+  function pieceValue(p,t,derivative=false) {
+    const dk=p.end-p.start, h=p.length;
+    if(!p.eased)return derivative?dk/h:p.start+dk*t;
+    const a=p.rate0||0,b=p.rate1||0;
+    if(derivative)return 6*t*(1-t)*dk/h+a*(1-t)*(1-3*t)+b*t*(3*t-2);
+    return p.start+dk*t*t*(3-2*t)+h*t*(1-t)*(a*(1-t)-b*t);
+  }
+  function localCurvature(path,d,derivative=false,side=0) {
+    if(!path.pieces?.length)return;
+    const m=measure(path);d=clamp(d,0,m.length);
+    for(const p of path.pieces) {
+      let a=m.d[p.first],b=m.d[p.first+p.count];
+      if(a<=d&&d<=b&&b>a){
+        if(side>0&&d===b&&b<m.length)continue;
+        return pieceValue(p,(d-a)/(b-a),derivative);
+      }
+    }
+  }
+  Geo={withTangents,combine,localCurvature,stationAt,pieceValue,smooth,spline,at,len,near,offset,cut};
+})();
+
+;
+// Natural Euler spirals (G²) or eased-curvature spans (G³) through Draw points.
+(() => {
+  'use strict';
+  const PI=Math.PI, TAU=2*PI;
+  const point=p=>({x:p.x,y:p.y});
+  const direction=angle=>({x:Math.cos(angle),y:Math.sin(angle)});
+
+  // Symmetric Gauss-Legendre rule on [0,1]. Integrate the tangent and
+  // its partial derivatives together, even on almost straight spans.
+  const t=[],w=[];
+  for(const [z,weight] of [
+    [.1252334085114689,.2491470458134028], [.3678314989981802,.2334925365383548],
+    [.5873179542866175,.2031674267230659], [.7699026741943047,.1600783285433462],
+    [.9041172563704749,.1069393259953184], [.9815606342467192,.04717533638651183]
+  ]) {
+    t.push((1-z)/2,(1+z)/2);
+    w.push(weight/2,weight/2);
+  }
+
+  // With v = u(1-u), v(1+v) differentiates to 1 - 2 smoothstep(u).
+  // Its endpoint slopes are still +1 and -1, but the second derivatives
+  // vanish, so d(curvature)/ds is zero on both sides of every join.
+  function easedBasis(u) {
+    const v=u*(1-u);
+    return v*(1+v);
+  }
+  const standard={nodes:t,weights:w,basis:t.map(u=>u*(1-u))};
+  // Twice the quadrature resolution for quartic rather than quadratic angles.
+  const halves=t.flatMap(u=>[u/2,(1+u)/2]);
+  const smooth={nodes:halves,weights:w.flatMap(q=>[q/2,q/2]),basis:halves.map(easedBasis)};
+
+  // In chord coordinates theta(u) = a(1-u) + bu + h basis(u).
+  // Solve for zero transverse displacement. Differentiate that equation
+  // implicitly to get the two endpoint curvature derivatives for free.
+  function arc(a,b,chord,eased) {
+    if(Math.max(Math.abs(a),Math.abs(b))>PI) return null;
+    const {nodes,weights,basis}=eased?smooth:standard;
+    // First-order solution from the mean angle. The two bases integrate to 1/5 and 1/6.
+    let h=(eased?-2.5:-3)*(a+b);
+    for(let j=0;j<9;j++) {
+      let x=0,y=0,xb=0,yb=0,xh=0,yh=0;
+      for(let i=0;i<nodes.length;i++) {
+        const u=nodes[i],v=basis[i],angle=a+(b-a)*u+h*v;
+        const c=weights[i]*Math.cos(angle),s=weights[i]*Math.sin(angle);
+        x+=c; y+=s; xb-=s*u; yb+=c*u; xh-=s*v; yh+=c*v;
+      }
+      if(yh<1e-6) return null;
+      if(Math.abs(y)>1e-13) { h-=y/yh; continue; }
+      if(x<.4) return null;
+      const ha=(yb-x)/yh,hb=-yb/yh;
+      const dxA=(-y-xb+xh*ha)/chord,dxB=(xb+xh*hb)/chord;
+      const start=b-a+h,end=b-a-h,inv=x/chord;
+      return {
+        h,length:1/inv,k0:start*inv,k1:end*inv,
+        k0a:(ha-1)*inv+start*dxA, k0b:(hb+1)*inv+start*dxB,
+        k1a:(-ha-1)*inv+end*dxA, k1b:(1-hb)*inv+end*dxB
+      };
+    }
+    return null;
+  }
+
+  // Each curvature jump depends only on three consecutive point angles.
+  // Scale each row locally so very short and very long chords can coexist.
+  function equations(theta,bearing,d,eased) {
+    const n=theta.length,arcs=[];
+    const lo=new Float64Array(n),diag=new Float64Array(n);
+    const hi=new Float64Array(n),rhs=new Float64Array(n);
+    let norm=0;
+    for(let i=0;i<n;i++) {
+      const l=arcs[i-1];
+      let r;
+      if(i<n-1) {
+        r=arc(theta[i]-bearing[i],theta[i+1]-bearing[i],d[i],eased);
+        if(!r) return null;
+        arcs.push(r);
+      }
+      const scale=Math.min(d[i-1]??Infinity,d[i]??Infinity);
+      lo[i]=(l?.k1a??0)*scale;
+      hi[i]=-(r?.k0b??0)*scale;
+      diag[i]=((l?.k1b??0)-(r?.k0a??0))*scale;
+      rhs[i]=((r?.k0??0)-(l?.k1??0))*scale;
+      norm=Math.max(norm,Math.abs(rhs[i]));
+    }
+    return {lo,diag,hi,rhs,norm,arcs};
+  }
+
+  function solve({lo,diag,hi,rhs}) {
+    const n=diag.length;
+    for(let i=0;i<n;i++) {
+      if(Math.abs(diag[i])<1e-9) return null;
+      if(i===n-1) break;
+      const factor=lo[i+1]/diag[i];
+      diag[i+1]-=factor*hi[i];
+      rhs[i+1]-=factor*rhs[i];
+    }
+    for(let i=n-1;i>=0;i--) rhs[i]=(rhs[i]-hi[i]*(rhs[i+1]??0))/diag[i];
+    return rhs;
+  }
+
+  function fit(p,eased=false) {
+    const n=p.length,bearing=[],d=[];
+    for(let i=0;i<n-1;i++) {
+      const x=p[i+1].x-p[i].x,y=p[i+1].y-p[i].y;
+      let a=Math.atan2(y,x);
+      if(i) {
+        a+=TAU*Math.round((bearing[i-1]-a)/TAU);
+        if(Math.abs(a-bearing[i-1])>PI-1e-6) return null;
+      }
+      bearing.push(a);
+      d.push(Math.hypot(x,y));
+    }
+    let theta=[bearing[0]];
+    for(let i=1;i<n-1;i++) {
+      const f=d[i-1]/(d[i-1]+d[i]);
+      theta.push(bearing[i-1]+f*(bearing[i]-bearing[i-1]));
+    }
+    theta.push(bearing[n-2]);
+    let state=equations(theta,bearing,d,eased);
+    for(let j=0;state && j<14;j++) {
+      if(state.norm<1e-10) {
+        // Discard solutions that turn far back against a chord.
+        for(let i=0;i<n-1;i++) {
+          if(Math.max(Math.abs(theta[i]-bearing[i]),Math.abs(theta[i+1]-bearing[i]))>2.2) return null;
+        }
+        return {theta,arcs:state.arcs,eased};
+      }
+      const delta=solve(state);
+      if(!delta) return null;
+      let next;
+      for(let damping=1;damping>=1/64;damping/=2) {
+        const trial=theta.map((v,i)=>v+damping*delta[i]);
+        const test=equations(trial,bearing,d,eased);
+        if(test && test.norm<state.norm) { next=test; theta=trial; break; }
+      }
+      state=next;
+    }
+    return null;
+  }
+
+  function sample(p,{theta,arcs,eased},step) {
+    const out=[point(p[0])],dirs=[direction(theta[0])];out.pieces=[];
+    for(let i=0;i<arcs.length;i++) {
+      const {h,length,k0,k1}=arcs[i],a=theta[i],turn=theta[i+1]-a;
+      const count=Math.max(eased?16:4,Math.ceil(length/step),Math.ceil(length*Math.max(Math.abs(k0),Math.abs(k1))/.05));
+      const piece={start:k0,end:k1,length,first:out.length-1,count};
+      if(eased) piece.eased=true;
+      out.pieces.push(piece);
+      const heading=eased ? u=>a+turn*u+h*easedBasis(u) : u=>a+turn*u+h*u*(1-u);
+      const half=Math.sqrt(.6)/(2*count),ds=length/(18*count);
+      let {x,y}=p[i];
+      // Short-step Gaussian integration, retaining the exact input knots.
+      for(let j=1;j<count;j++) {
+        const m=(j-.5)/count,l=heading(m-half),c=heading(m),r=heading(m+half);
+        x+=ds*(5*Math.cos(l)+8*Math.cos(c)+5*Math.cos(r));
+        y+=ds*(5*Math.sin(l)+8*Math.sin(c)+5*Math.sin(r));
+        out.push({x,y});
+        dirs.push(direction(heading(j/count)));
+      }
+      out.push(point(p[i+1]));
+      dirs.push(direction(theta[i+1]));
+    }
+    Geo.withTangents?.(out,dirs);
+    return out;
+  }
+
+  Geo.through=function through(points,step=1.25,eased=false) {
+    const p=[];
+    for(const q of points) {
+      const prev=p[p.length-1];
+      if(!prev || Math.hypot(q.x-prev.x,q.y-prev.y)>1e-8) p.push(q);
+    }
+    step=Number.isFinite(step)?Math.max(.05,step):1.25;
+    let curve=p.length>1 && fit(p,eased);
+    const easeFallback=eased && !curve;
+    if(easeFallback && p.length>1) curve=fit(p);
+    const out=curve ? sample(p,curve,step) : Geo.spline(points,2,step);
+    out.spiral=!!curve;
+    if(easeFallback) out.easeFallback=true;
+    return out;
+  };
+})();
+
+;
+// G2 and G3 lane fitting in chord coordinates with total length normalised
+// to one. Curvature is linear on clothoids, cubic on eased transitions.
+// Integrated heading gives an exact constraint on the two interior knots.
+(() => {
+ 'use strict';
+ const pi=Math.PI,angle=(x)=>Math.atan2(Math.sin(x),Math.cos(x));
+ // Eight-point Gauss-Legendre on the unit interval.
+ const u=[.0198550717512319,.101666761293187,.237233795041836,.408282678752175,.591717321247825,.762766204958164,.898333238706813,.980144928248768];
+ const w=[.0506142681451881,.111190517226687,.156853322938944,.181341891689181,.181341891689181,.156853322938944,.111190517226687,.0506142681451881];
+ // Integral of linear or cubic Hermite curvature over [0,t] in one piece.
+ function turnAt(t,c,e,h,eased,m=0,n=0){
+   if(!eased)return h*t*(c+.5*t*(e-c));
+   return h*t*(c+(e-c)*t*t*(1-.5*t)+h*t*(m*(.5+t*(-2/3+t*.25))+n*t*(-1/3+t*.25)));
+ }
+ function integrate(start,from,to,h,eased,m,n,lo=0,hi=1){
+   let x=0,y=0;
+   const N=lo===0&&hi===1&&eased?3:1,du=(hi-lo)/N;
+   for(let j=0;j<N;j++)for(let i=0;i<u.length;i++){
+     let t=lo+(j+u[i])*du,a=start+turnAt(t,from,to,h,eased,m,n);
+     x+=w[i]*Math.cos(a);y+=w[i]*Math.sin(a);
+   }
+   return [x*h*du,y*h*du];
+ }
+ function solve(d,a,turn,ka,kb,f,eased,ra,rb){
+   const spans=[f,1-2*f,f];
+   function evalEnd(logL,p){
+     const L=Math.exp(logL),k0=ka*L,k3=kb*L;
+     const rates=eased?[ra*L*L,0,0,rb*L*L]:[0,0,0,0];
+     const v=(turn-.5*f*(k0+k3)-f*f*(rates[0]-rates[3])/12)/(1-f);
+     const k=[k0,v+p,v-p,k3];
+     let theta=a,x=0,y=0;
+     for(let i=0;i<3;i++){
+       const h=spans[i],z=integrate(theta,k[i],k[i+1],h,eased,rates[i],rates[i+1]);
+       x+=z[0];y+=z[1];theta+=turnAt(1,k[i],k[i+1],h,eased,rates[i],rates[i+1]);
+     }
+     x=x*L/d-1;y=y*L/d;
+     return {k,L,x,y,cost:x*x+y*y,spans,rates,eased};
+   }
+   let l=Math.log(d*(1+Math.min(1.5,turn*turn/22+(a+.5*turn)**2*.13)));
+   // First-order estimate of the required average heading in the chord frame.
+   function mean(p){
+     let sol=evalEnd(l,p),a0=a,int=0;
+     for(let i=0;i<3;i++){
+       let h=spans[i],c=sol.k[i],e=sol.k[i+1];
+       const m=sol.rates[i],n=sol.rates[i+1];
+       int+=a0*h+h*h*(eased?(.35*c+.15*e+h*(m/20-n/30)):(2*c+e)/6);
+       a0+=turnAt(1,c,e,h,eased,m,n);
+     }return int;
+   }
+   let baseline=mean(0),p=-baseline/(mean(1)-baseline),v=evalEnd(l,p);
+   for(let i=0;i<14&&v.cost>2e-20;i++){
+     const e=1e-5,U=evalEnd(l+e,p),V=evalEnd(l,p+e);
+     const a=(U.x-v.x)/e,b=(V.x-v.x)/e,c=(U.y-v.y)/e,d1=(V.y-v.y)/e,det=a*d1-b*c;
+     if(!Number.isFinite(det)||Math.abs(det)<1e-11)return null;
+     const dl=(b*v.y-d1*v.x)/det,dp=(c*v.x-a*v.y)/det;
+     let ok=false;
+     for(let h=1;h>.001;h*=.5){
+       let l1=l+dl*h,p1=p+dp*h;
+       if(l1>Math.log(d*5)||l1<Math.log(d*.68)||Math.abs(p1)>50)continue;
+       let next=evalEnd(l1,p1);
+       if(next.cost<v.cost){l=l1;p=p1;v=next;ok=true;break}
+     }
+     if(!ok)break;
+   }
+   if(!Number.isFinite(v.cost)||v.cost>1e-14||v.L>4.7*d)return null;
+   v.theta=a;v.energy=0;
+   for(let i=0;i<3;i++){
+     let [s,t]=[v.k[i],v.k[i+1]];
+     v.energy+=spans[i]*(s*s+s*t+t*t)/3;
+   }
+   v.score=v.energy*d/v.L+3*(v.L/d-1);
+   return v;
+ }
+ function emit(A,B,sol,heading){
+   const {L,k,spans,rates,eased}=sol,path=[{x:A.x,y:A.y}],pieces=[],dirs=[A.dir];
+   let x=A.x,y=A.y,theta=sol.theta+heading;
+   for(let i=0;i<3;i++){
+     let start=k[i]/L,end=k[i+1]/L,s=spans[i]*L;
+     const count=Math.max(6,Math.ceil(s/.83),Math.ceil(Math.max(Math.abs(start),Math.abs(end))*s/.018));
+     const rate0=rates[i]/(L*L),rate1=rates[i+1]/(L*L),origin=theta;
+     pieces.push({start,end,length:s,first:path.length-1,count,eased,rate0,rate1});
+     for(let j=0;j<count;j++){
+       const [dx,dy]=integrate(origin,start,end,s,eased,rate0,rate1,j/count,(j+1)/count);
+       x+=dx;y+=dy;theta=origin+turnAt((j+1)/count,start,end,s,eased,rate0,rate1);
+       path.push({x,y});dirs.push({x:Math.cos(theta),y:Math.sin(theta)});
+     }
+   }
+   if(Math.hypot(x-B.x,y-B.y)>.001)return null;
+   path[path.length-1]={x:B.x,y:B.y};path.spiral=true;path.pieces=pieces;Geo.withTangents(path,dirs);
+   return path;
+ }
+ function fit(A,B,f=.26,eased=false){
+   let x=B.x-A.x,y=B.y-A.y,d=Math.hypot(x,y);
+   if(d<.1)return null;
+   let h=Math.atan2(y,x),a=angle(Math.atan2(A.dir.y,A.dir.x)-h),b=angle(Math.atan2(B.dir.y,B.dir.x)-h);
+   let candidates=[b-a];
+   if(Math.abs(b-a)>pi-.18)candidates.push(angle(b-a));
+   let best=null;
+   for(let turn of candidates){
+     for(let v of [f,.18,.35,.43,.10]){
+       let q=solve(d,a,turn,A.curv||0,B.curv||0,v,eased,A.curvRate||0,B.curvRate||0);
+       if(q&&(!best||q.score<best.score))best=q;
+       if(q)break;
+     }
+   }
+   return best?emit(A,B,best,h):null;
+ }
+ // Curvature of a constant offset, using the tangent field of the centre line.
+ function curvature(path,d){
+   const exact=Geo.localCurvature(path,d);if(exact!=null)return exact;
+   const L=Geo.len(path);
+   if(L<.001)return 0;
+   const radius=Math.min(1.9,L/5),center=Math.max(radius,Math.min(L-radius,d));
+   const a=Geo.at(path,center-radius),b=Geo.at(path,center+radius);
+   return Math.atan2(a.tx*b.ty-a.ty*b.tx,a.tx*b.tx+a.ty*b.ty)/(2*radius);
+ }
+ function rate(path,d,side=0) {
+   const exact=Geo.localCurvature(path,d,true,side);if(exact!=null)return exact;
+   const a=Math.max(0,d-1.5),b=Math.min(d+1.5,Geo.len(path));
+   return b-a>.01?(curvature(path,b)-curvature(path,a))/(b-a):0;
+ }
+ function join(A,B,k=0,bend=0,f=.26){
+   const eased=k===3,base=fit(A,B,f,eased);
+   if(base&&(Math.abs(bend)<.01||Geo.len(base)<1))return base;
+   if(!base&&eased){
+     const fallback=join(A,B,0,bend,f);fallback.easeFallback=true;return fallback;
+   }
+   const guide=base||Geo.spline([A,B],2,.9);
+   if(!base)guide.spiral=false;
+   if(Math.abs(bend)<.01||Geo.len(guide)<1)return guide;
+   const l=Geo.len(guide),m=Geo.at(guide,l*.5);
+   const mid={x:m.x-m.ty*bend,y:m.y+m.tx*bend,dir:{x:m.tx,y:m.ty},
+     curv:curvature(guide,l*.5)-15*bend/(l*l+bend*bend*6),curvRate:rate(guide,l*.5)};
+   const a=fit(A,mid,f,eased),b=fit(mid,B,f,eased);
+   if(a&&b){const path=Geo.combine([a,b]);path.grip=mid;return path}
+   if(eased){const fallback=join(A,B,0,bend,f);fallback.easeFallback=true;return fallback}
+   const path=Geo.spline([A,mid,B],2,.9);path.grip=mid;path.spiral=false;
+   return path;
+ }
+ Geo.eulerFit=fit;Geo.join=join;Geo.curvature=curvature;Geo.rate=rate;
+})();
+
+;
+// A loop always has a single prescribed-radius circular core. Adjust the
+// approach and departure independently, never flatten or stretch the circle.
+(() => {
+  'use strict';
+  const {sin,cos,atan2,abs,PI,min,max,ceil,hypot}=Math, TAU=PI*2, deg=PI/180;
+  const wrap=t=>atan2(sin(t),cos(t));
+  const clamp=(x,a,b)=>min(b,max(a,x));
+
+  // Arc length is the parameter. Integrate the curvature exactly for heading
+  // and use Gauss-Legendre quadrature only for the changing-curvature spans.
+  // A circular span is traced directly from its centre, without accumulated
+  // integration error. In fit mode only its endpoint is needed.
+  function section(p,L,c0,c1,rate0=0,rate1=0,core=false) {
+    if(L<1e-10) return;
+    const constant=c0===c1 && !rate0 && !rate1;
+    const eased=!constant && p.eased;
+    const theta=p.t,change=c1-c0;
+    const heading=eased
+      ? u=>theta+L*u*(c0+u*(change*u*(1-.5*u)+L*(rate0*(.5+u*(.25*u-2/3))+rate1*u*(.25*u-1/3))))
+      : u=>theta+L*u*(c0+.5*u*change);
+    const x=p.x,y=p.y;
+    const circle=constant && c0!==0;
+    const cx=circle ? x-sin(theta)/c0 : 0;
+    const cy=circle ? y+cos(theta)/c0 : 0;
+    const n=p.out ? max(constant?1:5,ceil(L/.85),ceil(L*max(abs(c0),abs(c1))/.023))
+      : constant?1:8;
+    const ds=L/n;
+    if(p.out) {
+      const piece={start:c0,end:c1,first:p.out.length-1,count:n,length:L};
+      if(eased) Object.assign(piece,{eased:true,rate0,rate1});
+      p.out.pieces.push(piece);
+      if(core) p.out.circle={x:cx,y:cy,r:abs(1/c0),sweep:c0*L,first:piece.first,count:n};
+    }
+    for(let j=1;j<=n;++j) {
+      const t=heading(j/n);
+      if(circle) {
+        p.x=cx+sin(t)/c0;
+        p.y=cy-cos(t)/c0;
+      } else if(constant) {
+        p.x=x+j*ds*cos(t);
+        p.y=y+j*ds*sin(t);
+      } else {
+        const u=(j-.5)/n,d=.3872983346207417/n;
+        const a=heading(u-d),b=heading(u),c=heading(u+d);
+        p.x+=ds*(5*cos(a)+8*cos(b)+5*cos(c))/18;
+        p.y+=ds*(5*sin(a)+8*sin(b)+5*sin(c))/18;
+      }
+      if(p.out) {
+        p.out.push({x:p.x,y:p.y});
+        p.dirs.push({x:cos(t),y:sin(t)});
+      }
+    }
+    p.t=heading(1);
+    p.length+=L;
+  }
+
+  function turn(p,t,r,core=false,ratio=.39) {
+    if(abs(t)<1e-8) return;
+    const q=Math.sign(t)/r;
+    // Small corrective bends can be a pair of easing spirals with no arc.
+    const w=min(abs(t),core ? ratio : .86),l=w*r;
+    section(p,l,0,q);
+    section(p,(abs(t)-w)*r,q,q,0,0,core);
+    section(p,l,q,0);
+  }
+
+  // Unit-radius turns scale exactly with radius. Their endpoint displacement
+  // is along the angle bisector by symmetry. Reuse it for candidate fits.
+  const turns=new Map();
+  function unit(t,eased,core,ratio=.39) {
+    if(abs(t)<1e-8) return {span:0,length:0};
+    const u=abs(t),key=(core?1:0)+(eased?2:0)+':'+u.toFixed(10)+':'+(core?ratio:0);
+    if(!turns.has(key)) {
+      const p={x:0,y:0,t:-u/2,length:0,eased};
+      turn(p,u,1,core,ratio);
+      if(turns.size>4500) turns.clear();
+      turns.set(key,{span:p.x,length:p.length});
+    }
+    return turns.get(key);
+  }
+
+  // Project the displacement onto the two oriented lane tangents. By
+  // symmetry a spiral-arc-spiral has identical offsets on both tangents.
+  // A negative residual is a missing length of lane, never a second turn.
+  function directFit(U,V,x,y,side,eased,ratio){
+    const sweep=side*((side*wrap(V-U)+TAU)%TAU),arc=abs(sweep);
+    if(arc<209*deg||arc>330*deg)return null;
+    const maxRatio=min(1.25,arc-PI-.03,.82*(TAU-arc));
+    const w=clamp(ratio,.1,maxRatio);
+    const f=-unit(sweep,eased,true,w).span/(2*cos(sweep*.5));
+    if(f<.01)return null;
+    const det=sin(sweep);
+    return {sweep,f,ratio:w,maxRatio,x:(x*sin(V)-y*cos(V))/det,y:(y*cos(U)-x*sin(U))/det};
+  }
+  Geo.simpleLoop=function(a,b,k,side,ratio=.39){
+    if(abs(a.curv)>1e-9||abs(b.curv)>1e-9)return null;
+    if(k===3&&(abs(a.curvRate)>1e-9||abs(b.curvRate)>1e-9))return null;
+    return directFit(atan2(a.dir.y,a.dir.x),atan2(b.dir.y,b.dir.x),b.x-a.x,b.y-a.y,side,k===3,ratio);
+  };
+  function solve(g,r,side,ratio) {
+    const direct=directFit(g.U1,g.V1,g.x,g.y,side,g.eased,ratio);
+    if(direct){
+      const u=direct.x+r*direct.f,v=direct.y+r*direct.f;
+      if(min(u,v)>=-1e-7)return {sweep:direct.sweep,u:max(0,u),v:max(0,v),
+        a:0,b:0,A:r,B:r,ratio:direct.ratio,simple:true};
+    }
+    const bearing=atan2(g.y,g.x),unitLen=max(g.D,2*r),net=side*wrap(g.V1-g.U1);
+    const natural=net<0?net+TAU:net;
+    let best=Infinity,result;
+    function consider(start,arc) {
+      if(arc<209*deg || arc>330*deg) return;
+      const sweep=side*arc,end=start+sweep;
+      const a=wrap(start-g.U1),b=wrap(g.V1-end);
+      const aa=abs(a),bb=abs(b);
+      if(max(aa,bb)>165*deg) return;
+      const mid=unit(sweep,g.eased,true),first=unit(a,g.eased,false),last=unit(b,g.eased,false);
+      const x=g.x-mid.span*r*cos(start+sweep/2),y=g.y-mid.span*r*sin(start+sweep/2);
+      const ax=first.span*cos(start-a/2),ay=first.span*sin(start-a/2);
+      const bx=last.span*cos(end+b/2),by=last.span*sin(end+b/2);
+      const det=sin(sweep),sx=cos(start),sy=sin(start),ex=cos(end),ey=sin(end);
+      // Solve for the remaining tangent lengths. The loop itself is rigid.
+      const u0=(x*ey-y*ex)/det,v0=(sx*y-sy*x)/det;
+      const ua=(ax*ey-ay*ex)/det,va=(sx*ay-sy*ax)/det;
+      const ub=(bx*ey-by*ex)/det,vb=(sx*by-sy*bx)/det;
+      const base=min(max(14,.34*g.D),hypot(min(g.D*.17,44),r*.71));
+      const ra=base*max(1,sqrtRatio(aa)),rb=base*max(1,sqrtRatio(bb));
+      // For acute contacts prefer the counter-turn before the loop. This
+      // avoids swapping the loop across the chord as its radius changes.
+      const reversal=net>0 && net<120*deg && a*side> -90*deg;
+      const baseCost=(reversal?3:0)+.43*(aa+bb)+.14*((aa>.001)+(bb>.001))+
+        1.38*abs(arc-293*deg)+.27*max(0,max(aa,bb)-1.9);
+
+      const du=ua*ra+ub*rb,dv=va*ra+vb*rb;
+      const lo=max(.35,du<0?u0/du:0,dv<0?v0/dv:0);
+      const hi=min(2.7,du>0?u0/du:3,dv>0?v0/dv:3);
+      if(lo>hi) return;
+      // Intersect the two admissible radius intervals before clamping.
+      // This permits a continuous transition when a straight vanishes.
+      {
+        const factor=clamp(1,lo,hi);
+        const A=ra*factor,B=rb*factor;
+        const u=u0-ua*A-ub*B,v=v0-va*A-vb*B;
+        if(u<-.0000001 || v<-.0000001) return;
+        const l1=first.length*A+u,l2=last.length*B+v;
+        const length=l1+l2+mid.length*r;
+        // Wider loops benefit from balanced approaches. Penalise tiny
+        // corrective turns and abrupt steering near either fixed endpoint.
+        const score=baseCost+length/unitLen+.61*abs(l1-l2)/unitLen+
+          abs(1-factor)*(factor<1?2.5:.80)+.32*max(0,r/max(base*factor,9)-1.3);
+        if(score<best) {
+          best=score;
+          result={sweep,start,a,b,A,B,u:max(u,0),v:max(v,0)};
+        }
+      }
+    }
+    function sqrtRatio(t){return Math.sqrt(.85/max(t,.01));}
+    const sweeps=[215,225,235,245,255,265,275,285,293,305,315,325].map(d=>d*deg);
+    if(natural>=209*deg&&natural<=330*deg) sweeps.push(natural);
+    for(const t of sweeps) {
+      consider(g.U1,t);
+      consider(g.V1-side*t,t);
+      // Aim the two approach tangents along the chord, then scan both
+      // flanks to accommodate contact directions facing away from the loop.
+      const center=bearing+side*(TAU-t)/2;
+      for(let i=-18;i<=18;i++) consider(center+i*9*deg,t);
+    }
+    for(const d of [4,2,1,.5,.25]) {
+      if(!result) break;
+      const {start,sweep}=result;
+      for(const i of [-1,0,1]) {
+        const t=abs(sweep)+d*deg*i;
+        consider(g.U1,t);
+        consider(g.V1-side*t,t);
+        for(const j of [-1,0,1]) consider(start+j*d*deg,t);
+      }
+    }
+    return result;
+  }
+
+  // Find crossings on the finished centreline for the grade-clearance
+  // indicator. Skip disjoint runs by bounding box before testing segments.
+  function crossing(path) {
+    const d=[0],runs=[];
+    for(let i=1;i<path.length;i++) {
+      const a=path[i-1],b=path[i];
+      if((i-1)%16===0)runs.push({i,x0:a.x,x1:a.x,y0:a.y,y1:a.y});
+      const s=runs[runs.length-1];
+      s.j=i;s.x0=min(s.x0,b.x);s.x1=max(s.x1,b.x);s.y0=min(s.y0,b.y);s.y1=max(s.y1,b.y);
+      d.push(d[i-1]+hypot(b.x-a.x,b.y-a.y));
+    }
+    for(let k=0;k<runs.length;k++) for(let l=k+1;l<runs.length;l++) {
+      const P=runs[k],Q=runs[l];
+      if(P.x0>Q.x1||Q.x0>P.x1||P.y0>Q.y1||Q.y0>P.y1)continue;
+      for(let i=P.i;i<=P.j;i++) for(let j=max(i+2,Q.i);j<=Q.j;j++) {
+        const a=path[i-1],b=path[i],c=path[j-1],e=path[j];
+        const dx=b.x-a.x,dy=b.y-a.y,rx=c.x-a.x,ry=c.y-a.y,ux=e.x-c.x,uy=e.y-c.y;
+        const det=dx*uy-dy*ux;
+        if(abs(det)<1e-10) continue;
+        const s=(rx*uy-ry*ux)/det,t=(rx*dy-ry*dx)/det;
+        if(s>=0&&s<=1&&t>=0&&t<=1)
+          return {x:a.x+s*dx,y:a.y+s*dy,from:d[i-1]+s*(d[i]-d[i-1]),to:d[j-1]+t*(d[j]-d[j-1])};
+      }
+    }
+  }
+
+  const cache=new Map();
+  Geo.directedLoop=function directedLoop(a,b,r,k=2,side=1,ratio=.39) {
+    const chord=atan2(b.y-a.y,b.x-a.x);
+    const U=a.dir?atan2(a.dir.y,a.dir.x):chord,V=b.dir?atan2(b.dir.y,b.dir.x):chord;
+    const D=hypot(b.y-a.y,b.x-a.x),eased=k===3;
+    const ca=a.curv||0,cb=b.curv||0,fa=eased?a.curvRate||0:0,fb=eased?b.curvRate||0:0;
+    r=max(1,abs(r)||1);
+    const key=[a.x,a.y,b.x,b.y,U,V,ca,cb,fa,fb,side,eased,r,ratio].join(',');
+    if(cache.has(key)) return cache.get(key);
+    const lead=(q,z)=>abs(q)>1e-9||abs(z)>1e-10
+      ? min(12,max(2,D*.09),.26/max(abs(q),1e-8),Math.sqrt(.5/max(abs(z),1e-8))) : 0;
+    const la=lead(ca,fa),lb=lead(cb,fb);
+    const p={x:a.x,y:a.y,t:U,length:0,eased,out:[{x:a.x,y:a.y}],dirs:[{x:cos(U),y:sin(U)}]};
+    p.out.pieces=[];
+    const q={x:b.x,y:b.y,t:V+PI,length:0,eased};
+    section(p,la,ca,0,fa,0);
+    // Reversing a path negates curvature but preserves d(curvature)/ds.
+    section(q,lb,-cb,0,fb,0);
+    const h=solve({U1:p.t,V1:q.t-PI,x:q.x-p.x,y:q.y-p.y,D,eased},r,side<0?-1:1,ratio);
+    if(!h) {const fallback=Geo.spline([a,b],k,.8);fallback.spiral=false;return fallback}
+    turn(p,h.a,h.A);
+    section(p,h.u,0,0);
+    turn(p,h.sweep,r,true,h.ratio);
+    section(p,h.v,0,0);
+    turn(p,h.b,h.B);
+    section(p,lb,0,cb,0,fb);
+    const path=p.out;
+    path[path.length-1]={x:b.x,y:b.y};
+    path.spiral=true;path.simple=!!h.simple;
+    const cross=crossing(path);
+    if(cross)path.crossing=cross;
+    Geo.withTangents(path,p.dirs);
+    if(cache.size>32) cache.clear();
+    cache.set(key,path);
+    return path;
+  };
+})();
+
+;
+// A signed number identifies the lane relative to a road's original
+// direction. Positive and negative lanes are on opposite carriageways.
+// Within each carriageway count from the driver's left to right.
+function removedLanes(g,d,dir){
+ const n=g.r.lanes, both=g.r.two;
+ const drops=(g.drops||[]).filter(x=>(d-x.D)*x.sign>.001&&(!both||x.sign===dir));
+ return drops.sort((a,b)=>a.D-b.D).slice(0,n-1).map(x=>both||x.side>0?n:1);
+}
+function lanesAt(g,d){
+ const r=g.r,base=r.type==='road',div=r.type==='divide';
+ const n=div?g.src.r.lanes:(r.lanes||1),both=base&&r.two;
+ const lanes=[];
+ for(const dir of both?[1,-1]:[div?g.track*g.sign:1]){
+   for(let i=1;i<=n;i++){
+     let gap=(i-(n+1)/2)*W;
+     if(both)gap=median/2+verge+(i-.5)*W;
+     if(base&&removedLanes(g,d,dir).includes(i))continue;
+     lanes.push({id:i*dir,dir,i,offset:dir*gap})
+   }
+ }
+ return lanes
+}
+function laneFrame(g,d,id,mouse){
+ d=clamp(d,0,g.L);
+ const q=at(g.path,d),choices=lanesAt(g,d);
+ const y=mouse?sideOf(q,mouse):0;
+ const score=a=>mouse?Math.abs(a.offset-y):Math.abs(a.id-id)+(a.dir===Math.sign(id)?0:100);
+ const spec=choices.reduce((a,b)=>score(b)<score(a)?b:a);
+ return {...offsetPose(g.path,d,spec.offset,spec.dir),...spec,g,d,t:d/g.L,choices}
+}
+function offsetPose(path,d,offset,dir=1){
+ let p=getFrame(path,d),v=Geo.curvature(path,d);
+ const factor=Math.max(.2,1-offset*v),c=dir*v/factor;
+ const curvRate=d<0||d>len(path)?0:Geo.rate(path,d)/(factor**3);
+ return {...shift(p,offset),tx:p.tx,ty:p.ty,curv:d<0||d>len(path)?0:clamp(c,-.15,.15),curvRate,dir:{x:dir*p.tx,y:dir*p.ty}}
+}
+function anchor(g,d,id,mouse){
+ const v=laneFrame(g,d,id,mouse);
+ v.direction=v.dir;v.dir={x:v.tx*v.direction,y:v.ty*v.direction};
+ return v
+}
+function attach(g,frac,track,id,legacyDir){
+ const base=branch(g,track);let d=base.L*frac;
+ if(g.fork&&(d-g.fork.D)*g.fork.sign>0){
+   const alternative=branch(g.fork,Math.sign(id||legacyDir||1));
+   const p=at(g.path,d);
+   return anchor(alternative,near(alternative.path,p).d,id||legacyDir||1);
+ }
+ return anchor(base,d,id||legacyDir||1)
+}
+function laneTitle(m){
+ const a=Math.atan2(m.dir.y,m.dir.x);
+ return 'Lane '+m.i+' · '+['E','SE','S','SW','W','NW','N','NE'][(Math.round(a/(Math.PI/4))+8)%8]
+}
+// Find how far a contact can move along a continuous straight lane, without
+// passing a fork, a split or a change of curvature. Derive it afresh for each
+// frame so dragging back restores the original stations exactly.
+function runway(m,sign){
+ const g=m.g,dir=sign*m.direction;
+ if(g.r.type!=='road'||!g.path.pieces?.length)return 0;
+ let limit=dir>0?g.L:0;
+ for(const p of g.path.pieces){
+   if(Math.abs(p.start)+Math.abs(p.end)<1e-9)continue;
+   const a=Geo.stationAt(g.path,p.first),b=Geo.stationAt(g.path,p.first+p.count);
+   if(dir>0&&b>m.d+1e-7)limit=Math.min(limit,a);
+   if(dir<0&&a<m.d-1e-7)limit=Math.max(limit,b);
+ }
+ for(const x of [...g.drops,g.fork].filter(Boolean)){
+    if((x.D-m.d)*dir>=-1e-7)limit=dir>0?Math.min(limit,x.D):Math.max(limit,x.D)
+ }
+ return Math.max(0,dir*(limit-m.d)-.01)
+}
+function resolveLoop(from,to,r){
+ const k=r.k===3?3:2,side=r.loopSide||-1,ratio=r.spiralRatio??.39;
+ const fit=Geo.simpleLoop(from,to,k,side,ratio);
+ const base={from,to,A:from,B:to,radius:r.radius,minRadius:15,shiftA:0,shiftB:0};
+ if(!fit||from.g.r.id===to.g.r.id)return base;
+ const {x,y,f}=fit;
+ const minR=(u,v)=>Math.max(15,Math.ceil(Math.max(-x-u,-y-v)/f-1e-8));
+ const sa=runway(from,-1),sb=runway(to,1),fixed=minR(0,0),free=minR(sa,sb);
+ if(free>150)return base;
+ const locked=!!r.fixedEnds;
+ if(locked&&fixed>150)return {...base,unavailable:true};
+ const minRadius=locked?fixed:free,radius=Math.max(minRadius,r.radius);
+ const shiftA=Math.max(0,-x-f*radius),shiftB=Math.max(0,-y-f*radius);
+ const A=shiftA>1e-7?anchor(from.g,from.d-shiftA*from.direction,from.id):from;
+ const B=shiftB>1e-7?anchor(to.g,to.d+shiftB*to.direction,to.id):to;
+ if(A.id!==from.id||B.id!==to.id)return base;
+ const required=Math.max(-x-(locked?0:sa),-y-(locked?0:sb));
+ return {from,to,A,B,shiftA,shiftB,radius,minRadius,fixed,free,fit,required,k,side};
+}
+function fitBetween(a,b,r){
+ if(r.shape==='straight')return [a,b];
+ if(r.shape==='loop')return Geo.directedLoop(a,b,r.radius,r.k===3?3:2,r.loopSide||-1,r.spiralRatio??.39);
+ return Geo.join(a,b,r.k,r.bend||0,(r.transition??26)*.01)
+}
+function drawPath(points,k,step=1.2){
+ if(points.length<2)return points.map(p=>({x:p.x,y:p.y}));
+ return Geo.through(points,step,k===3)
+}
+function loopGrip(p){
+ const c=p.circle;
+ if(!c)return at(p,len(p)*.5);
+ const a=Geo.stationAt(p,c.first),b=Geo.stationAt(p,c.first+c.count);
+ return at(p,(a+b)/2)
+}
+function stitch(paths){
+ return Geo.combine(paths);
+}
+
+;
+// Lane readouts follow the driver's direction, even on a reversed branch.
+function laneMenus(g){
+ return ['A','B'].map(end=>{
+    let m=g[end];
+    const options=m.choices.map(l=>{
+      const angle=Math.atan2(m.ty*l.dir,m.tx*l.dir);
+      const heading=['E','SE','S','SW','W','NW','N','NE'][(Math.round(angle*4/Math.PI)+8)%8];
+      return '<option value="'+l.id+'" '+(m.id===l.id?'selected':'')+'>Lane '+l.i+' · '+heading+'</option>';
+    }).join('');
+    return '<label class="target"><span>'+(end==='A'?'A · From':'B · To')+'</span><select aria-label="'+(end==='A'?'Starting lane':'Destination lane')+'" data-lane="'+end+'">'+options+'</select>'+icon('chevron')+'</label>'
+ }).join('')
+}
+function laneFind(g,p,endSnap=true){
+ const q=near(g.path,p);let d=q.d;
+ if(endSnap&&g.startTrim!=null)d=Math.max(d,g.startTrim);
+ if(endSnap&&g.endTrim!=null)d=Math.min(d,g.endTrim);
+ if(endSnap){
+   if(d*scale<15&&d<g.L*.5)d=g.startTrim??0;
+   else if((g.L-d)*scale<15)d=g.endTrim??g.L;
+ }
+ const m=anchor(g,d,0,p);m.gap=dist(m,p);return m
+}
+function guideLane(m,role,hot){
+ const span=clamp(80/scale,20,72),sgn=m.direction;
+ const col=hot?'#ffb183':'#ffdbaf',p=m.g.path;
+ let start=role==='A'?m.d-span*sgn:m.d;
+ let end=role==='A'?m.d:m.d+span*sgn;
+ start=clamp(start,0,m.g.L);end=clamp(end,0,m.g.L);
+ if(Math.abs(start-end)<span*.16){
+   start=Math.max(0,m.d-span*.6);end=Math.min(m.g.L,m.d+span*.6);
+   if(sgn<0)[start,end]=[end,start]
+ }
+ const path=[];
+ for(let i=0;i<=38;i++)path.push(shift(at(p,start+(end-start)*i/38),m.offset));
+ line(ctx,path,'#2136306b',W+.6/scale,[],'round');line(ctx,path,col,W*.9,[],'round');
+ let q=at(path,len(path)*.55),size=clamp(4.6/scale,2.5,6);
+ let tip=shift(q,0,size),tail=shift(q,0,-size);
+ line(ctx,[tail,tip],ink,1.5/scale,[],'round');
+ line(ctx,[shift(q,-size*.65,.18*size),tip,shift(q,size*.65,.18*size)],ink,1.5/scale,[],'round')
+}
+function laneTags(m,role,full=false){
+ const p=xy(m),sgn=m.offset<0?-1:1;
+ const distance=(m.g.r.two?half(m.g.r):2)*scale+22;
+ const vx=-m.ty*sgn,vy=m.tx*sgn;
+ const label=role+' · '+(full?laneTitle(m):'L'+m.i);
+ let pos={x:p.x+vx*distance,y:p.y+vy*distance};
+ if(pos.y<83||pos.y>vh-36)pos={x:p.x-vx*distance,y:p.y-vy*distance};
+ if(Math.abs(vx)>.7)pos.x+=vx*17;
+ pos.x=clamp(pos.x,full?65:33,vw-(full?65:33));
+ pos.y=clamp(pos.y,77,vh-27);
+ if(p.x<-10||p.y<-10||p.x>vw+10||p.y>vh+10)return;
+ line(ctx,[p,pos],'#4d554ea6',1,[2.5,2.5]);
+ tag(pos,label,full?'dark':'white')
+}
+function previewTargets(){
+ let m=cursor&&!drag&&!hover&&state.tool==='connect'&&(!sel||armed)?pick(world(cursor)):null;
+ if(first&&m&&dist(first,m)>14){
+   const arc=Geo.join(first,m,0);
+   line(ctx,arc,'#fff9',5.6);line(ctx,arc,'#eb5f21',2.8,[9/scale,4/scale])
+ }
+ if(sel?.r.type==='connect'&&!armed){guideLane(sel.A,'A');guideLane(sel.B,'B')}
+ if(first)guideLane(first,'A',false);
+ if(m)guideLane(m,first?'B':'A',true);
+ return m
+}
+// Include every change of curvature law, even on very short transitions.
+function stations(path,stride,detail=0){
+ const l=len(path),s=[0,l];
+ for(let d=stride;d<l;d+=stride)s.push(d);
+ for(const p of path.pieces||[]){
+   const start=Geo.stationAt(path,p.first),end=Geo.stationAt(path,p.first+p.count);
+   s.push(start,end);
+   if(detail&&Math.abs(p.end-p.start)>1e-8){
+     for(let i=1;i<detail;i++)s.push(start+i/detail*(end-start))
+   }
+ }
+ return s.sort((a,b)=>a-b)
+}
+function drawComb(path){
+ const l=len(path),envelope=[],rib=9/scale;
+ if(l<.01)return;
+ const samples=stations(path,Math.max(.2,2.2/scale),12);
+ const ks=samples.map(d=>Geo.curvature(path,d));
+ let peak=.000001;
+ for(const k of ks)peak=Math.max(peak,Math.abs(k));
+ // A common scale for the whole alignment, so a tight turn never clips flat.
+ const gain=Math.min(2850,Math.min(82,vh*.132,vw*.115)/peak)/scale;
+ const visible=q=>Math.abs(q.x-cx)*scale<=vw/2+95&&Math.abs(q.y-cy)*scale<=vh/2+95;
+ const flush=()=>{line(ctx,envelope,'#094f45',1.42/scale,[],'round');envelope.length=0};
+ for(let d=rib*.5;d<l;d+=rib){
+    const q=at(path,d);
+    if(visible(q))line(ctx,[q,shift(q,-Geo.curvature(path,d)*gain)],'#08534998',1/scale)
+ }
+ for(let i=0;i<samples.length;i++){
+   const q=at(path,samples[i]);
+   if(!visible(q)){if(envelope.length)flush();continue}
+   envelope.push(shift(q,-ks[i]*gain))
+ }
+ flush();
+}
+function radiusGuide(path){
+ const c=path.circle;if(!c)return;
+ const start=xy(c),mid=xy(loopGrip(path)),distPx=dist(start,mid);
+ if(distPx<31)return;
+ const a=Math.atan2(mid.y-start.y,mid.x-start.x);
+ const point=t=>({x:start.x+Math.cos(a)*t,y:start.y+Math.sin(a)*t});
+ // A small centre cross and one radius, anchored to the actual arc.
+ const stroke='#284841ba';
+ line(ctx,[{x:start.x-5,y:start.y},{x:start.x+5,y:start.y}],stroke,1.1);
+ line(ctx,[{x:start.x,y:start.y-5},{x:start.x,y:start.y+5}],stroke,1.1);
+ line(ctx,[point(6),point(distPx-7)],stroke,1,[4,3]);
+ if(distPx>87)tag(point(distPx*.50),'R '+Math.round(c.r)+' m','white')
+}
+function combPlot(g){
+ const el=$('combplot');if(!el)return;
+ const ds=stations(g.path,Math.max(.05,g.L/240),18);
+ const k=ds.map(d=>Geo.curvature(g.path,d));
+ let peak=.00000001;for(const v of k)peak=Math.max(peak,Math.abs(v));
+ const pts=k.map((v,i)=>(ds[i]*220/g.L).toFixed(2)+','+(23-19*v/peak).toFixed(2)).join(' ');
+ const radius=peak<.00001?'Straight':(1/peak).toFixed(peak>.1?1:0)+' m min. radius';
+ let shade='';
+ if(g.path.circle){
+   const c=g.path.circle, x=220*Geo.stationAt(g.path,c.first)/g.L, y=220*Geo.stationAt(g.path,c.first+c.count)/g.L;
+   shade='<rect x="'+x+'" width="'+(y-x)+'" y="0" height="46" fill="currentColor" opacity=".075"/>';
+ }
+ el.innerHTML='<div class="labelrow"><span>Curvature</span><span id="kvalue">'+radius+'</span></div><svg role="img" aria-label="Curvature along the road. The shaded interval marks the circular arc." viewBox="0 0 220 46" preserveAspectRatio="none">'+shade+'<line x2="220" y1="23" y2="23" stroke="currentColor" opacity=".36" stroke-dasharray="3 2"/><polyline points="'+pts+'" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none" vector-effect="non-scaling-stroke"/><line id="probe" x1="0" x2="0" y1="0" y2="46" visibility="hidden" stroke="#ef6326" stroke-width="1.3"/></svg>';
+ el.defaultText=radius;
+ el.onpointermove=e=>{
+   if(drag||!sel)return;
+   const bounds=el.getBoundingClientRect();
+   station=clamp((e.clientX-bounds.left)/Math.max(1,bounds.width),0,1)*sel.L;req()
+ };
+ el.onpointerdown=el.onpointermove;
+ el.onpointerleave=()=>{if(!drag){station=null;req()}};
+}
+function setProbe(){
+ const el=$('probe');if(!el||!sel||!sel.r.comb)return;
+ el.setAttribute('visibility',station===null?'hidden':'visible');
+ el.setAttribute('transform','translate('+(220*(station||0)/sel.L)+' 0)');
+ const value=$('kvalue');
+ if(value){
+    const k=Math.abs(Geo.curvature(sel.path,station||0));
+    value.textContent=station==null?$('combplot').defaultText:Math.round(station)+' m · '+(k<1e-5?'Straight':'R '+(1/k).toFixed(1)+' m')
+ }
+}
+function frameLink(force=false){
+ if(!sel||sel.r.type!=='connect')return;
+ let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+ sel.path.forEach(p=>{left=Math.min(left,p.x);right=Math.max(right,p.x);top=Math.min(top,p.y);bottom=Math.max(bottom,p.y)});
+ const circle=sel.path.circle,offset=circle&&sel.r.comb?Math.min(2850/circle.r,vh*.132,vw*.115):0;
+ const sidePad=Math.min(48+offset,vw*.23),cap=Math.min(vh*.32,73+offset),foot=Math.min(vh*.27,54+offset);
+ const fitScale=Math.min((vw-2*sidePad)/Math.max(1,right-left),(vh-cap-foot)/Math.max(1,bottom-top));
+ if(!force&&xy({x:left,y:top}).x>=sidePad&&xy({x:right,y:bottom}).x<=vw-sidePad&&xy({x:left,y:top}).y>=cap&&xy({x:right,y:bottom}).y<=vh-foot)return;
+ zoom=clamp(fitScale/baseScale(),.22,force?(circle?4:1.25):zoom);
+ cx=(left+right)/2;cy=(top+bottom)/2-(cap-foot)/(2*zoom*baseScale());view()
+}
+function radiusVector(g){
+ const {from,to,radius:r,minRadius:minR}=g.layout;
+ const q=r>147&&r-minR>=3?-3:3;
+ const trial={...g.r,radius:r+q},s=resolveLoop(from,to,trial);
+ const p=fitBetween(s.A,s.B,{...trial,radius:s.radius}),m=loopGrip(p),orig=loopGrip(g.path);
+ let x=(m.x-orig.x)/q,y=(m.y-orig.y)/q,w=Math.max(.4,x*x+y*y);
+ return {x,y,w}
+}
+
+;
+// World-space cartography. All sampling, including detail placement, is anchored
+// in metres so the map stays still when the viewport changes.
+(() => {
+  'use strict';
+  const {PI, sin, cos, sqrt, floor, ceil, max, min, imul} = Math;
+  const TAU = 2 * PI;
+
+  function randomAt(x, y) {
+    let s = imul(x, 0x3b9aca07) ^ imul(y, 0x85ebca6b) ^ 0x4721ff;
+    return () => {
+      s = s + 0x6d2b79f5 | 0;
+      let v = imul(s ^ s >>> 15, s | 1);
+      v ^= v + imul(v ^ v >>> 7, v | 61);
+      return ((v ^ v >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  // The river sits in a low, gently undulating valley.
+  function river(y) {
+    return -200 - .275*y + 32*sin(y*.0184) + 7*cos(y*.0374) + 2*sin(y*.079);
+  }
+  function radius(y) {
+    const slope = (river(y+5)-river(y-5))*.1;
+    return (21 + 2.2*sin(y*.051+1) + 2*cos(y*.028) + .8*sin(y*.114))
+      * sqrt(1 + .8*slope*slope);
+  }
+
+  function contours(c, b, zoom) {
+    const step = zoom < .6 ? 8 : zoom < 1.4 ? 5 : zoom < 3 ? 3 : 2;
+    const left = floor(b.x0 / step) * step - step;
+    const top = floor(b.y0 / step) * step - step;
+    const n = ceil((b.x1-left)/step)+2;
+    let a = new Float64Array(n), d = new Float64Array(n);
+    const minor = new Path2D(), index = new Path2D();
+    for (let y = top; y < b.y1+step*2; y += step) {
+      const rx = river(y), warp = 16*sin(y*.022) + 4*sin(y*.051);
+      for (let i=0; i<n; ++i) {
+        const x = left+i*step;
+        const u = x + warp + 3*cos(x*.037+y*.044);
+        const v = y + 10*cos(x*.025) + 4*sin(x*.039-y*.045);
+        const dx = (x-rx)/100;
+        const valley = 1 - 1/(1+dx*dx);
+        const h = 3.7*sin(.012*u-.006*v-1.3) + 2.85*cos(.016*v+.004*u+1.83)
+          + 1.36*cos(.026*u+.013*v+.65) + .88*sin(.028*v-.021*u+1)
+          + .18*sin(.055*u+.043*v) + .064*sin(.12*x-.072*y);
+        d[i] = .325 + valley*(10.5 + h);
+      }
+
+      // Marching squares. One path per line weight avoids drawing darker
+      // dots wherever adjacent cells meet.
+      if (y > top) for (let i=1; i<n; ++i) {
+        const p=a[i-1], q=a[i], r=d[i], s=d[i-1];
+        const x = left+(i-1)*step;
+        const hi = max(p,q,r,s);
+        for (let k=floor(min(p,q,r,s))+1; k<=hi; ++k) {
+          const path = k%5 ? minor : index;
+          const north = (p<k)!==(q<k), east = (q<k)!==(r<k);
+          const south = (r<k)!==(s<k), west = (s<k)!==(p<k);
+          if (north) {
+            path.moveTo(x + step*(k-p)/(q-p), y-step);
+            if (east) path.lineTo(x+step, y-step*(r-k)/(r-q));
+            else if (south) path.lineTo(x+step*(k-s)/(r-s),y);
+            else path.lineTo(x,y-step*(s-k)/(s-p));
+          } else if (east) {
+            path.moveTo(x+step, y-step*(r-k)/(r-q));
+            if (south) path.lineTo(x+step*(k-s)/(r-s),y);
+            else path.lineTo(x,y-step*(s-k)/(s-p));
+          }
+          if (south && west) {
+            path.moveTo(x+step*(k-s)/(r-s),y);
+            path.lineTo(x,y-step*(s-k)/(s-p));
+          }
+        }
+      }
+      [a,d] = [d,a];
+    }
+    c.lineWidth = .71/zoom;
+    c.strokeStyle = 'rgba(91,124,88,.145)';
+    c.stroke(minor);
+    c.lineWidth = 1/zoom;
+    c.strokeStyle = 'rgba(91,124,88,.202)';
+    c.stroke(index);
+  }
+
+  // Wooded patches have a diffuse scalloped edge and loose groups of crowns.
+  // Leave open meadow across the centre of the initial view.
+  const stands = [
+    [-307,-103,81,52,-.72],[-232,-157,59,39,-.43],[-297,46,45,26,.22],
+    [-107,137,63,34,-.50],[-57,171,39,22,.25],[-85,-88,33,16,-.67],
+    [77,-167,88,39,.36],[162,-114,49,26,.48],[238,117,82,39,-.7],
+    [310,50,57,56,.06],[120,165,31,16,.22],[283,-129,30,21,-.62],
+    [-151,41,21,12,.72],[56,82,22,9,-.36],[240,-14,17,8,.52]
+  ];
+  function vegetation(c,b,z) {
+    const canopy = [new Path2D(),new Path2D(),new Path2D()];
+    const bases = new Path2D(), highlights = new Path2D();
+    function crown(x,y,r,col) {
+      bases.moveTo(x+r,y+r*.15);
+      bases.arc(x,y+r*.15,r,0,TAU);
+      const p=canopy[col];
+      p.moveTo(x+r,y);
+      p.arc(x,y,r,0,TAU);
+      if (z>1 && r>2) {
+        highlights.moveTo(x+.47*r,y-.22*r);
+        highlights.arc(x-.19*r,y-.22*r,.66*r,0,TAU);
+      }
+    }
+    for (let ix=floor((b.x0-120)/640); ix<=ceil((b.x1+120)/640); ++ix) {
+      for (let iy=floor((b.y0-110)/380); iy<=ceil((b.y1+110)/380); ++iy) {
+        const rng=randomAt(ix,iy);
+        for (const [x,y,w,h,angle] of stands) {
+          const cx=x+ix*640+(ix||iy?rng()*88-44:0);
+          const cy=y+iy*380+(ix||iy?rng()*64-32:0);
+          const a=angle+(ix||iy?rng()*1.5-.75:0);
+          if(cx+w*1.7<b.x0||cx-w*1.7>b.x1||cy+w*1.7<b.y0||cy-w*1.7>b.y1) continue;
+          const rnd=randomAt(floor(cx),floor(cy)), phase=rnd()*TAU;
+          const ca=cos(a),sa=sin(a);
+          const edge=t=>1+.15*sin(3*t+phase)+.12*cos(5*t-phase)+.07*sin(9*t)+.04*cos(15*t+phase)+.022*sin(23*t);
+          c.save();
+          c.translate(cx,cy);
+          c.rotate(a);
+          for (const m of [1.07,1,.89]) {
+            c.beginPath();
+            for (let i=0; i<104; ++i) {
+              const t=i*TAU/104, k=edge(t)*m;
+              c.lineTo(k*w*cos(t),k*h*sin(t));
+            }
+            c.closePath();
+            c.fillStyle=m>1?'rgba(158,188,142,.08)':m===1?'rgba(149,181,135,.115)':'rgba(155,184,140,.09)';
+            c.fill();
+          }
+          c.restore();
+          const groups=ceil(w*h/165);
+          for(let g=0;g<groups;++g) {
+            const t=TAU*rnd(), k=sqrt(rnd())*edge(t)*1.04;
+            const u=cos(t)*k*w,v=sin(t)*k*h;
+            const px=cx+ca*u-sa*v, py=cy+sa*u+ca*v;
+            const count=2+floor(5*rnd());
+            for(let j=0;j<count;j++) {
+              const az=rnd()*TAU, dist=3.9*sqrt(j);
+              const tx=px+dist*cos(az), ty=py+dist*sin(az);
+              const size=1.35+rnd()*2.12, color=floor(rnd()*3);
+              if (size*z>.67 && Math.abs(tx-river(ty))>radius(ty)+3) crown(tx,ty,size,color);
+            }
+          }
+        }
+      }
+    }
+    c.fillStyle='rgba(88,122,86,.12)';
+    c.fill(bases);
+    for(let i=0;i<3;++i) {
+      c.fillStyle=['#c6d9bf','#bcd1b7','#ccdcbf'][i];
+      c.fill(canopy[i]);
+    }
+    c.fillStyle='rgba(242,250,216,.23)';
+    c.fill(highlights);
+  }
+
+  function water(c,b,z) {
+    const top=floor(b.y0/2)*2-8, bot=ceil(b.y1/2)*2+8;
+    const left=[],right=[];
+    for(let y=top;y<=bot;y+=2) {
+      const x=river(y), w=radius(y);
+      left.push(x-w+.53*sin(.25*y)+.27*cos(.54*y));
+      right.push(x+w+.49*cos(.21*y)+.24*sin(.42*y));
+    }
+    // A pale margin of exposed gravel and two shallow shelves.
+    function ribbon(inset,fill) {
+      c.beginPath();
+      for(let i=0;i<left.length;i++) c.lineTo(left[i]+inset,top+2*i);
+      for(let i=right.length-1;i>=0;i--) c.lineTo(right[i]-inset,top+2*i);
+      c.closePath();
+      c.fillStyle=fill;
+      c.fill();
+    }
+    ribbon(-2.1,'#d4dfcd');
+    ribbon(-1.45,'#efedde');
+    ribbon(0,'#98c5c3');
+    ribbon(.55,'#c2dfd6');
+    ribbon(1.9,'#b9dcd5');
+    ribbon(4.2,'#afd6d1');
+
+    const streaks = new Path2D();
+    for(let j=floor((top-40)/36);j<=ceil(bot/36);j++) {
+      const r=randomAt(j,991);
+      for(let i=0;i<6;i++) {
+        const y=j*36+r()*36, offset=(r()-.5)*1.61;
+        const len=3+floor(10*r());
+        for(let k=0;k<=len;k++) {
+          const ty=y+2*k,tx=river(ty)+offset*radius(ty)+sin(.22*k+i)*.44;
+          if(k===0) streaks.moveTo(tx,ty);
+          else streaks.lineTo(tx,ty);
+        }
+      }
+    }
+    c.lineWidth=min(1.2,.88/z);
+    c.strokeStyle='rgba(251,255,241,.37)';
+    c.stroke(streaks);
+
+    function islet(y,angle,rx,ry) {
+      const x=river(y);
+      c.save();
+      c.translate(x,y);
+      c.rotate(angle);
+      for(const [pad,col] of [[2.3,'#c2dfd6'],[.9,'#f1ecd8'],[0,'#d7e3ca']]) {
+        c.beginPath();
+        for(let i=0;i<64;i++) {
+          const t=i*TAU/64, f=1+.15*sin(t*3)+.055*sin(t*5);
+          c.lineTo((rx+pad)*cos(t)*f,(ry+pad)*sin(t)*f);
+        }
+        c.closePath(); c.fillStyle=col; c.fill();
+      }
+      c.fillStyle='#bfd3b2';
+      for(let i=-1;i<2;i++) {
+        c.beginPath(); c.arc(i*1.1,i*ry*.23,rx*(i?.33:.5),0,TAU); c.fill();
+      }
+      c.restore();
+    }
+    for(let i=floor((top-30)/420);i<=ceil((bot+30)/420);i++) {
+      for(const [dy,w,h] of [[-99,5.9,19],[124,3.6,11]]) {
+        const y=i*420+dy;
+        if(y>top-30&&y<bot+30) islet(y,Math.atan((river(y-9)-river(y+9))/18),w,h);
+      }
+    }
+  }
+
+  drawTerrain = function drawTerrain(ctx,bounds,scale) {
+    ctx.save();
+    ctx.lineJoin='round';
+    ctx.lineCap='round';
+    ctx.fillStyle='#e4ebdf';
+    ctx.fillRect(bounds.x0-1,bounds.y0-1,bounds.x1-bounds.x0+2,bounds.y1-bounds.y0+2);
+    vegetation(ctx,bounds,scale);
+    contours(ctx,bounds,scale);
+    water(ctx,bounds,scale);
+    ctx.restore();
+  };
+})();
+
+;
+'use strict';
+const {at,len,cut,offset,near}=Geo, W=4.1, verge=1.1, median=3.0;
+const clamp=(n,l,h)=>Math.max(l,Math.min(h,n)), dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const shift=(p,v,u=0)=>({x:p.x-p.ty*v+p.tx*u,y:p.y+p.tx*v+p.ty*u});
+const sideOf=(a,p)=>(p.y-a.y)*a.tx-(p.x-a.x)*a.ty;
+const proj=(a,p)=>(p.x-a.x)*a.tx+(p.y-a.y)*a.ty;
+const point=([x,y])=>({x,y});
+const makeRoad=(id,ps,lanes=2,two=true,z=0)=>({id,type:'road',points:ps.map(point),lanes,two,k:0,z,grade:0});
+const scenes=['Asterholm junction','Divided highway','Flyover','Loop ramp','Blank canvas','Curve study','Braided ramps','Loop study'];
+const mainPts=[[-800,123],[-370,99],[-80,0],[155,-25],[375,-122],[780,-190]];
+const crossPts=[[16,-460],[108,-157],[153,60],[244,211],[265,460]];
+function scene(i=0){
+ let a=makeRoad(1,mainPts,3,true),b=makeRoad(2,crossPts,2,true,-6);
+ let s={geometryVersion:4,preset:i,tool:'split',sel:3,roads:[b,a],next:4};
+ let pos=(r,x,y)=>{let p=drawPath(r.points,r.k);return near(p,{x,y}).d/len(p)};
+ if(i===0)s.roads.push({id:3,type:'split',parent:1,t:pos(a,-147,20),side:1,run:148,gap:9,forward:108,out:89,grade:4,k:0,level:true});
+ if(i===1){s.roads=[a,{id:3,type:'divide',parent:1,t:pos(a,-113,7),run:190,gap:58,grade:0,k:0,side:1}];s.tool='divide'}
+ if(i===2||i===3){
+   s.tool='connect';let loop=i===3;
+   if(loop){a.points=[[-710,72],[-115,72],[520,72]].map(point);b.points=[[104,-500],[104,100],[104,440]].map(point)}
+   else {a.points=[[-650,154],[-245,114],[-100,94]].map(point);b.points=[[111,-67],[238,-95],[509,-81]].map(point);b.z=0;
+    s.roads.unshift(makeRoad(4,[[-95,-415],[-28,-100],[19,95],[126,360]],2,true));s.next=5}
+   s.roads.push({id:3,type:'connect',a:1,b:2,ta:loop?pos(a,5,72):1,tb:loop?pos(b,104,-21):0,
+     laneA:loop?2:1,laneB:loop?1:2,loopSide:-1,transition:26,comb:true,shape:loop?'loop':'curve',radius:53,bend:0,k:0,grade:loop?1:5,lanes:1});
+ }
+ if(i===4){s.roads=[];s.tool='draw';s.sel=null;s.next=1}
+ if(i===5){
+   s.roads=[makeRoad(1,[[-387,64],[-175,57],[-59,-27],[70,7],[180,-50],[356,-90]],2,false)];
+   s.tool='move';s.sel=1;s.roads[0].comb=true;
+ }
+ if(i===6){
+   const west=makeRoad(1,[[-540,104],[-245,84],[-135,81]],3,false);
+   const east=makeRoad(2,[[139,-61],[243,-74],[520,-87]],3,false);
+   const north=makeRoad(3,[[-145,-365],[-97,-141],[-73,-96]],2,false,-2);
+   const south=makeRoad(4,[[139,85],[229,124],[445,198]],2,false,-2);
+   const link=(id,a,b,laneA,laneB,grade)=>({id,type:'connect',a,b,ta:1,tb:0,laneA,laneB,shape:'curve',loopSide:-1,transition:26,k:0,lanes:1,radius:48,bend:0,grade,comb:id===5});
+   s.roads=[west,east,north,south,link(6,3,4,1,2,-1),link(7,3,2,2,3,2),link(8,1,4,3,1,0),link(5,1,2,2,1,5)];
+   s.tool='connect';s.sel=5;s.next=9;
+ }
+ if(i===7){
+   const start=makeRoad(1,[[-480,-70],[-189,-70],[5,-70]],3,false);
+   const finish=makeRoad(2,[[-34,-29],[-34,-215],[-34,-440]],2,false,8);
+   s.roads=[start,finish,{id:3,type:'connect',a:1,b:2,ta:1,tb:0,laneA:2,laneB:1,
+      loopSide:1,transition:26,comb:true,shape:'loop',radius:40,bend:0,k:0,grade:3,lanes:1}];
+   s.tool='connect';s.sel=3
+ }
+ return s;
+}
+const half=r=>r.type==='road'&&r.two?r.lanes*W+2*verge+median/2:(r.lanes||1)*W/2+verge;
+function getFrame(path,d,sign=1){
+ let q=at(path,d),ex=d-clamp(d,0,len(path));
+ return {...shift(q,0,ex),tx:q.tx*sign,ty:q.ty*sign};
+}
+// Reserve a constant grade on the approaches, then blend the two grades
+// linearly through the central 16% so a crest has no vertical kink.
+function crest(t){
+ const w=.08,u=Math.abs(t-.5);
+ return u>w?.5-u:.5-w/2-u*u/(2*w);
+}
+function sampleOffset(path,origin,sign,run,delta){
+ const pts=[],dirs=[];let n=Math.max(4,Math.ceil(run/.8));
+ for(let i=0;i<=n;i++){let d=run*i/n,q=getFrame(path,origin+d*sign);pts.push(shift(q,delta(d)));dirs.push({x:q.tx*sign,y:q.ty*sign})}
+ return Geo.withTangents(pts,dirs);
+}
+function compute(roads){
+ const all=new Map();
+ for(let r of [...roads.filter(r=>r.type==='road'),...roads.filter(r=>r.type==='split'||r.type==='divide'),...roads.filter(r=>r.type==='connect')]){
+  let g={r,hs:[]},path,z0=0,z1=0;
+  if(r.type==='road'){
+    path=drawPath(r.points,r.k);z0=r.z;
+    g.drops=roads.filter(x=>x.type==='split'&&x.parent===r.id).map(x=>({D:len(path)*x.t,side:x.side,sign:r.two?x.side:1}));
+    g.hs=r.points.map((p,i)=>({...p,kind:'node',i}));
+  }else if(r.type==='split'||r.type==='divide'){
+    let src=all.get(r.parent);if(!src)continue;
+    let p=src.path,D=src.L*r.t,side=r.side,sign=src.r.two?side:1;
+    let run=r.run,w=half(src.r)-verge-W/2;
+    Object.assign(g,{src,D,sign,w});z0=src.z(D);
+    if(r.type==='split'){
+      // The first segment moves out of the mainline, the next follows its
+      // exact offset and the last gradually changes heading.
+      let lead=Math.min(run*.66,Math.max(66,Math.min(140,46+r.gap*4)));
+      let parallel,tail;
+      {
+        const lane=side*(w+r.gap+verge*2);
+        const start=offsetPose(p,D,side*w,sign);
+        const inter=offsetPose(p,D+sign*lead,lane,sign);
+        const depart=offsetPose(p,D+sign*run,lane,sign);
+        const end=offsetPose(p,D+sign*(run+r.forward),lane+side*r.out,sign);
+        const arc=side*sign*1.65*Math.atan2(r.out,r.forward);
+        const {x,y}=end.dir;
+        end.dir={x:x*Math.cos(arc)-y*Math.sin(arc),y:y*Math.cos(arc)+x*Math.sin(arc)};
+        end.curv=0;end.curvRate=0;
+        const taper=Geo.join(start,inter,r.k,0,.234);
+        const along=sampleOffset(p,D+sign*lead,sign,run-lead,()=>lane);
+        parallel=stitch([taper,along]);
+        tail=Geo.join(depart,end,r.k,0,.29);
+      }
+      path=stitch([parallel,tail]);g.mark=len(parallel);g.lead=lead;
+      g.hs=[{...path[0],kind:'start'},{...parallel.at(-1),kind:'run'},{...path.at(-1),kind:'end'}];
+      g.gapPoint=at(path,g.mark*.69);
+    }else{
+      let total=Math.max(2,sign>0?src.L-D:D);
+      {
+       g.track=sg=>{
+         const base=sg*((half(src.r)-median/2)/2+median/2),end=base+sg*r.gap*.5,m=Math.min(run,total);
+         const a=offsetPose(p,D,base,sign),b=offsetPose(p,D+sign*m,end,sign);
+         const lead=Geo.join(a,b,r.k,0,.24);
+         return m>=total?lead:stitch([lead,sampleOffset(p,D+sign*m,sign,total-m,()=>end)])
+       }
+      }
+      g.left=g.track(-1);g.right=g.track(1);path=g.right;
+      src.fork=g;
+      g.mid=sampleOffset(p,D,sign,total,()=>0);
+      g.mark=near(path,at(g.mid,run)).d;
+      g.hs=[{...at(g.mid,0),kind:'start'},{...at(g.mid,run),kind:'run'},
+        {...at(g.right,g.mark),kind:'gap',sg:1},{...at(g.left,g.mark),kind:'gap',sg:-1}];
+    }
+  }else if(r.type==='connect'){
+    if(!all.has(r.a)||!all.has(r.b))continue;
+    const from=attach(all.get(r.a),r.ta,r.trackA,r.laneA,r.da);
+    const to=attach(all.get(r.b),r.tb,r.trackB,r.laneB,r.db);
+    const layout=r.shape==='loop'?resolveLoop(from,to,r):null;
+    const A=layout?.A||from,B=layout?.B||to,a=A.g,b=B.g;
+    z0=a.z(A.d);z1=b.z(B.d);
+    path=fitBetween(A,B,layout?{...r,radius:layout.radius}:r);
+    if(layout){
+      g.layout=layout;
+      // Only trim a free, singly connected terminal in the preview.
+      // Underlying road nodes and the saved contact stations stay intact.
+      const terminal=m=>!m.g.r.two&&m.g.r.type==='road'&&
+        !roads.some(q=>q!==r&&[q.parent,q.a,q.b].includes(m.g.r.id));
+      if(layout.shiftA>1e-6&&from.t>.999999&&terminal(from))a.endTrim=A.d;
+      if(layout.shiftB>1e-6&&to.t<.000001&&terminal(to))b.startTrim=B.d;
+    }
+    let l=dist(A,B)||1,q={x:(A.x+B.x)/2,y:(A.y+B.y)/2,tx:(B.x-A.x)/l,ty:(B.y-A.y)/l};
+    Object.assign(g,{a,b,q,A,B});
+    g.hs=[{x:A.x,y:A.y,kind:'a'},{x:B.x,y:B.y,kind:'b'}];
+    let mid=path.grip||at(path,len(path)/2);
+    if(r.shape==='curve'){
+      const normal=r.bend?Geo.join(A,B,r.k,0,(r.transition??26)*.01):path;
+      g.steer=at(normal,len(normal)*.5);g.hs.push({...mid,kind:'bend'})
+    }
+    if(r.shape==='loop')g.hs.push({...loopGrip(path),kind:'radius'});
+  }else continue;
+  let L=Math.max(.0001,len(path)),connect=r.type==='connect';
+  g.path=path;g.L=L;g.z0=z0;g.z1=connect?z1:z0+L*r.grade/100;
+  g.z=d=>connect?z0+(z1-z0)*d/L+(L*r.grade/100-(z1-z0))*crest(d/L):z0+d*r.grade/100;
+  g.handleD=connect?L*.5:L;g.handleZ=g.z(g.handleD);
+  g.gradeAt=z=>100*(connect?((z-(z0+z1)*.5)/crest(.5)+z1-z0)/L:(z-z0)/L);
+  if(r.type==='split'&&r.level){
+    const run=g.mark, blend=Math.min(run*.12,18,(L-run)*.65);
+    // Smoothly flatten the ramp over the end of the parallel leg.
+    const climb=d=>d<=run-blend?d:d>=run+blend?run:run-(run+blend-d)**2/(4*blend);
+    g.z=d=>z0+climb(d)*r.grade/100;
+    g.z1=g.z(L);g.handleD=run+blend;g.handleZ=g.z1;
+    g.gradeAt=z=>(z-z0)*100/run;
+  }
+  all.set(r.id,g);
+ }
+ return all;
+}
+function dependents(roads,id){
+ let gone=new Set([id]);
+ for(const r of roads)if([r.parent,r.a,r.b].some(k=>gone.has(k)))gone.add(r.id);
+ return gone;
+}
+
+function branch(g,track){
+ if(!g||g.r.type!=='divide')return g;
+ let path=track===-1?g.left:g.right;
+ return {...g,path,L:len(path),track:track||1};
+}
+
+;
+'use strict';
+const $=id=>document.getElementById(id),icons={
+ undo:'M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2',redo:'m15 5 6 6-6 6m6-6H10a6 6 0 0 0-6 6v2',
+ help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.25c-1.5 1-2 1.25-2 2.65M12 17h.01',
+ download:'M12 3v11m-4-4 4 4 4-4M4 15v5h16v-5',chevron:'m6 9 6 6 6-6',
+ grid:'M8 3v18M16 3v18M3 8h18M3 16h18',fit:'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
+ minus:'M5 12h14',plus:'M5 12h14M12 5v14',close:'M5 5l14 14M5 19 19 5',
+ move:'M5 3 20 13l-7 1-4 6Z',draw:'m4 16 12-12a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1ZM14 6l4 4',
+ split:'M6 21V3M6 15C6 9 17 11 17 4V3M3 6l3-3 3 3m5 0 3-3 3 3',
+ divide:'M10 21v-5c0-4-5-4-5-9V3M14 21v-5c0-4 5-4 5-9V3M2 6l3-3 3 3M16 6l3-3 3 3',
+ connect:'M3 16h5v5H3ZM16 3h5v5h-5ZM6 16C6 10 10 6 16 6',
+ slope:'M3 4v16h18M6 15l5-5 3 2 6-7',delete:'M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3M10 10v7m4-7v7',
+ reverse:'M4 8h16M8 4 4 8l4 4m8 0 4 4-4 4m4-4H4',tick:'m5 12 4 4L19 6',
+};
+const icon=k=>'<i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[k]+'"/></svg></i>';
+document.querySelectorAll('[data-i]').forEach(el=>el.outerHTML=icon(el.dataset.i));
+const map=$('map'),ctx=map.getContext('2d'),chart=$('chart'),cc=chart.getContext('2d'),bg=document.createElement('canvas');
+const defs={move:['Move','V'],draw:['Draw','D'],split:['Split lane','S'],divide:['Divide','B'],connect:['Connect','C']};
+let state=scene(7),data,sel,armed=false,first=null,draft=[],drag=null,hover=null,cursor=null,station=null,space=false,grid=false,dirty=true;
+let undoStack=[],redoStack=[],vw=0,vh=0,cw=0,ch=0,dpr=1,scale=1,cx=0,cy=0,zoom=1,frame=0,graph=null;
+let drawing={lanes:2,two:true,grade:0,z:0,k:0};
+const orange='#ef6227',ink='#23322f',dim='#68766f',font='-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif',mono='SFMono-Regular,Consolas,monospace';
+const rnd=(a,n=1)=>Number(a.toFixed(n)),fmt=(a,n=1)=>rnd(a,n).toFixed(n),signed=(a,n=1)=>(rnd(a,n)>0?'+':'')+fmt(a,n);
+const xy=(p)=>({x:(p.x-cx)*scale+vw/2,y:(p.y-cy)*scale+vh/2}),world=(p)=>({x:(p.x-vw/2)/scale+cx,y:(p.y-vh/2)/scale+cy});
+function pointerAt(e,target=map){let b=target.getBoundingClientRect();return {x:e.clientX-b.left,y:e.clientY-b.top}}
+function toast(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').hidden=true,2250)}
+function req(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;paint();profile()})}
+function setSize(){
+ dpr=Math.min(window.devicePixelRatio||1,2.5);vw=map.clientWidth;vh=map.clientHeight;cw=chart.clientWidth;ch=chart.clientHeight;
+ for(const c of [map,bg,chart]){c.width=Math.round((c===chart?cw:vw)*dpr);c.height=Math.round((c===chart?ch:vh)*dpr)}
+ view();
+}
+function baseScale(){return Math.min(vw/550,vh/312)}
+function view(){
+ scale=Math.max(.06,baseScale()*zoom);dirty=true;
+ $('zoom').textContent=Math.round(zoom*100)+'%';
+ const n=[1,2,5,10,20,25,50,100,200,500,1000].filter(n=>n*scale<Math.min(117,vw*.24)).pop()||1;
+ $('scale').textContent=n+' m';$('scale').style.width=n*scale+'px';req();
+}
+function fit(){zoom=1;cx=0;cy=0;if(sel?.r.type==='connect'&&sel.r.shape==='loop'){frameLink(true);return}if(state.preset===6){cy=-4;zoom=.93}
+ if(state.preset===4&&state.roads.length){let ps=state.roads.flatMap(r=>r.points||[]),xs=ps.map(p=>p.x),ys=ps.map(p=>p.y),a=Math.min(...xs),b=Math.max(...xs),c=Math.min(...ys),d=Math.max(...ys);cx=(a+b)/2;cy=(c+d)/2;zoom=clamp(Math.min(vw/(b-a+115),vh/(d-c+125))/baseScale(),.35,4)}view()}
+function zoomAt(f,p={x:vw/2,y:vh/2}){let v=world(p);zoom=clamp(zoom*f,.22,7);view();let w=world(p);cx+=v.x-w.x;cy+=v.y-w.y}
+function resetContext(c){c.setTransform(dpr,0,0,dpr,0,0)}
+function transform(c){resetContext(c);c.translate(vw/2,vh/2);c.scale(scale,scale);c.translate(-cx,-cy)}
+function backdrop(){
+ if(!dirty)return;let c=bg.getContext('2d');transform(c);
+ let a=world({x:0,y:0}),b=world({x:vw,y:vh});
+ c.save();c.fillStyle='#e4ebdf';c.fillRect(a.x,a.y,b.x-a.x,b.y-a.y);
+ drawTerrain(c,{x0:a.x,y0:a.y,x1:b.x,y1:b.y},scale);
+ c.restore();
+ if(grid){
+  const step=scale>1.2?10:50;c.beginPath();
+  for(let x=Math.floor(a.x/step)*step;x<=b.x;x+=step){c.moveTo(x,a.y);c.lineTo(x,b.y)}
+  for(let y=Math.floor(a.y/step)*step;y<=b.y;y+=step){c.moveTo(a.x,y);c.lineTo(b.x,y)}
+  c.strokeStyle='#45695330';c.lineWidth=.8/scale;c.stroke()
+ }dirty=false;
+}
+function line(c,ps,color,width,dash=[],cap='butt'){
+ if(ps.length<2)return;
+ c.beginPath();ps.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y));
+ c.lineWidth=width;c.strokeStyle=color;c.lineCap=cap;c.lineJoin='round';c.setLineDash(dash);c.stroke();c.setLineDash([]);
+}
+function dot(c,p,r,color,edge,w=1){c.beginPath();c.arc(p.x,p.y,r,0,Math.PI*2);c.fillStyle=color;c.fill();if(edge){c.lineWidth=w;c.strokeStyle=edge;c.stroke()}}
+function arrow(p,s,active){
+ ctx.save();ctx.translate(p.x,p.y);ctx.rotate(Math.atan2(p.ty*s,p.tx*s));ctx.beginPath();
+ ctx.moveTo(-3.7,-.36);ctx.lineTo(.55,-.36);ctx.lineTo(.25,-1.18);ctx.lineTo(3.5,0);ctx.lineTo(.25,1.18);ctx.lineTo(.55,.36);ctx.lineTo(-3.7,.36);ctx.fillStyle=active?'#fff':'#f2f4eff2';ctx.fill();ctx.restore()
+}
+function pavement(path,lanes,active,dir=1,shadow=1,offsetBy=0,inside=0){
+ if(path.length<2)return;
+ let center=offsetBy?offset(path,offsetBy):path,w=lanes*W+2*verge,edge=active?orange:'#424b4d',asphalt=active?'#df5920':'#50595b';
+ if(active)line(ctx,center,'#fa672034',w+8/scale);
+ if(shadow){ctx.save();ctx.translate(.8,Math.max(1.45,shadow));line(ctx,center,'#20363136',w+1.25);ctx.restore()}
+ line(ctx,center,active?'#fff8ee':'#344141',w+.8);line(ctx,center,edge,w+.25);line(ctx,center,asphalt,w-1.15);
+ for(let i=0;i<=lanes;i++){
+   let x=(i-lanes/2)*W,side=i===0||i===lanes;
+   line(ctx,offset(center,x),side?(inside*(i-lanes/2)<0?'#f1cd83':active?'#fff4cf':'#fbfaf3'):'#ffffffd8',Math.max(.19,(side?1.05:.95)/scale),side?[]:[3.4,5.1]);
+ }
+ let l=len(center),s=clamp(134/scale,52,110);
+ for(let t=Math.min(34,l*.4);t<l-6;t+=s){
+  let p=at(center,t);if(Math.abs(p.x-cx)*scale>vw*.5+60||Math.abs(p.y-cy)*scale>vh*.5+60)continue;
+  for(let j=0;j<lanes;j++)arrow(shift(p,(j-(lanes-1)*.5)*W),dir,active)
+ }
+}
+function renderRoad(g){
+ let {path,r,L}=g,active=sel===g;
+ if(r.type==='road'){
+  let kids=[...data.values()].filter(d=>d.src===g),split=kids.find(d=>d.r.type==='divide');
+  let left=split&&split.sign<0?split.D:g.startTrim??0,right=split&&split.sign>0?split.D:g.endTrim??L;
+  if(active){left=split&&split.sign<0?split.D:0;right=split&&split.sign>0?split.D:L}
+  let main=cut(path,left,right),w=r.lanes*W+verge*2;
+  if(r.two)line(ctx,main,'#77817b',2*half(r));
+  for(let side of r.two?[-1,1]:[1]){
+   const center=r.two?side*(median/2+w/2):0;
+   const cuts=[left,...g.drops.filter(h=>!r.two||h.side===side).map(h=>h.D).filter(d=>d>left&&d<right),right].sort((a,b)=>a-b);
+   for(let i=1;i<cuts.length;i++){
+     const a=cuts[i-1],b=cuts[i],drop=removedLanes(g,(a+b)/2,side);
+     const shiftBy=drop.reduce((sum,k)=>sum+(k===1?1:-1)*W/2,0);
+     pavement(cuts.length===2?main:cut(path,a,b),r.lanes-drop.length,active,side,r.z<0?0:1.6,center+shiftBy,r.two?side:0);
+   }
+  }
+ }else if(r.type==='divide'){
+   for(let sg of [-1,1])pavement(sg>0?g.right:g.left,g.src.r.lanes,active,sg*g.sign,2,0,sg);
+ }else pavement(path,r.lanes||1,active,1,clamp((g.handleZ-g.z0)*.42+1.5,.6,8))
+}
+function tag(p,text,kind='dark'){
+ ctx.save();ctx.font='550 12px '+font;let w=ctx.measureText(text).width+19,h=26;
+ let x=p.x-w/2,y=p.y-h/2;
+ if(x<2||x+w>vw-3||y<3||y+h>vh-3){ctx.restore();return}
+ ctx.shadowColor='#283e3230';ctx.shadowBlur=6*dpr;ctx.shadowOffsetY=1.4*dpr;
+ ctx.beginPath();ctx.roundRect(x,y,w,h,6);ctx.fillStyle=kind==='white'?'#fffffffa':kind==='accent'?'#ca4c16':ink;ctx.fill();ctx.shadowColor='transparent';
+ ctx.fillStyle=kind==='white'?ink:'#fff';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,p.x,p.y+.3);ctx.restore();
+}
+function handle(h,main=false){
+ const p=xy(h),over=!!h.kind&&(hover?.kind===h.kind&&h.i===hover?.i||drag?.kind===h.kind&&drag?.i===h.i);
+ ctx.save();ctx.shadowColor='#29373156';ctx.shadowBlur=4*dpr;ctx.shadowOffsetY=1*dpr;
+ let radius=over?9:main?7.5:6.25;
+ dot(ctx,p,radius,'white',orange,2.2);ctx.shadowColor='transparent';
+ if(main||over)dot(ctx,p,over?4.4:3.4,orange);ctx.restore()
+}
+function callout(a,b,value,off=40){
+ let w=dist(a,b);if(w<62)return;
+ let u=(b.x-a.x)/w,v=(b.y-a.y)/w;
+ const pos=(q,t)=>({x:q.x+v*t,y:q.y-u*t}),a1=pos(a,off),b1=pos(b,off);
+ for(let q of [a,b])line(ctx,[pos(q,Math.sign(off)*10),pos(q,off+Math.sign(off)*6)],'#384c49a6',1,[3,3]);
+ line(ctx,[a1,b1],'#44554fbe',1);
+ for(let q of [a1,b1])line(ctx,[pos(q,-4),pos(q,4)],ink,1.3);
+ tag({x:(a1.x+b1.x)/2,y:(a1.y+b1.y)/2},value,'white')
+}
+function annotations(g){
+ let {r,hs:hh,L}=g;
+ if(r.type==='split'){
+   let a=xy(hh[0]),b=xy(hh[1]),t=xy(hh[2]);
+   callout(a,b,r.run+' m',r.side<0&&g.sign===1?-67:Math.max(60,30*scale+21));
+   if(dist(b,t)>94){let q=at(g.path,r.level?g.mark*.61:(L+g.mark)*.5),s=xy(q),p={x:s.x+(r.level?-36:42)*q.ty,y:s.y-(r.level?-36:42)*q.tx};tag(p,signed(r.grade)+'%')}
+   let q=xy(g.gapPoint);if(dist(q,b)>34&&dist(q,a)>50){
+    let mid=at(g.path,g.mark*.69);ctx.save();ctx.translate(q.x,q.y);ctx.rotate(Math.atan2(mid.ty,mid.tx));ctx.beginPath();ctx.roundRect(-4,-8,8,16,3);ctx.fillStyle='white';ctx.fill();ctx.strokeStyle=orange;ctx.lineWidth=2;ctx.stroke();ctx.restore()
+   }
+ }else if(r.type==='divide'){
+   callout(xy(hh[0]),xy(hh[1]),r.run+' m',Math.max(38,(r.gap/2+half(g.src.r))*scale+21));
+   const pos=xy(hh[1]);tag({x:pos.x+40,y:pos.y},r.gap+' m','white')
+ }else if(r.type==='connect'){
+   laneTags(g.A,'A',drag?.kind==='a');laneTags(g.B,'B',drag?.kind==='b');
+   if(g.path.circle)radiusGuide(g.path);
+   const crossing=g.path.crossing;
+   if(crossing){
+     const x=xy(crossing);
+     dot(ctx,x,5,'#fff',ink,1.8);
+     if(vw>455)tag({x:x.x,y:x.y+26},'Δ '+fmt(Math.abs(g.z(crossing.from)-g.z(crossing.to)))+' m')
+   }
+   let p=xy(g.path.grip||at(g.path,L/2));
+   if(!g.path.circle&&vw>460&&dist(xy(g.A),p)>85&&dist(xy(g.B),p)>85)tag({x:p.x,y:p.y-31},r.shape==='loop'?'R '+r.radius+' m':signed(g.handleZ)+' m')
+ }
+ for(let h of hh)handle(h,['start','end','a','b'].includes(h.kind));
+}
+function paint(){
+ if(!vw||!vh||!data)return;
+ backdrop();ctx.resetTransform();ctx.drawImage(bg,0,0);transform(ctx);
+ let roads=[...data.values()];
+ roads.sort((a,b)=>a.r.type==='road'&&b.r.type==='road'?a.z0-b.z0:a.r.type==='road'?-1:b.r.type==='road'?1:a===sel?1:b===sel?-1:0);
+ for(let g of roads)renderRoad(g);
+ const next=previewTargets();
+ if(sel?.r.comb&&!armed&&sel.r.shape!=='straight'){
+  const paths=sel.r.type==='divide'?[sel.left,sel.right]:[sel.path];
+  for(const path of paths)drawComb(path)
+ }
+ if(draft.length){
+   let ps=draft.concat(cursor?[world(cursor)]:[]);
+   let guide=drawPath(ps,drawing.k);line(ctx,guide,'#e66225b3',half({type:'road',...drawing})*2);line(ctx,guide,'white',1/scale,[4,4])
+ }
+ resetContext(ctx);
+ if(sel&&!armed)annotations(sel);
+ if(first){laneTags(first,'A');handle(first,true)}
+ if(next){laneTags(next,first?'B':'A',true);dot(ctx,xy(next),5,orange,'white',2)}
+ draft.forEach(p=>handle(p));
+ if(cursor&&!drag&&!hover&&(state.tool==='split'||state.tool==='divide')){
+    let h=pick(world(cursor));if(h)dot(ctx,xy(h),5,orange,'white',2)
+ }
+ if(station!==null&&sel){let p=xy(at(sel.path,station));dot(ctx,p,8,'#ffffff',ink,2);dot(ctx,p,4,orange)}
+}
+function profile(){
+ setProbe();
+ if(!cw||!ch)return;
+ resetContext(cc);cc.clearRect(0,0,cw,ch);graph=null;
+ if(!sel){$('summary').innerHTML='';cc.font='14px '+font;cc.textAlign='center';cc.fillStyle=dim;cc.fillText('Select or draw a road to edit its grade.',cw/2,ch*.48);return}
+ let {L,z0,z1,z,r,handleD,handleZ}=sel,conn=r.type==='connect',n=cw>540?5:3;
+ let vals=[z0,z1,handleZ,0];if(conn){for(let a=0;a<40;a++)vals.push(z(L*a/40))}
+ let lo=Math.min(...vals),hi=Math.max(...vals);
+ let span=hi-lo,step=[1,2,2.5,5,10,20,25,50,100,200,500,1000].find(k=>k>=span/3)||1000;
+ lo=Math.floor(lo/step)*step;hi=Math.ceil(hi/step)*step;if(hi-lo<step*2)hi=lo+step*2;
+ if(drag?.kind==='elev')({hi,lo,step}=drag.graph);
+ let left=52,right=cw-32,top=11,bottom=ch-28;
+ let X=d=>left+(right-left)*d/L,Y=m=>bottom-(bottom-top)*(m-lo)/(hi-lo),fromY=y=>lo+(bottom-y)*(hi-lo)/(bottom-top);
+ graph={left,right,top,bottom,X,Y,fromY,lo,hi,step};
+ cc.font='11px '+mono;cc.fillStyle=dim;cc.textAlign='right';cc.textBaseline='middle';
+ for(let m=lo;m<hi+.001;m+=step){
+  let y=Y(m);line(cc,[{x:left,y},{x:right,y}],m===0?'#cbd4ce':'#e3e9e5',1);cc.fillText(rnd(m)+' m',left-9,y)
+ }
+ cc.textAlign='center';cc.textBaseline='alphabetic';
+ for(let i=0;i<=n;i++){
+  let x=X(L*i/n);line(cc,[{x,y:top},{x,y:bottom}],'#e0e5e2',1,[3,4]);cc.fillText(Math.round(L*i/n)+' m',x,ch-8)
+ }
+ const ps=Array.from({length:121},(_,i)=>({x:X(L*i/120),y:Y(z(L*i/120))}));
+ let grad=cc.createLinearGradient(0,top,0,bottom);grad.addColorStop(0,'#f277342e');grad.addColorStop(1,'#f2773406');
+ cc.save();cc.beginPath();cc.rect(0,0,cw,ch);cc.clip();
+ cc.beginPath();cc.moveTo(left,bottom);ps.forEach(p=>cc.lineTo(p.x,p.y));cc.lineTo(right,bottom);cc.fillStyle=grad;cc.fill();
+ line(cc,ps,orange,2.5);dot(cc,ps[0],4,'white',orange,2);if(conn)dot(cc,ps.at(-1),4,'white',orange,2);
+ if(sel.mark&&sel.mark<L-3){let x=X(sel.mark),y=Y(z(sel.mark));line(cc,[{x,y:top},{x,y:bottom}],'#65736b9e',1,[3,3]);dot(cc,{x,y},3.8,'white',orange,1.8)}
+ let q={x:X(handleD),y:Y(handleZ)};dot(cc,q,6,orange,'white',2);dot(cc,q,6.5,'transparent',orange,1);
+ if(station!=null){
+   let p={x:X(station),y:Y(z(station))};line(cc,[{x:p.x,y:0},{x:p.x,y:bottom}],ink,1,[3,3]);dot(cc,p,4,ink,'white',1.4);
+   let lx=clamp(p.x,77,cw-77);cc.fillStyle=ink;cc.beginPath();cc.roundRect(lx-65,Math.max(1,p.y-30),130,21,5);cc.fill();cc.fillStyle='white';cc.fillText(Math.round(station)+' m  ·  '+signed(z(station))+' m',lx,Math.max(15,p.y-16))
+ }
+ cc.restore();
+ $('summary').innerHTML='<span>Length<b>'+Math.round(L)+' m</b></span><span>'+(conn?'Midpoint':'Rise')+'<b>'+signed(conn?handleZ:z1-z0)+' m</b></span><span>'+(conn?'In / out':'Grade')+'<b>'+signed(r.grade)+(conn?' / '+signed(200*(z1-z0)/L-r.grade):'')+'%</b></span>';
+}
+const sections=(...ss)=>ss.map(s=>'<section>'+s+'</section>').join('');
+const sub=t=>'<div class="sub">'+t+'</div>';
+const seg=(r,key,label,options)=>'<div class="field"><label>'+label+'</label><div class="seg">'+options.map(([v,t])=>'<button data-key="'+key+'" data-val="'+v+'" class="'+(r[key]===v?'active':'')+'" aria-pressed="'+(r[key]===v)+'">'+t+'</button>').join('')+'</div></div>';
+function range(r,key,name,min,max,step=1,unit='m'){
+ let val=r[key],percent=100*(val-min)/(max-min||1);
+ return '<div class="field '+key+'"><div class="labelrow"><label for="r-'+key+'">'+name+'</label><div class="counter"><input type="number" aria-label="'+name+' value" step="'+step+'" min="'+min+'" max="'+max+'" value="'+val+'" data-key="'+key+'"><span>'+unit+'</span></div></div><input type="range" id="r-'+key+'" data-key="'+key+'" value="'+val+'" min="'+min+'" max="'+max+'" step="'+step+'" style="--progress:'+percent+'%"></div>'
+}
+const helpByTool={split:'Click a highway to split off an outer lane. Drag along the road to set the parallel run.',divide:'Select a two-way road to separate opposing traffic into two one-way roads.',connect:'Choose the departing lane, then the receiving lane. The highlighted strip shows which way traffic flows.',move:'Select a road to adjust its shape. Double-click to add a node.',draw:'Click to place points. Double-click or press Enter to finish the road.'};
+function showPanel(keep=false){
+ let h=$('inspector'),scroll=keep?h.scrollTop:0,r=sel?.r,tool=state.tool;
+ $('title').textContent=scenes[state.preset];
+ $('tools').innerHTML=Object.entries(defs).map(([k,[name,short]])=>'<button data-tool="'+k+'" aria-label="'+name+'" aria-pressed="'+(k===tool)+'" title="'+name+' ('+short+')" class="'+(k===tool?'on':'')+'">'+icon(k)+'<span>'+name+'</span></button>').join('');
+ let action='',body='',desc='',label='',hint='';
+ const slope=(r)=>range(r,'grade',r.type==='connect'?'Approach grade':'Grade',-12,12,.1,'%');
+ const comb=r=>'<div class="comb"><button data-key="comb" data-val="'+(!r.comb)+'" aria-pressed="'+!!r.comb+'"><span></span>Curvature comb</button></div>'+(r.comb?'<div id="combplot"></div>':'')+'<div class="note warn" role="status" id="fitnote" hidden></div>';
+ const isOpen=keep&&$('curveOptions')?.open;
+ const continuity=r=>comb(r)+'<details class="options" id="curveOptions" '+(isOpen?'open':'')+'><summary>Advanced'+(r.k===3?' · G3':'')+'</summary>'+seg(r,'k','Transition curve',[[0,'Clothoid · G2'],[3,'Eased · G3']])+'</details>';
+ let direction=r=>seg(r,'two','Direction',[[true,'Two-way'],[false,'One-way']])+seg(r,'lanes',r.two?'Lanes per direction':'Lanes',[[1,1],[2,2],[3,3],[4,4]]);
+ const btn=(id,t,i='plus',cl='primary')=>'<button class="'+cl+'" data-action="'+id+'">'+(i?icon(i):'')+t+'</button>';
+ if(!r||armed||tool==='draw'){
+  label=tool==='draw'?'Draw road':tool==='move'?'Move nodes':defs[tool][0];
+  desc=helpByTool[tool];hint=tool==='connect'?(first?'Choose the arrival lane':'Choose the departure lane'):tool==='draw'?(draft.length?'Click to continue · Enter to finish':'Click to place the first point'):tool==='divide'?'Choose a two-way highway':tool==='split'?'Choose a highway lane':'';
+  body=sections('<h2>'+label+'</h2><p>'+desc+'</p>',tool==='draw'?direction(drawing)+slope(drawing)+continuity(drawing):'<h3>Quick start</h3><p>Try an example from the project menu. Use the scroll wheel to zoom and drag the map to pan.</p>');
+  action=tool==='draw'?btn('finish','Finish road','tick')+btn('cancel','Cancel',null,'secondary'):tool==='move'?btn('draw','Draw road'):btn('cancel','Cancel','close');
+ }else{
+  let section='',last='',tip='';
+  if(r.type==='road'){
+    label=r.two?'Two-way highway':'One-way highway';desc='Drag a node to reshape the road. Double-click the road to insert another node.';
+    section=direction(r)+continuity(r);last=sub('Elevation')+slope(r)+range(r,'z','Start height',-40,40,1);
+    action=btn('draw','Draw another road')
+  }
+  if(r.type==='split'){
+    label='Parallel exit';desc='Move the split, set the parallel run and steer the exit with the three round handles.';
+    section=seg(r,'side','Split side',[[-1,'Left'],[1,'Right']])+range(r,'run','Parallel run',25,350)+range(r,'gap','Separation',2,55)+continuity(r);
+    last=sub('Elevation')+slope(r)+seg({level:!!r.level},'level','Apply grade to',[[true,'Parallel run'],[false,'Full ramp']])+'<div class="note" id="rise"></div>';
+    action=btn('again','New lane split');
+  }
+  if(r.type==='divide'){
+    label='Divide highway';desc='Drag along the road to set the transition. Pull either carriageway out to change the separation.';
+    section=seg(r,'side','Extend towards',[[-1,'Start'],[1,'End']])+range(r,'run','Transition',30,380)+range(r,'gap','Added separation',4,135)+continuity(r);
+    last=sub('Elevation')+slope(r)+'<div class="note">The grade follows the split from the fork outwards on both carriageways.</div>';action=btn('again','New division')
+  }
+  if(r.type==='connect'){
+    label=r.shape==='loop'?'Loop ramp':'Connect lanes';desc=r.shape==='loop'?'Drag the round handle to resize the loop. Drag A or B to change lanes.':'Drag either end across the road to switch lanes. '+(r.shape==='straight'?'The profile controls the height.':'Drag the middle handle to bend the ramp.');
+    section='<div id="lanes">'+laneMenus(sel)+'</div>'+seg(r,'shape','Alignment',[['straight','Straight'],['curve','Curve'],['loop','Loop']]);
+    if(r.shape==='loop'){
+      const l=sel.layout;
+      section+=seg({loopSide:r.loopSide||-1},'loopSide','Loop direction',[[-1,'Left turn'],[1,'Right turn']]);
+      section+=range(l,'radius','Loop radius',l.minRadius,150);
+      if(l.fit){
+        const w=spiralBounds(l);
+        section+=range({spiralLength:w.val},'spiralLength','Spiral length',w.lo,w.hi,.1);
+        if(l.fixed<=150&&l.fixed>l.free)section+=seg({fixedEnds:!!r.fixedEnds},'fixedEnds','Join points',[[false,'Slide on lanes'],[true,'Fixed']]);
+        section+='<div class="note" id="slideinfo"></div>';
+      }
+      if(l.unavailable)section+=seg({fixedEnds:true},'fixedEnds','Join points',[[false,'Slide on lanes'],[true,'Fixed']]);
+      section+=continuity(r)+'<div id="arcinfo" class="note"></div>';
+    }else if(r.shape==='curve'){
+      section+=continuity(r)+range({transition:r.transition??26},'transition','End transitions',10,44,1,'%')+range(r,'bend','Bend offset',-150,150);
+    }
+    last=sub('Vertical curve')+slope(r)+'<div class="note" id="rise"></div>';action=btn('again','New connection')
+  }
+  body=sections('<div class="labelrow"><h2>'+label+'</h2><button aria-label="Delete selection" title="Delete selection" data-action="delete">'+icon('delete')+'</button></div><p>'+desc+'</p>',section,last);
+ }
+ h.innerHTML=body;h.scrollTop=scroll;$('foot').innerHTML=action;
+ $('instructions').hidden=!hint;$('instructions').textContent=hint;
+ sync();buttons();
+}
+function spiralBounds(l){
+ if(l.bounds)return l.bounds;
+ const val=rnd(l.fit.ratio*l.radius);
+ let lo=l.fit.ratio,hi=l.fit.maxRatio;
+ // Avoid changing the radius while editing the length of the spirals.
+ const ok=w=>l.radius*Geo.simpleLoop(l.from,l.to,l.k,l.side,w).f>=l.required-1e-8;
+ if(!ok(hi)){
+   for(let n=0;n<17;n++){
+     const m=(lo+hi)/2;
+     if(ok(m))lo=m;else hi=m;
+   }
+   hi=lo;
+ }
+ return l.bounds={val,lo:rnd(.1*l.radius),hi:Math.max(val,Math.floor(hi*l.radius*10+1e-7)/10)};
+
+}
+function sync(){
+ let target=state.tool==='draw'?drawing:sel?.r;if(!target)return;
+ document.querySelectorAll('#inspector input').forEach(el=>{
+  let v=target[el.dataset.key];
+  if(sel?.layout&&el.dataset.key==='radius'){v=sel.layout.radius;el.min=sel.layout.minRadius}
+  if(sel?.layout?.fit&&el.dataset.key==='spiralLength'){
+    const bounds=spiralBounds(sel.layout);v=bounds.val;el.min=bounds.lo;el.max=bounds.hi
+  }
+  if(v==null)return;
+  if(el.valueAsNumber!==v&&(document.activeElement!==el||el.type==='range'))el.value=v;
+  if(el.type==='range')el.style.setProperty('--progress',100*(v-el.min)/(el.max-el.min||1)+'%')
+ });
+ if(sel&&target.type==='connect'&&$('lanes')&&!armed){
+   const key=[sel.A.id,sel.B.id,laneTitle(sel.A),laneTitle(sel.B),...sel.A.choices.map(x=>x.id),0,...sel.B.choices.map(x=>x.id)].join(',');
+   if($('lanes').dataset?.signature!==key){
+    $('lanes').innerHTML=laneMenus(sel);
+    if($('lanes').dataset)$('lanes').dataset.signature=key
+   }
+ }
+ if($('slideinfo')&&sel?.layout?.fit){
+   const {shiftA,shiftB,minRadius,fixed}=sel.layout;
+   const shifts=[shiftA>.05?'A back '+fmt(shiftA)+' m':'',shiftB>.05?'B ahead '+fmt(shiftB)+' m':''].filter(Boolean);
+   $('slideinfo').textContent=target.fixedEnds?'Minimum radius with fixed joins · '+minRadius+' m':shifts.length?shifts.join(' · '):'Joins remain at the selected points.';
+ }
+ if(sel&&target.comb&&target.shape!=='straight')combPlot(sel);
+ if($('fitnote')&&sel){
+   const failed=sel.path.spiral===false||sel.left?.spiral===false;
+   const fallback=sel.path.easeFallback||sel.left?.easeFallback;
+   const cross=sel.path.crossing;
+   const noArc=target.shape==='loop'&&!sel.path.circle;
+   const message=noArc?'No circular fit here. Move an endpoint or reverse the turn.':failed?'Spline preview only. Move the handles apart to fit a spiral.':fallback?'Showing G2 clothoids. Give the transition more room for G3.':cross?'Ramp crosses itself. Height difference '+fmt(Math.abs(sel.z(cross.from)-sel.z(cross.to)))+' m.':sel.layout?.unavailable?'Fixed points need a wider loop. Showing a compound turn.':sel.layout&&!sel.path.simple&&sel.path.circle?'This fit uses extra bends to reach the selected lanes.':'';
+   $('fitnote').hidden=!message;
+   $('fitnote').textContent=message;
+   if($('arcinfo')){
+     const c=sel.path.circle;
+     $('arcinfo').textContent=c?'Circular arc · '+fmt(Math.abs(c.sweep)*180/Math.PI,1)+'° · '+Math.round(c.r*Math.abs(c.sweep))+' m':''
+   }
+ }
+ if($('rise')&&sel){
+   if(target.type==='split')$('rise').textContent=signed(sel.z(sel.mark)-sel.z0)+' m at the turn · '+signed(sel.z1-sel.z0)+' m at the end';
+   if(target.type==='connect')$('rise').textContent='Midpoint '+signed(sel.handleZ)+' m · Exit grade '+signed(200*(sel.z1-sel.z0)/sel.L-target.grade)+'%';
+ }
+}
+function buttons(){$('undo').disabled=!undoStack.length&&!draft.length;$('redo').disabled=!redoStack.length}
+const snap=()=>JSON.stringify(state);
+function rebuild(panel=true,keep=false){
+ state.geometryVersion=4;
+ for(let road of state.roads){if(road.k===4)road.k=3;if(road.k===2)road.k=0;if(road.type==='connect'){road.transition??=26;road.loopSide??=-1}}
+ data=compute(state.roads);sel=data.get(state.sel);station=null;hover=null;
+ if(panel)showPanel(keep);else sync();req()
+}
+function remember(before){if(before===snap())return;undoStack.push(before);if(undoStack.length>90)undoStack.shift();redoStack=[];buttons()}
+function modify(f){let before=snap();f();remember(before);rebuild(true,true)}
+function clearEntry(){armed=false;first=null;draft=[];hover=null;drag=null;station=null;cursor=null}
+function restore(stack,other){
+ if(draft.length){draft.pop();showPanel();req();return}
+ if(!stack.length)return;clearEntry();other.push(snap());state=JSON.parse(stack.pop());rebuild()
+}
+function select(g){
+ state.sel=g?.r.id??null;clearEntry();state.tool=!g||g.r.type==='road'?'move':g.r.type;rebuild()
+}
+function choose(tool){
+ clearEntry();state.tool=tool;
+ if(tool==='move'&&sel?.r.parent)state.sel=sel.r.parent;
+ if(tool==='move'&&sel?.r.type==='connect')state.sel=sel.r.a;
+ if(tool!=='move'){state.sel=null;armed=true}
+ rebuild();
+}
+function del(){
+ if(!sel)return;
+ let gone=dependents(state.roads,sel.r.id);
+ if(gone.size>1&&del.guard!==sel.r.id){del.guard=sel.r.id;toast('Delete again to remove this road and its connections.');setTimeout(()=>del.guard=null,3200);return}del.guard=null;
+ modify(()=>{state.roads=state.roads.filter(r=>!gone.has(r.id));state.sel=null;state.tool='move'})
+}
+function finish(){
+ if(draft.length<2)return toast('Place at least two points.');
+ let before=snap(),id=state.next++;state.roads.push({id,type:'road',...drawing,points:draft});clearEntry();state.sel=id;state.tool='move';remember(before);rebuild()
+}
+function cancel(){clearEntry();state.tool='move';state.sel=null;rebuild()}
+$('tools').onclick=e=>{let k=e.target.closest('button')?.dataset.tool;if(k)choose(k)};
+document.querySelector('aside').onclick=e=>{
+ let b=e.target.closest('button');if(!b)return;
+ let {key,val,action}=b.dataset;
+ if(action)({draw:()=>choose('draw'),again:()=>choose(state.tool),delete:del,finish,cancel})[action]();
+ if(!key)return;let r=state.tool==='draw'?drawing:sel.r;
+ if(key==='side'&&r.type==='divide'&&(val==='-1'?sel.D:sel.src.L-sel.D)<30)return toast('Move the fork further from the end of this road.');
+ if(key==='two'&&val==='false'&&state.roads.some(x=>x.parent===r.id&&x.type==='divide'))return toast('Remove the division before switching to one-way.');
+ if(key==='side'&&r.type==='split'&&state.roads.some(x=>x!==r&&x.parent===r.parent&&x.side===+val))return toast('That side already has an exit.');
+ modify(()=>{
+   if(key==='loopSide'&&r.loopSide!==+val&&sel.layout){
+     if(r.otherSide){
+       const saved=r.otherSide;
+       r.otherSide={ta:r.ta,tb:r.tb};r.ta=saved.ta;r.tb=saved.tb
+     }else if(sel.layout.shiftA>.0001||sel.layout.shiftB>.0001){
+       r.otherSide={ta:r.ta,tb:r.tb};r.ta=sel.A.t;r.tb=sel.B.t
+     }
+   }
+   r[key]=['true','false'].includes(val)?val==='true':isNaN(+val)?val:+val
+ });
+ if(key==='loopSide'||key==='shape'||key==='fixedEnds'||r.shape==='loop'&&key==='comb')frameLink(r.shape==='loop');
+ if(r.shape==='loop'&&key==='k')frameLink()
+};
+let inputStart;
+function changeInput(e,commit){
+ const key=e.target.dataset.lane;
+ if(key){
+   if(!commit||!sel)return;
+   let r=sel.r;
+   modify(()=>{r['lane'+key]=Number(e.target.value)});
+   frameLink();return
+ }
+ let el=e.target;if(!el.dataset.key||el.tagName!=='INPUT')return;
+ if(!inputStart)inputStart=snap();
+ let r=state.tool==='draw'?drawing:sel.r;
+ const field=el.dataset.key;
+ if(el.value!==''&&Number.isFinite(+el.value)){
+   const value=rnd(clamp(+el.value,+el.min,+el.max),el.step==='1'?0:1);
+   if(field==='spiralLength'&&sel?.layout?.fit){
+      r.radius=sel.layout.radius;
+      r.spiralRatio=clamp(value/r.radius,.1,sel.layout.fit.maxRatio)
+   }else r[field]=value;
+ }
+ rebuild(false);
+ if(r.shape==='loop'&&(field==='radius'||field==='spiralLength')&&(commit||el.type==='range'))frameLink();
+ if(commit){
+   el.value=field==='spiralLength'&&sel?.layout?.fit?spiralBounds(sel.layout).val:field==='radius'&&sel?.layout?sel.layout.radius:r[field];
+   remember(inputStart);inputStart=null;
+
+ }
+}
+$('inspector').oninput=e=>changeInput(e,false);$('inspector').onchange=e=>changeInput(e,true);
+$('undo').onclick=()=>restore(undoStack,redoStack);$('redo').onclick=()=>restore(redoStack,undoStack);
+
+function handles(){
+ if(armed||!sel)return [];
+ let hs=sel.hs.slice();
+ if(sel.r.type==='split')hs.push({...sel.gapPoint,kind:'sep'});
+ return hs;
+}
+function pick(p,all=false){
+ let best=null;
+ for(let g of data.values()){
+   if(!all&&state.tool!=='connect'&&g.r.type!=='road')continue;
+   if(state.tool==='divide'&&!g.r.two&&!all)continue;
+   if(!all&&state.tool==='connect'&&g.r.type==='connect')continue;
+   let track=1;
+   let h=near(g.path,p);
+   if(sel!==g&&((g.startTrim!=null&&h.d<g.startTrim)||(g.endTrim!=null&&h.d>g.endTrim))){
+     const d=clamp(h.d,g.startTrim??0,g.endTrim??g.L),q=at(g.path,d);h={...q,gap:dist(q,p),d}
+   }
+   if(g.r.type==='divide'){
+    let other=near(g.left,p);if(other.gap<h.gap){h=other;track=-1}
+   }
+   if(g.r.type==='road'&&[...data.values()].some(x=>x.r.type==='divide'&&x.src===g&&(h.d-x.D)*x.sign>0))continue;
+   let picked=branch(g,track);
+   if(h.gap>(g.r.type==='divide'?half(g.src.r)/2:half(g.r))+Math.max(3,9/scale)||best&&(all||state.tool!=='connect')&&h.gap>best.gap)continue;
+   if(!all&&state.tool==='connect'){
+      const m=laneFind(picked,p);
+      if(!best||m.gap<best.gap)best=m;
+      continue
+   }
+   best={...h,g:picked,t:h.d/picked.L};
+ }return best;
+}
+function hit(p){
+ let found=null,m=matchMedia('(pointer:coarse)').matches?22:13;
+ for(let h of handles()){let d=dist(p,xy(h));if(d<m){found=h;m=d}}
+ return found
+}
+let prevPinch=null;const touches=new Map();
+function pinch(){
+ let [a,b]=[...touches.values()];return {center:{x:(a.x+b.x)/2,y:(a.y+b.y)/2},distance:dist(a,b)}
+}
+function down(e){
+ e.preventDefault();map.focus({preventScroll:true});map.setPointerCapture(e.pointerId);
+ const p=pointerAt(e),v=world(p),tool=state.tool;
+ if(e.pointerType==='touch'){
+  touches.set(e.pointerId,p);
+  if(touches.size>1){if(drag?.before)remember(drag.before);drag=null;prevPinch=pinch();return}
+ }
+ if(e.button===2){cancel();return}
+ let h=hit(p),before=snap();cursor=p;
+ const start=extra=>{drag={p,v,cx,cy,before,...extra};map.style.cursor='grabbing'};
+ if(space||e.button===1){start({kind:'pan'});return}
+ if(h){
+  let o=sel.r;start({...h,origin:JSON.parse(JSON.stringify(o)),original:sel});return
+ }
+ if(tool==='draw'){start({kind:'place'});return}
+ let any=pick(v,true),m=pick(v);
+ if(tool==='move'){
+   if(!any){start({kind:'pan'});return}
+   select(any.g);return
+ }
+ if(!armed&&any&&any.g.r.type!=='road'&&!(tool==='connect'&&any.g.r.type!=='connect')){
+   select(any.g);return
+ }
+ if(!m){
+   if(any&&tool==='divide')return toast('Choose a two-way highway.');
+   start({kind:'pan'});return
+ }
+ if(tool==='connect'){
+   if(!first){first=m;armed=true;state.sel=null;sel=null;showPanel();req();return}
+   if(dist(m,first)<14)return toast('Choose points at least 14 m apart.');
+   let A=first,B=m,id=state.next++;
+   let r={id,type:tool,a:A.g.r.id,b:B.g.r.id,ta:A.t,tb:B.t,trackA:A.g.track,trackB:B.g.track,laneA:A.id,laneB:B.id,loopSide:-1,transition:26,shape:'curve',radius:45,bend:0,k:0,lanes:1,grade:0};
+   r.grade=rnd(clamp(100*(B.g.z(B.d)-A.g.z(A.d))/Math.max(1,len(fitBetween(A,B,r))),-12,12));
+   state.roads.push(r);state.sel=id;clearEntry();remember(before);rebuild();frameLink();return
+ }
+ let parent=m.g.r,side=sideOf(m,v)<0?-1:1;
+ if(tool==='divide')side=m.t>.6?-1:1;
+ let old=state.roads.find(r=>r.parent===parent.id&&(r.type==='divide'||tool==='divide'||r.side===side));
+ if(old){
+  if(old.type===tool&&tool==='split'&&armed&&!state.roads.some(r=>r.parent===parent.id&&r.side===-side))side*=-1;
+  else {select(data.get(old.id));toast(old.type===tool?'Adjust the existing split with its handles.':'Use a different road or remove its current split.');return}
+ }
+ let room=parent.two&&side===-1?m.d:m.g.L-m.d;
+ if(room<32)return toast('Leave at least 32 m in the direction of the split.');
+ let id=state.next++,r={id,type:tool,parent:parent.id,side,t:m.t,k:0,run:Math.round(Math.min(110,room*.72)),gap:tool==='split'?12:50,grade:tool==='split'?3:parent.grade*side};
+ if(tool==='split')Object.assign(r,{forward:95,out:78});
+ state.roads.push(r);state.sel=id;armed=false;rebuild();
+ start({kind:'new',origin:{...r},original:sel})
+}
+function move(e){
+ let p=pointerAt(e),v=world(p);cursor=p;
+ if(touches.has(e.pointerId)){
+   touches.set(e.pointerId,p);
+   if(touches.size>=2){let next=pinch();if(prevPinch){cx-=(next.center.x-prevPinch.center.x)/scale;cy-=(next.center.y-prevPinch.center.y)/scale;zoomAt(next.distance/Math.max(1,prevPinch.distance),next.center)}prevPinch=next;return}
+ }
+ if(!drag){
+   hover=hit(p);map.style.cursor=space?'grab':hover?'grab':state.tool==='draw'?'crosshair':pick(v,true)?(state.tool==='move'?'pointer':'crosshair'):'grab';req();return
+ }
+ let {kind,original:g,origin:o}=drag;
+ if(kind==='pan'||kind==='place'){
+   if(kind==='pan'||dist(p,drag.p)>5){drag.kind='pan';cx=drag.cx-(p.x-drag.p.x)/scale;cy=drag.cy-(p.y-drag.p.y)/scale;view()}return
+ }
+ if(dist(p,drag.p)<2&&!drag.moved)return;drag.moved=true;
+ let r=sel.r;
+ if(kind==='node')r.points[drag.i]={x:o.points[drag.i].x+v.x-drag.v.x,y:o.points[drag.i].y+v.y-drag.v.y};
+ if(['split','divide'].includes(r.type)){
+   let u=near(g.src.path,v),s=sideOf(u,v);
+   if(kind==='start'){
+     const space=Math.min(g.src.L-1,r.type==='divide'?r.run:25)/g.src.L;
+     r.t=clamp(u.d/g.src.L,g.sign<0?space:0,g.sign>0?1-space:1)
+   }
+   else if(kind==='new'||kind==='run'){
+     let d=(u.d-g.D)*g.sign;
+     if(kind==='new'&&r.type==='divide'&&Math.abs(d)>3){r.side=g.sign*Math.sign(d);d=Math.abs(d)}
+     if(kind!=='new'||Math.abs(d)>7)r.run=Math.round(clamp(d,r.type==='split'?25:30,r.type==='split'?350:380));
+   }else if(kind==='end'){
+     r.forward=Math.round(clamp((u.d-g.D)*g.sign-r.run,22,360));r.out=Math.round(clamp(s*r.side-g.w-r.gap-verge*2,0,250));
+   }else if(kind==='sep')r.gap=Math.round(clamp(s*r.side-g.w-verge*2,2,55));
+   else if(kind==='gap')r.gap=Math.round(clamp(Math.abs(s)*2-half(g.src.r)-median/2,4,135));
+ }
+ if(kind==='a'||kind==='b'){
+    let target=g[kind],m=near(target.path,v);
+    if(target.r.type==='divide'){
+      let track=kind==='a'?'trackA':'trackB',alt=branch(target,-target.track),h=near(alt.path,v);
+      if(h.gap<m.gap){r[track]=alt.track;target=alt;m=h}
+    }
+    const key=kind.toUpperCase(),snapped=laneFind({...target,startTrim:undefined,endTrim:undefined},v);
+    if(dist(snapped,kind==='a'?g.B:g.A)>6){
+      delete r.otherSide;r[kind]=target.r.id;r['t'+kind]=snapped.t;r['lane'+key]=snapped.id;r['track'+key]=target.track;
+    }
+ }
+ if(kind==='bend')r.bend=Math.round(clamp(o.bend+sideOf(g.steer,v)-sideOf(g.steer,drag.v),-150,150));
+ if(kind==='radius'){
+   const dir=drag.vector||(drag.vector=radiusVector(g));
+   r.radius=Math.round(clamp(g.layout.radius+((v.x-drag.v.x)*dir.x+(v.y-drag.v.y)*dir.y)/dir.w,g.layout.minRadius,150))
+ }
+ rebuild(false)
+}
+function up(e){
+ if(touches.delete(e.pointerId)&&touches.size<2)prevPinch=null;
+ if(!drag)return;
+ if(drag.kind==='place'){
+   let v=world(pointerAt(e));if(!draft.length||dist(draft.at(-1),v)>4)draft.push(v);
+   showPanel(true)
+ }else if(drag.kind!=='pan'){remember(drag.before);showPanel(true);if(sel?.r.shape==='loop')frameLink()}
+ drag=null;map.style.cursor='grab';req()
+}
+map.ondblclick=e=>{
+ if(state.tool==='draw'){if(draft.length>=2)finish();return}
+ if(state.tool!=='move')return;
+ let pickAt=pick(world(pointerAt(e)),true);
+ if(!pickAt||pickAt.g.r.type!=='road')return;
+ let road=pickAt.g.r,ix=road.points.findIndex(pt=>near(pickAt.g.path,pt).d>pickAt.d);
+ if(ix>0&&road.points.every(pt=>dist(pickAt,pt)>5))modify(()=>{road.points.splice(ix,0,{x:pickAt.x,y:pickAt.y});state.sel=road.id})
+};
+map.onpointerdown=down;map.onpointermove=move;map.onpointerup=up;map.onpointercancel=up;map.oncontextmenu=e=>e.preventDefault();
+map.onpointerleave=()=>{if(!drag){cursor=hover=null;req()}};
+map.addEventListener('wheel',e=>{e.preventDefault();zoomAt(Math.exp(-clamp(e.deltaY,-120,120)*(e.ctrlKey?.012:.0025)),pointerAt(e))},{passive:false});
+chart.onpointerdown=e=>{
+ if(!graph||!sel)return;chart.setPointerCapture(e.pointerId);let p=pointerAt(e,chart);
+ drag={kind:'elev',before:snap(),graph,p,z:sel.handleZ,near:dist(p,{x:graph.X(sel.handleD),y:graph.Y(sel.handleZ)})<24};
+ station=sel.handleD;req()
+};
+chart.onpointermove=e=>{
+ if(!graph||!sel)return;let p=pointerAt(e,chart),{left,right}=graph;
+ if(drag?.kind==='elev'){
+   let a=drag.graph;
+   let next=drag.z+a.fromY(p.y)-a.fromY(drag.p.y);
+   sel.r.grade=rnd(clamp(sel.gradeAt(next),-12,12));rebuild(false);station=sel.handleD
+ }else station=clamp((p.x-left)/(right-left),0,1)*sel.L;
+ chart.style.cursor='ns-resize';req()
+};
+chart.onpointerup=chart.onpointercancel=()=>{if(drag?.kind==='elev'){remember(drag.before);drag=null;station=null;req()}};
+chart.onpointerleave=()=>{if(!drag){station=null;req()}};
+$('charttoggle').onclick=()=>{let b=$('profile').classList.toggle('collapsed');$('charttoggle').setAttribute('aria-expanded',!b);setSize()};
+$('fit').onclick=fit;$('minus').onclick=()=>zoomAt(.8);$('plus').onclick=()=>zoomAt(1.25);$('zoom').onclick=()=>zoomAt(1/zoom);
+$('grid').onclick=()=>{grid=!grid;$('grid').classList.toggle('on',grid);$('grid').setAttribute('aria-pressed',grid);view()};
+$('guide').onclick=e=>{if(e.target===$('guide'))$('guide').close()};$('help').onclick=()=>$('guide').showModal();$('close').onclick=()=>$('guide').close();
+function menus(){for(let [p,m] of [['project','presets'],['save','files']]){$(p).setAttribute('aria-expanded',false);$(m).hidden=true}}
+for(let [p,m] of [['project','presets'],['save','files']])$(p).onclick=e=>{let b=$(m).hidden;menus();$(m).hidden=!b;$(p).setAttribute('aria-expanded',b);e.stopPropagation()};
+document.addEventListener('click',menus);
+$('presets').innerHTML=sub('Example layouts')+scenes.map((s,i)=>'<button data-id="'+i+'">'+s+'</button>').join('')+'<hr><button data-id="-1">Reset current layout</button>';
+$('presets').onclick=e=>{
+ let b=e.target.closest('button');if(!b)return;
+ let before=snap();clearEntry();let i=+b.dataset.id;state=scene(i<0?state.preset:i);remember(before);rebuild();fit()
+};
+function download(url,name){let a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+$('download').onclick=()=>download(URL.createObjectURL(new Blob([snap()],{type:'application/json'})),'Noodle.json');
+$('picture').onclick=()=>{paint();map.toBlob(b=>download(URL.createObjectURL(b),'Noodle.png'))};
+$('upload').onclick=()=>$('opener').click();
+function valid(s){
+ const is=(n,a,b)=>Number.isFinite(n)&&n>=a&&n<=b;
+ if(!s||!Array.isArray(s.roads)||s.roads.length>300||!Number.isInteger(s.preset)||!scenes[s.preset]||!Object.hasOwn(defs,s.tool)||!Number.isSafeInteger(s.next))return false;
+ let ids=new Set();
+ for(let r of s.roads){
+  if(!Number.isSafeInteger(r.id)||r.id>=s.next||ids.has(r.id)||![0,2,3,4].includes(r.k)||!is(r.grade,-12,12))return false;
+  if(r.type==='road'){
+    if(!Array.isArray(r.points)||r.points.length<2||r.points.length>500||!r.points.every(p=>is(p.x,-15000,15000)&&is(p.y,-15000,15000))||![1,2,3,4].includes(r.lanes)||!is(r.z,-40,40)||typeof r.two!=='boolean')return false
+  }else if(r.type==='connect'){
+    if(!ids.has(r.a)||!ids.has(r.b)||!['loop','curve','straight'].includes(r.shape)||!['A','B'].every(k=>{const v=r['lane'+k]??r['d'+k.toLowerCase()];return Number.isInteger(v)&&Math.abs(v)>=1&&Math.abs(v)<=4})||!is(r.transition??26,10,44)||![-1,1].includes(r.loopSide??-1)||!is(r.ta,0,1)||!is(r.tb,0,1)||(r.otherSide!=null&&(!is(r.otherSide.ta,0,1)||!is(r.otherSide.tb,0,1)))||!is(r.spiralRatio??.39,.1,1.25)||(r.fixedEnds!=null&&typeof r.fixedEnds!=='boolean')||!is(r.radius,15,150)||!is(r.bend,-150,150)||r.lanes!==1)return false
+  }else if(['divide','split'].includes(r.type)){
+    if(!ids.has(r.parent)||!is(r.t,0,1)||!is(r.run,15,380)||!is(r.gap,2,135)||![-1,1].includes(r.side))return false;
+    if(r.type==='split'&&(!is(r.forward,22,360)||!is(r.out,0,250)))return false
+  }else return false;ids.add(r.id)
+ }return s.sel==null||ids.has(s.sel)
+}
+$('opener').onchange=async e=>{
+ let file=e.target.files[0];if(!file)return;
+ try{if(file.size>1500000)throw Error();let s=JSON.parse(await file.text());if(!valid(s))throw Error();compute(s.roads);let before=snap(),legacy=s.geometryVersion!==4;clearEntry();state=s;remember(before);rebuild();fit();toast(legacy?'Project opened. Previous geometry has been refitted.':'Project opened')}
+ catch{toast('Choose a valid Noodle project file.')}finally{e.target.value=''}
+};
+document.onkeydown=e=>{
+ if($('guide').open)return;
+ const input=e.composedPath?.()[0]||e.target;
+ if(input.tagName==='SELECT'||input.tagName==='INPUT'){if(e.key==='Enter'&&input.type==='number')input.blur();return}
+ let k=e.key.toLowerCase();
+ if(e.metaKey||e.ctrlKey){
+  if(k==='z'){e.preventDefault();$(e.shiftKey?'redo':'undo').click()}else if(k==='s'){e.preventDefault();$('download').click()}return
+ }
+ if(e.key==='Escape'){menus();if(drag?.before){state=JSON.parse(drag.before);clearEntry();rebuild()}else cancel();return}
+ if(drag)return;
+ if(k===' '&&input.tagName!=='BUTTON'){e.preventDefault();space=true;return}
+ let tool=Object.keys(defs).find(t=>defs[t][1].toLowerCase()===k);
+ if(tool)choose(tool);
+ if(k==='f')fit();if(k==='g')$('grid').click();if(k==='?')$('guide').showModal();
+ if(k==='enter'&&state.tool==='draw'&&input.tagName!=='BUTTON')finish();
+ if(k==='delete'||k==='backspace'){e.preventDefault();if(draft.length){draft.pop();req()}else del()}
+};
+document.onkeyup=e=>{if(e.key===' ')space=false};window.onblur=()=>space=false;
+new ResizeObserver(setSize).observe($('viewport'));window.onresize=setSize;rebuild();setSize();fit();
+
+})()
+</script>
+</body></html>

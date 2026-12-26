@@ -1,0 +1,228 @@
+using System;
+using Colossal.Mathematics;
+using Game.Net;
+using Noodle.Core;
+using Noodle.Mod;
+using Unity.Entities;
+using Unity.Mathematics;
+
+namespace Noodle.AdapterTests
+{
+    internal static class DrawTests
+    {
+        internal static void Run()
+        {
+            bool Near(double a, double b) => Math.Abs(a - b) < .00001;
+            var s = new DrawSession();
+            DrawPoint P(float x, float z, float y = 102) => new DrawPoint(new float3(x, y, z));
+            s.Add(P(0, 10));
+            var candidate = s.Candidate(P(100, 10, 105));
+            candidate.Solve();
+            Program.Check(!s.FinishOnRelease(0, false, true) && candidate.FinishOnRelease(1, false, true) &&
+                !candidate.FinishOnRelease(1, true, true) && !candidate.FinishOnRelease(1, false, false) &&
+                !candidate.FinishOnRelease(0, false, true),
+                "Only a tap on the last point finishes a Draw draft. Drags and releases over UI keep drawing");
+            Program.Check(s.Count == 1 && s.Path == null && candidate.Count == 2 && Near(candidate.Grade, 3) &&
+                Near(candidate.Path.Length, 100), "Draw cursor preview is independent and follows endpoint heights");
+            s.Add(P(100, 10));
+            s.Add(P(200, 30));
+            s.Add(P(300, 10));
+            s.Edit("byGrade");
+            s.Edit("set-height:1");
+            s.Edit("set-grade:2.13");
+            s.Edit("grade+");
+            s.Solve();
+            Program.Check(s.Path.Pieces.Count == 3 && Near(s.Path.At(0).Z, 103) && Near(s.Grade, 2.5) &&
+                Near(s.Rise, s.Path.Length * .025 * .75) && Near(s.Path.ExitGrade, 0) && Near(s.Path.GradeAt(s.Path.Length * .5), 2.5),
+                "Draw solves through multiple points with a typed start elevation and a snapped grade with level ends");
+            s.Edit("byHeight");
+            double height = s.Rise;
+            s.Edit("g3");
+            s.Edit("finish");
+            s.Move(1, P(103, 14));
+            s.Solve();
+            Program.Check(s.Review && !s.FinishOnRelease(3, false, true) &&
+                s.Path.Eased && Near(s.Position(1).x, 103) && Near(s.Position(1).z, 14)
+                && Near(s.Rise, height) && NativeFit.TryFit(s.Path, out _, 5),
+                "Draw retains exact points, eased curvature and fixed end rise through edits");
+            s.Edit("extend");
+            Program.Check(!s.Review && !s.Add(P(300, 10)) && s.Count == 4 && s.Back() && s.Count == 3 &&
+                !s.Review && s.ByHeight && s.Eased, "Draw resumes after Finish and Back removes only the last point");
+            float2 snap = DrawSession.SnapToAxis(new float2(80, 42), 0, new float2(2, 1), out bool aligned);
+            var free = DrawSession.SnapToAxis(new float2(80, 60), 0, new float2(2, 1), out bool loose);
+            Program.Check(aligned && Near(snap.x, 2 * snap.y) && !loose && free.Equals(new float2(80, 60)),
+                "Draw snaps near an oblique heading without pulling distant points");
+            s = new DrawSession();
+            s.Add(P(0, 0, 100));
+            s.Edit("set-step:1.25");
+            s.Edit("height+");
+            s.Add(P(192, 0, 100));
+            double Hill(double x, double z) => 100 + 5 * Math.Sin(Math.PI * x / 192);
+            s.Solve(Hill);
+            Program.Check(s.AutoGrade && Near(s.Path.At(0).Z, 100) && Near(s.Path.At(96).Z, 105.625) &&
+                Near(s.Path.At(192).Z, 101.25) && NativeFit.TryFit(s.Path, out _, 3),
+                "Draw samples hills between placements and applies the bracket step only to the next point");
+            s.Edit("finish");
+            s.Edit("height-");
+            s.Solve(Hill);
+            Program.Check(Near(s.Path.At(0).Z, 98.75) && Near(s.Path.At(96).Z, 104.375) && Near(s.Path.At(192).Z, 100),
+                "Changing elevation in review shifts the full profile");
+            int rings = 0;
+            foreach (bool eased in new[] { false, true })
+            foreach (int direction in new[] { -1, 1 })
+            foreach (int n in new[] { 3, 4, 6, 11 })
+            {
+                s = new DrawSession { Eased = eased };
+                for (int i = 0; i < n; ++i)
+                {
+                    double a = 2 * Math.PI * i / n * direction;
+                    s.Add(P((float)(125 * Math.Cos(a)), (float)(106 * Math.Sin(a)), (float)(100 + Math.Cos(a) * 2)));
+                }
+                if (!s.CloseOnRelease(0, false, true) || s.CloseOnRelease(0, true, true) ||
+                    s.CloseOnRelease(1, false, true) || s.CloseOnRelease(0, false, false)) throw new Exception("Close gesture");
+                var aim = s.ClosingCandidate();
+                aim.Solve();
+                if (aim.Path == null || s.Closed) throw new Exception("Closing preview changed draft");
+                s.Edit("closeRoad");
+                s.Solve();
+                if (!s.Review || !s.Closed || s.Count != n || s.Path?.Pieces.Count != n)
+                    throw new Exception("Closing duplicated the first point");
+                var start = s.Path.At(0);
+                var end = s.Path.At(s.Path.Length);
+                if (!Near(start.X, end.X) || !Near(start.Y, end.Y) || !Near(start.Tx, end.Tx) || !Near(start.Ty, end.Ty) ||
+                    !Near(start.Curvature, end.Curvature) || !Near(start.Z, end.Z) || !Near(s.Path.EntryGrade, s.Path.ExitGrade) ||
+                    !NativeFit.TryFit(s.Path, out _, 3)) throw new Exception($"Open seam {n} {eased} {direction}");
+                if (!s.Back() || s.Review || s.Closed || s.Count != n) throw new Exception("Back deleted a control point");
+                rings++;
+            }
+            Program.Check(rings == 16, "16 closed roads match position, tangent, curvature, height and slope at the seam");
+            var host = NetUtils.StraightCurve(new float3(-45, 102, 10), new float3(135, 102, 10));
+            Bezier4x3 Cross(float lift, float z = -70) => NetUtils.StraightCurve(
+                new float3(0, 102 + lift, z), new float3(0, 102 + lift, 50));
+            Program.Check(DrawPoint.CrossesAtGrade(Cross(0), host, out var hit) &&
+                Near(hit.x, 2d / 3) && Near(hit.y, .25) &&
+                DrawPoint.CrossesAtGrade(Cross(.25f), host, out _) &&
+                DrawPoint.CrossesAtGrade(Cross(0, 10), host, out var seam) && Near(seam.x, 0) &&
+                !DrawPoint.CrossesAtGrade(Cross(1.25f), host, out _) &&
+                !DrawPoint.CrossesAtGrade(Cross(-9), host, out _) &&
+                !DrawPoint.CrossesAtGrade(NetUtils.StraightCurve(
+                    new float3(-50, 102, 5), new float3(50, 102, 15)), host, out _) &&
+                !DrawPoint.CrossesAtGrade(Cross(0, 30), host, out _),
+                "Draw joins transverse crossings at grade, including subdivision seams, but leaves bridges, tunnels and grazes separate");
+
+            // The stock roadbed depressed the terrain by about 20 cm in a
+            // 150 m drawing. The old fit made multiple 4 m pieces and put a
+            // section boundary just 5 m past the actual junction.
+            s = new DrawSession();
+            s.Add(P(0, 0));
+            s.Add(P(0, 150));
+            s.Solve((x, z) => 102 - .2 * Math.Max(0, 1 - Math.Abs(z - 70) / 10));
+            var junctions = new[] { (at: 70d, height: 102d, radius: 17d) };
+            Program.Check(s.Path.At(70).Z < 101.95 &&
+                s.FitJunctions(junctions, 10, out var fit) && fit.Segments.Count == 2 &&
+                fit.Segments[0].End == 70 && fit.Segments[1].Start == 70 &&
+                Near(s.Path.At(70).Z, 102) && Near(s.Path.GradeAt(70), 0),
+                "Draw reserves a crossing 5 m from the normal subdivision and ignores the 20 cm roadbed depression");
+            foreach (double length in new[] { 80d, 96, 100, 140, 150, 192, 220, 333 })
+            foreach (double gap in new[] { 0d, .03, 2, 4, 10 })
+            {
+                var at = length * .5 + gap;
+                s = new DrawSession();
+                s.Add(P(0, 0));
+                s.Add(P(0, (float)length));
+                s.Solve((x, z) => Math.Abs(z - at) < 10 ? 101.75 : 102);
+                if (!s.FitJunctions(new[] { (at, 102d, 17d) }, 10, out var pinned))
+                    throw new Exception("Intersection fit " + length + " at " + at);
+                int ends = 0;
+                foreach (var part in pinned.Segments)
+                {
+                    if (part.End == at) ++ends;
+                    else if (Math.Abs(part.End - at) < 17) throw new Exception("Node in junction");
+                }
+                if (ends != 1 || !Near(s.Path.At(at).Z, 102)) throw new Exception("Junction was not shared");
+            }
+            Program.Check(true, "40 Draw intersections avoid short stubs at, near and between the normal road splits");
+            s = new DrawSession();
+            s.Add(P(0, 0));
+            s.Add(P(0, 250));
+            s.Solve((x, z) => 102);
+            var two = new[] { (72d, 102d, 17d), (180d, 102d, 17d) };
+            Program.Check(s.FitJunctions(two, 10, out var both) && both.Segments.Count == 4 &&
+                both.Segments[0].End == 72 && both.Segments[2].End == 180 &&
+                !NativeFit.TryFit(s.Path, out _, 3, requiredNodes: new[] { 72d, 73d }) &&
+                !NativeFit.TryFit(s.Path, out _, 3, requiredNodes: new[] { double.NaN }),
+                "Two junctions share one drawing while invalid and overlapping required nodes are rejected");
+
+            var street = new HighwaySection
+            {
+                Id = new Entity { Index = 14 }, Forward = 1, Backward = 0, Axis = host,
+                Ends = new Edge { m_Start = new Entity { Index = 20 }, m_End = new Entity { Index = 21 } }
+            };
+            var side = new DrawPoint(MathUtils.Position(host, .25f), street, station: .25f);
+            s = new DrawSession();
+            s.Add(P(0, -80));
+            s.Add(side);
+            s.Solve();
+            Program.Check(s.Intersections && s.Review && s.Last.Junction && !s.Last.Extension &&
+                side.Allows(false, true) && side.Allows(false, false) && side.Node == Entity.Null &&
+                Near(s.Path.Length, 90) && Near(s.Path.At(90).Tx, 0) && Near(s.Path.At(90).Ty, -1),
+                "T-junction ends on the street without inheriting its heading or traffic direction");
+            s.Edit("intersections-off");
+            s.Solve();
+            Program.Check(!s.Intersections && !s.Last.Attached && Near(s.Path.Length, 90),
+                "Turning off intersections detaches the branch without moving it");
+            s.Edit("intersections-on");
+            s.Clear();
+            street.Axis = NetUtils.StraightCurve(new float3(-100, 97, 10), new float3(0, 102, 10));
+            var extension = new DrawPoint(street.Axis.d, street, true);
+            s.Add(extension);
+            s.Add(P(120, 10));
+            foreach (string mode in new[] { "autoGrade", "byHeight", "set-grade:-5" })
+            {
+                s.Edit(mode);
+                s.Solve();
+                if (!Near(s.Path.EntryGrade, 5) || !Near(extension.ContactGrade(false), -5))
+                    throw new Exception("Sloped end lost at Draw contact in " + mode);
+            }
+            Program.Check(true, "Draw carries the real slope of an open end into terrain, height and grade profiles");
+            int checks = 0;
+            foreach (bool reverse in new[] { false, true })
+            foreach (bool left in new[] { false, true })
+            foreach (bool right in new[] { false, true })
+            foreach (bool eased in new[] { false, true })
+            {
+                DrawPoint End(bool start, bool flip)
+                {
+                    float3 p = new float3(start ? 0 : 300, start ? 96 : 99, start ? 0 : 40);
+                    float3 q = p + new float3(start ? -100 : 100, 0, 0);
+                    var road = new HighwaySection
+                    {
+                        Id = new Entity { Index = start ? 3 : 4 },
+                        Ends = new Edge { m_Start = new Entity { Index = 10 }, m_End = new Entity { Index = 11 } },
+                        Axis = NetUtils.StraightCurve(start != flip ? q : p, start != flip ? p : q),
+                        Forward = flip != reverse ? 0 : 2, Backward = flip != reverse ? 2 : 0
+                    };
+                    return new DrawPoint(p, road, start != flip);
+                }
+                var a = End(true, left);
+                var b = End(false, right);
+                s = new DrawSession { Eased = eased };
+                s.Add(a);
+                s.Add(P(95, 4));
+                s.Add(P(198, 33));
+                s.Add(b);
+                s.Solve();
+                if (!s.Review || s.Reverse != reverse || !a.Allows(true, reverse) || b.Allows(false, !reverse) ||
+                    !Near(s.Path.At(0).Tx, 1) || !Near(s.Path.At(s.Path.Length).Tx, 1) ||
+                    !Near(s.Path.At(s.Path.Length).Z, 99) || !NativeFit.TryFit(s.Path, out _, 4))
+                    throw new Exception("Lost a physical road end, heading or travel direction");
+                s.Edit("set-rise:3");
+                s.Solve();
+                if (!Near(s.Path.At(s.Path.Length * .5).Z, 99) || !Near(s.Path.At(s.Path.Length).Z, 99))
+                    throw new Exception("Moved a pinned height");
+                ++checks;
+            }
+            Program.Check(checks == 16, "Draw locks both open ends, directions and heights in 16 orientations");
+        }
+    }
+}

@@ -1,0 +1,118 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Noodle · panel preview</title>
+<link rel="stylesheet" href="/panel.css">
+<style>
+@font-face{font-family:Game;src:url(/Overpass-Regular.ttf)}
+@font-face{font-family:Game;src:url(/Overpass-Bold.ttf);font-weight:700}
+html{font-size:calc(100vh / 1080);height:100%}*{box-sizing:border-box}body{margin:0;height:100%;background:#546440;color:#fff;font:16rem Game, sans-serif}
+button,input{font:inherit;border:0;margin:0;background:transparent;color:inherit;padding:0}button{cursor:pointer}
+#tools{position:absolute;top:10rem;left:12rem;display:flex;align-items:center}
+#case {font-size:15rem;position:absolute;bottom:15rem;left:17rem;background:#122a3b;padding:8rem 16rem;border-radius:5rem}
+#case a{color:#a4def6;text-decoration:none;margin-left:15rem}#case a:focus,#case a:hover{color:white}
+</style>
+<body>
+<div id="tools"></div><div id="screen"></div>
+<div id="case">Panel preview · sample data<a href="#ramp">Ramp</a><a href="#loop">Loop</a><a href="#draw">Draw</a><a href="#connect">Connect</a><a href="#merge">Merge</a><a href="#divide">Divide</a><a href="#smooth">Smooth</a><a href="#move">Move</a><a href="#slope">Slope</a><a href="#parallel">Parallel</a></div>
+<script src="/react.js"></script><script src="/dom.js"></script>
+<script type="module">
+window.noodlePreviewIcons = "/icons/";
+const modes = ["connect","ramp","divide","move","draw","smooth","merge","slope","parallel"];
+const roadData = {
+    ramp:1, names:["Auto","One-Lane One-Way Highway","Two-Lane One-Way Highway","Three-Lane One-Way Highway",
+        "Four-Lane One-Way Highway","Five-Lane One-Way Highway","Oak Avenue","Custom interchange","Asymmetric Street","Four-Lane Two-Way Highway",
+        "One-Way Train Track","Double Train Track","Two-Way Train Track","One-Way Tram Track","Double Tram Track",
+        "One-Way Subway Track","Double Subway Track","Two-Way Subway Track"],
+    counts:[0,1,2,3,4,5,2,1,2,2,1,1,1,1,1,1,1,1], back:[0,0,0,0,0,0,2,0,1,2,0,1,1,0,1,0,1,1],
+    groups:[0,1,1,1,1,1,2,1,2,1,3,3,3,3,3,3,3,3],trackKinds:[0,0,0,0,0,0,0,0,0,0,1,1,1,2,2,4,4,4],
+    trackCounts:[0,0,0,0,0,0,0,0,0,0,1,2,1,1,2,1,2,1],
+    custom:[false,false,false,false,false,false,false,true,false,false,false,false,false,false,false,false,false,false],
+    widths:[0,8,12,16,20,24,24,7.5,18,24,8,12,8,5,8,8,12,8]
+};
+const samples = fn => Array.from({ length:65 }, (_,i)=>fn(i/64));
+let state;
+const controls = {}, mounted = {Game: ReactDOM.createRoot(document.querySelector("#screen")),
+    GameTopLeft: ReactDOM.createRoot(document.querySelector("#tools"))};
+const render = () => { for (const key of Object.keys(controls)) mounted[key].render(React.createElement(controls[key])); };
+function show() {
+    const name = location.hash.slice(1) || "toolbar", loop = name === "loop", mode = Math.max(0,modes.indexOf(name));
+    state = { active:true, mode, practice:true, loop, hasAnarchy:true, anarchy:true, snap:true, profiles:false, advanced:false, autoRadius:true,
+        toolbarOnly:name==="toolbar", autoAngle:true, angle:6, gradeLimits:false, copyBeside:mode===8,
+        limitRoads:true,maxRoad:6,limitRail:true,maxRail:1.5,stiffness:45,canMark:true,smoothing:160,canUndo:true,
+        heightLimit:8.75,outboundGrade:4.86,returnGrade:-4.86,levelStart:240,slideNodes:true,
+        a:loop?2:3, b:loop?2:1, countA:loop?2:3,countB:loop?2:3,backA:0,backB:0,sourceA:loop?2:3,sourceB:loop?2:3,
+        road:loop?2:1, alongA:!loop, alongB:!loop, changeA:-1,changeB:1, afterA:2,afterB:4,mergeLane:4,balanced:!loop,
+        picked:true, canBuild:true, cost:loop?5340:1364, grade:0, rise:0, byHeight:false, length:loop?601.54:148,
+        curvature:samples(t=>Math.sin(t*Math.PI*2)/100),elevation:samples(t=>460+Math.sin(Math.PI*t)*12), right:true,
+        separation:loop?8.75:-1, clearance:8.75, minimumRadius:7.25, radius:53, over:true, firstPass:87,secondPass:474,spiral:39,bend:0,transition:26,
+        splitLanes:1,outbound:mode===1?5:2,inbound:mode===1?0:2,firstRoad:mode===1?4:2,secondRoad:mode===1?1:2,
+        gap:4,taper:72,run:76, spread:true, reach:160, height:0,along:0,across:0,nodes:5, mergeRoad:9, heading:0, offset:0,
+        drawRoad:2,drawChoice:0,pointCount:4,review:false,placing:mode===4,autoGrade:true,terrain:true,step:1.25, elevationStep:1.25,
+        followTerrain:true, snapAxis:true, rampChange:2, commonLanes:5, throughLanes:4, laneAction:-1, canClose:true, affectedNodes:6, route:"", status:"Ready" };
+    if(mode===7) Object.assign(state,{length:480,byHeight:true,freeA:true,freeB:true,slopeMode:1,grade:4.86,rise:8.75,
+        peak:240,peakMin:80,peakMax:400,deck:0,deckLimit:160,ease:60,easeLimit:120,autoEase:true, elevationStep:1.25});
+    if(loop) Object.assign(state,{changeA:0,changeB:0,approachA:40,approachB:42,minApproach:7.01,gradeLimits:true,
+        roomA:35,roomB:200,slideSpan:60,slideTarget:157.5,shiftA:35,shiftB:62.5,road:1,
+        centreMoved:true,editedB:true,comb:true,profiles:true,length:715,firstPass:199,secondPass:574,
+        elevation:samples(t=>460+8.75*(t<.28?0:t<.8?(1-Math.cos(Math.PI*(t-.28)/.52))*.5:(1+Math.cos(Math.PI*(t-.8)/.2))*.5)),
+        exceedsGrade:true,canBuild:false,steepest:9.62,gradeStation:643.5,
+        status:"Road reaches 9.62% at 643.5 m. Limit 6%. Lengthen the slope or reduce the height change."});
+    if(mode===1) Object.assign(state,{gapFloor:-12,tangentGap:-8});
+    if(mode===3) Object.assign(state,{reach:0,across:0,along:0,placing:true,canRetune:true,selectedNodes:3,canMark:false});
+    render();
+}
+window["cs2/api"] = {
+    bindValue:(_,name)=>name,
+    useValue:key=>key==="editKey"?0:JSON.stringify(key==="catalog"?roadData:key==="markers"?{}:state),
+    trigger:(_,channel,action)=>{
+        if(channel==="cursor"){state.cursor=action;return;}
+        if(channel!=="command")return;
+        const name=action==="split"?"ramp":action==="collapse"||action==="open"?"toolbar":action;
+        if(name==="toolbar"){location.hash=name;show();return;}
+        if(modes.includes(name)||name==="loop"){ location.hash=name; return; }
+        const vals={open:{active:true}, cancel:{active:false}, entry:{onRamp:true},exit:{onRamp:false},
+          over:{over:true},under:{over:false},right:{right:true},left:{right:false},slide:{slide:true},fixed:{slide:false},
+          curve:{loop:false,straight:false},straight:{loop:false,straight:true},byHeight:{byHeight:true,autoGrade:false},byGrade:{byHeight:false,autoGrade:false},autoGrade:{autoGrade:true},closeRoad:{closed:true,review:true,canClose:false,placing:false},
+          g2:{eased:false},g3:{eased:true},finish:{review:true,placing:false},extend:{review:false,placing:true,closed:false,canClose:true},
+          autoRadius:{autoRadius:true,radius:53},single:{spread:false,whole:false},spread:{spread:true,whole:false},
+          whole:{spread:false,whole:true},gradeDefaults:{gradeLimits:false,maxRoad:6,maxRail:1.5,limitRoads:true,limitRail:true},
+          settingsDefaults:{reach:0,eased:false,angle:6,autoAngle:true,transition:26,spiral:39},angleAuto:{angle:6,autoAngle:true},
+          reset:{picked:false,placing:false,adjusting:false,selectedNodes:0,canRetune:false},
+          discardMove:{placing:true,adjusting:false,stiffness:45},copyOpposite:{flipCopy:true},copySame:{flipCopy:false},
+          even:{evenGrade:true}, preserve:{evenGrade:false},centreAuto:{centreMoved:false,editedB:false,approachB:40},
+          approachBAuto:{editedB:false,approachB:40},approachAAuto:{editedA:false,approachA:40},
+          "nodes-keep":{slideNodes:false,limitHeight:false},"nodes-slide":{slideNodes:true},
+          "limit-on":{slideNodes:true,limitHeight:true,limited:true},"limit-off":{limitHeight:false,limited:false} };
+        Object.assign(vals,{"slope-between":{slopeMode:0},"slope-crest":{slopeMode:1},"slope-end":{slopeMode:2},
+            "hold-a":{fromEnd:false},"hold-b":{fromEnd:true},easeAuto:{autoEase:true,ease:60}});
+        if(vals[action])Object.assign(state,vals[action]);
+        else if(action.startsWith("ramp-")){
+            const v=({"ramp-auto":2,"ramp-add":1,"ramp-keep":0,"ramp-remove":-1})[action];
+            state.rampChange=v;state.laneAction=v===2?-1:v;
+            state.throughLanes=state.outbound-(state.laneAction<0?1:0);
+            state.commonLanes=state.outbound+(state.laneAction>0?1:0);
+            state.firstRoad=state.laneAction>0?state.commonLanes:state.throughLanes;
+        }
+        else if(["snap","snapAxis","comb","profiles","advanced","anarchy","underground","gradeLimits","limitRoads","limitRail","corner"].includes(action)) state[action]=!state[action];
+        else if(action.startsWith("set-")){const [k,v]=action.slice(4).split(":");state[({step:"elevationStep",limit:"heightLimit"})[k]||k]=+v;
+            if(k==="drawRoad")Object.assign(state,{drawChoice:+v,drawRoad:+v||2,rail:roadData.groups[v]===3});
+            if(k==="stiffness"&&state.canRetune)Object.assign(state,{placing:false,adjusting:true});
+            if(["along","across","height"].includes(k)&&state.mode===3)state.placing=false;
+            if(k==="angle")state.autoAngle=false;
+            if(k.startsWith("approach"))state["edited"+k.slice(-1)]=true;}
+        else if(action.startsWith("road-"))state.road=+action.slice(5);
+        render();
+    }
+};
+const register = (await import("/panel.mjs")).default;
+register({append:(key,comp)=>controls[key]=comp});
+window.addEventListener("hashchange",show);show();
+if (location.search === "?check") {
+    try {
+        const { checkPicker } = await import("/test-layout.mjs");
+        document.body.textContent = "NOODLE PASS " + await checkPicker(roadData, state, render);
+    } catch (error) {
+        document.body.textContent = "NOODLE FAIL " + error.message;
+    }
+}
+</script>

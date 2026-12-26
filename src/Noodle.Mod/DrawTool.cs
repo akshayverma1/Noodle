@@ -1,0 +1,375 @@
+using Colossal.Mathematics;
+using Game.Common;
+using Game.Net;
+using Game.Prefabs;
+using Game.Simulation;
+using Game.Tools;
+using Unity.Entities;
+using Unity.Jobs;
+using Unity.Mathematics;
+using UnityEngine;
+using Buffer = Game.Rendering.OverlayRenderSystem.Buffer;
+using RaycastHit = Game.Common.RaycastHit;
+
+namespace Noodle.Mod
+{
+    public sealed partial class ConnectTool
+    {
+        internal readonly DrawSession Draft = new DrawSession();
+        internal bool Drawing => Design.Mode == WorkMode.Draw;
+        private Entity drawChoice;
+        internal int DrawChoice => Highways.Find(drawChoice)?.Index ?? 0;
+        internal HighwayCatalog.Entry DrawRoad => DrawType(Draft);
+        private DrawSession drawAim;
+        private DrawPoint drawMagnet;
+        private int drawGrip = -1;
+        private float lastPointTime = -1;
+        private Vector3 lastPointScreen, gripDown;
+        private float3 gripOrigin;
+        private bool drawTravel;
+
+        private HighwayCatalog.Entry DrawType(DrawSession s)
+        {
+            var selected = Highways.Find(drawChoice);
+            if (selected != null) return selected;
+            var source = s.First.Road ?? s.Last.Road;
+            if (source != null && Highways.Find(source.Type) is HighwayCatalog.Entry entry) return entry;
+            var stock = Highways.Stock(2) ?? Highways.Stock(1);
+            if (stock != null) return stock;
+            foreach (var type in Highways.Entries)
+                if (type.Lanes == 1 && type.Back == 1 && !type.Rail && !type.Highway && !type.Custom) return type;
+            return Highways.At(1);
+        }
+
+        private void FollowDrawDepth()
+        {
+            var type = DrawRoad;
+            if (type == null || !EntityManager.HasComponent<NetGeometryData>(type.Prefab)) return;
+            var net = EntityManager.GetComponentData<NetGeometryData>(type.Prefab);
+            ChangeView(DrawSession.TunnelView(Draft.Height, net.m_ElevationLimit,
+                (net.m_Flags & Game.Net.GeometryFlags.LoweredIsTunnel) != 0));
+        }
+
+        private bool TunnelEnd(Entity edge, Entity node, bool atEnd)
+        {
+            bool Buried(Entity part) => EntityManager.HasComponent<NetCompositionData>(part) &&
+                (EntityManager.GetComponentData<NetCompositionData>(part).m_Flags.m_General &
+                    CompositionFlags.General.Tunnel) != 0;
+            if (EntityManager.HasComponent<Composition>(edge))
+            {
+                var c = EntityManager.GetComponentData<Composition>(edge);
+                if (Buried(atEnd ? c.m_EndNode : c.m_StartNode) || Buried(c.m_Edge)) return true;
+            }
+            if (!EntityManager.HasComponent<Elevation>(node)) return false;
+            var type = EntityManager.GetComponentData<PrefabRef>(edge).m_Prefab;
+            if (!EntityManager.HasComponent<NetGeometryData>(type)) return false;
+            var geometry = EntityManager.GetComponentData<NetGeometryData>(type);
+            return DrawSession.TunnelView(math.cmax(EntityManager.GetComponentData<Elevation>(node).m_Elevation),
+                geometry.m_ElevationLimit, (geometry.m_Flags & Game.Net.GeometryFlags.LoweredIsTunnel) != 0);
+        }
+
+        internal void PlaceDrawPoint(DrawPoint point)
+        {
+            if (Draft.Add(point)) RefreshDesign();
+        }
+
+        internal void MoveDrawPoint(int index, DrawPoint point)
+        {
+            if (Draft.Move(index, point)) RefreshDesign();
+        }
+
+        // A cursor over the last bit of grass just beyond the asphalt should
+        // find the end even if the player never hovered the road itself.
+        internal bool TryDrawEnd(Entity target, float3 hit, out DrawPoint point, bool project = false)
+        {
+            DrawPoint nearest = default;
+            float best = HighwayLanes.SnapMetres * HighwayLanes.SnapMetres + .001f;
+            void Inspect(Entity edge)
+            {
+                if (edge == Entity.Null || !EntityManager.HasComponent<Edge>(edge) ||
+                    EntityManager.HasComponent<Temp>(edge) ||
+                    EntityManager.HasComponent<Deleted>(edge)) return;
+                var ends = EntityManager.GetComponentData<Edge>(edge);
+                void Visit(Entity node, bool atEnd)
+                {
+                    if (HighwaySection.Degree(EntityManager, node) != 1) return;
+                    var location = EntityManager.GetComponentData<Node>(node).m_Position;
+                    // A terrain hit and a tunnel end under the pointer can
+                    // have very different XZ coordinates in an oblique view.
+                    var aim = project && CursorAt(cursorScreen, location, out var screenHit) ? screenHit : hit;
+                    float distance = math.distancesq(location.xz, aim.xz);
+                    if (distance >= best || TunnelEnd(edge, node, atEnd) != Underground) return;
+                    if (!Underground && target != node && target != edge &&
+                        math.abs(location.y - hit.y - Draft.Height) > 6 && math.abs(location.y - hit.y) > 6) return;
+                    var road = drawMagnet.Node == node && drawMagnet.Road?.Id == edge && drawMagnet.Current(EntityManager)
+                        ? drawMagnet.Road : HighwaySection.Read(EntityManager, edge, true);
+                    if (road == null) return;
+                    best = distance;
+                    nearest = new DrawPoint(location, road, atEnd);
+                }
+                Visit(ends.m_Start, false);
+                Visit(ends.m_End, true);
+            }
+            if (target != Entity.Null && HighwaySection.Degree(EntityManager, target) == 1)
+                Inspect(EntityManager.GetBuffer<ConnectedEdge>(target, true)[0].m_Edge);
+            else Inspect(target);
+            if (!nearest.Attached)
+            {
+                float3? far = null;
+                if (project && (Underground || Draft.Height > 0))
+                {
+                    float depth = (float)Draft.Height;
+                    if (Underground && DrawRoad is HighwayCatalog.Entry type &&
+                        EntityManager.HasComponent<PlaceableNetData>(type.Prefab))
+                        depth = math.min(depth, EntityManager.GetComponentData<PlaceableNetData>(type.Prefab).m_ElevationRange.min);
+                    if (CursorAt(cursorScreen, hit + new float3(0, depth, 0), out var atDepth))
+                        far = atDepth;
+                }
+                NearbyRoads(hit, Inspect, far);
+            }
+            point = nearest;
+            return nearest.Attached;
+        }
+
+        // Open ends extend in the road's heading. A point on the side of
+        // a road instead terminates a branch and leaves the heading free.
+        internal bool TryDrawJunction(Entity target, float3 hit, out DrawPoint point)
+        {
+            point = default;
+            if (!Draft.Intersections || Underground || Draft.Closed || DrawRoad?.Rail == true) return false;
+            if (HighwaySection.Degree(EntityManager, target) == 2)
+                target = EntityManager.GetBuffer<ConnectedEdge>(target, true)[0].m_Edge;
+            var best = float.PositiveInfinity;
+            var result = default(DrawPoint);
+            void Inspect(Entity edge)
+            {
+                if (!EntityManager.HasComponent<Road>(edge) || EntityManager.HasComponent<Temp>(edge) ||
+                    EntityManager.HasComponent<Deleted>(edge) || EntityManager.HasComponent<Elevation>(edge) ||
+                    PreviewGeometry.Tunnel(EntityManager, edge)) return;
+                var road = HighwaySection.Read(EntityManager, edge);
+                if (road == null) return;
+                float distance = MathUtils.Distance(road.Axis.xz, hit.xz, out float t);
+                if (distance > math.max(3, road.Width * .5f) || distance >= best) return;
+                var at = MathUtils.Position(road.Axis, t);
+                if (math.abs(at.y - hit.y - Draft.Height) > 1) return;
+                // Reuse a nearby through node instead of leaving a tiny stub.
+                bool end = t > .5f;
+                if (math.distance(at.xz, (end ? road.Axis.d : road.Axis.a).xz) <= HighwayLanes.SnapMetres)
+                {
+                    var node = end ? road.Ends.m_End : road.Ends.m_Start;
+                    if (HighwaySection.Degree(EntityManager, node) != 2) return;
+                    at = EntityManager.GetComponentData<Node>(node).m_Position;
+                    t = end ? 1 : 0;
+                }
+                best = distance;
+                result = new DrawPoint(at, road, t == 1, station: t);
+            }
+            Inspect(target);
+            if (!result.Attached) NearbyRoads(hit, Inspect);
+            point = result;
+            return result.Junction;
+        }
+
+        private bool AimPoint(int index, bool moving, out DrawPoint p, out string snap)
+        {
+            p = default;
+            snap = "";
+            if (!OverMap || !GetRaycastResult(out Entity entity, out RaycastHit hit)) return false;
+            var at = hit.m_HitPosition;
+            if (!math.all(math.isfinite(at))) return false;
+            var data = terrain.GetHeightData(true);
+            if (moving && CursorAt(gripDown, gripOrigin, out var start) &&
+                CursorAt(cursorScreen, gripOrigin, out var current))
+            {
+                at.xz = gripOrigin.xz + current.xz - start.xz;
+                if (entity == Entity.Null) at.y = TerrainUtils.SampleHeight(ref data, at);
+            }
+            if (Snap && !Draft.Closed && (!moving || index == 0 || index == Draft.Count - 1) && TryDrawEnd(entity, at, out p, !moving))
+            {
+                drawMagnet = p;
+                snap = Underground ? "Tunnel end" : p.Road.Rail ? "Open track end" : "Open road end";
+                return true;
+            }
+            drawMagnet = default;
+            if ((!moving || index == 0 || index == Draft.Count - 1) && TryDrawJunction(entity, at, out p))
+            {
+                snap = "Join this road";
+                return true;
+            }
+            if (SnapAxis && (index > 0 || moving && Draft.Count > 1))
+            {
+                int previous = index > 0 ? index - 1 : 1;
+                var origin = Draft[previous];
+                var heading = origin.Attached ? origin.Heading(previous == 0) :
+                    index > 1 ? origin.At.xz - Draft[index - 2].At.xz :
+                    index == 0 && Draft.Count > 2 ? Draft[2].At.xz - origin.At.xz : new float2(1, 0);
+                at.xz = DrawSession.SnapToAxis(at.xz, origin.At.xz, heading, out bool aligned);
+                if (aligned) snap = "Aligned";
+            }
+            at.y = TerrainUtils.SampleHeight(ref data, at);
+            p = new DrawPoint(at);
+            return true;
+        }
+
+        private float GripSize(float3 p)
+        {
+            if (!cameras.TryGetViewer(out var viewer)) return 5;
+            float3 eye = viewer.camera.transform.position;
+            return math.clamp(math.distance(eye, p) * .014f, 2.5f, 17);
+        }
+
+        private int HoverDrawPoint()
+        {
+            int hit = -1;
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < Draft.Count; ++i)
+            {
+                var p = Draft.Position(i);
+                if (!CursorAt(pressed ? pressScreen : cursorScreen, p, out var at)) continue;
+                float distance = math.distance(p.xz, at.xz);
+                if (distance >= best || distance > GripSize(p) * .75f) continue;
+                best = distance;
+                hit = i;
+            }
+            return hit;
+        }
+
+        private void SolveDraw(DrawSession draft)
+        {
+            if (draft == null) return;
+            var data = terrain.GetHeightData(true);
+            draft.Solve((x, z) => TerrainUtils.SampleHeight(ref data, new float3((float)x, 0, (float)z)));
+        }
+
+        private JobHandle UpdateDrawing(JobHandle deps)
+        {
+            Hint = "";
+            if (!Draft.Current(EntityManager))
+            {
+                Draft.Clear("A snapped end changed. Pick it again.");
+                drawGrip = -1;
+                RefreshDesign();
+            }
+            bool over = OverMap && !Editing;
+            int hot = over && drawGrip < 0 ? HoverDrawPoint() : -1;
+            bool click = over && pressed && drawGrip < 0;
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            bool last = hot >= 0 && hot == Draft.Count - 1;
+            // A snap can place a point a few metres from the pointer. A
+            // second press at the same pixel should still finish that road.
+            bool finish = click && !Draft.Review && Draft.Count >= 2 && hot < 0 &&
+                now - lastPointTime <= .55f && Vector3.Distance(pressScreen, lastPointScreen) < 10;
+            if (finish) Command("finish");
+            else if (click && hot >= 0)
+            {
+                lastPointTime = -1;
+                drawGrip = hot;
+                gripDown = pressScreen;
+                gripOrigin = Draft.Position(hot);
+                drawTravel = false;
+            }
+
+            DrawPoint? cursor = null;
+            if (drawGrip >= 0)
+            {
+                drawTravel |= Vector3.Distance(gripDown, cursorScreen) > 3;
+                if (drawTravel) lastPointTime = -1;
+                if (drawTravel && AimPoint(drawGrip, true, out var p, out var snap))
+                {
+                    MoveDrawPoint(drawGrip, p);
+                    Hint = snap;
+                }
+                if (released)
+                {
+                    bool end = Draft.FinishOnRelease(drawGrip, drawTravel, over);
+                    bool close = Draft.CloseOnRelease(drawGrip, drawTravel, over);
+                    drawGrip = -1;
+                    if (close) Command("closeRoad");
+                    else if (end) Command("finish");
+                }
+            }
+            else if (hot == 0 && Draft.CanClose) Hint = "Click to join the ends or drag to move the first point.";
+            else if (hot >= 0) Hint = last && Draft.Count >= 2 && !Draft.Review
+                ? "Click to pause drawing or drag to move this point." : $"Point {hot + 1} · Drag to move";
+            else if (!Draft.Review && over && AimPoint(Draft.Count, false, out var point, out var snap))
+            {
+                if (click)
+                {
+                    int before = Draft.Count;
+                    PlaceDrawPoint(point);
+                    if (before < Draft.Count)
+                    {
+                        lastPointTime = now;
+                        lastPointScreen = pressScreen;
+                        if (doublePressed && Draft.Count >= 2 && !Draft.Review) Command("finish");
+                    }
+                }
+                else
+                {
+                    cursor = point;
+                    Hint = snap;
+                }
+            }
+
+            deps = UpdatePlan(deps);
+            if (hot == 0 && Draft.CanClose && drawGrip < 0)
+            {
+                if (drawAim?.Closed != true)
+                {
+                    drawAim = Draft.ClosingCandidate();
+                    SolveDraw(drawAim);
+                    hoverPlan = null;
+                    stillFrames = 0;
+                }
+            }
+            else if (cursor.HasValue && Draft.Count > 0)
+            {
+                if (drawAim == null || drawAim.Closed || !drawAim.Last.Same(cursor.Value))
+                {
+                    drawAim = Draft.Candidate(cursor.Value);
+                    SolveDraw(drawAim);
+                    hoverPlan = null;
+                    stillFrames = 0;
+                }
+                if (drawAim?.Path != null)
+                {
+                    string target = Hint.Length > 0 ? Hint + " · " : "";
+                    Hint = $"{target}{drawAim.Path.Length:F1} m · {drawAim.Grade:F1}%";
+                }
+                else Hint = drawAim?.Message ?? "Choose another point.";
+            }
+            else drawAim = null;
+            deps = HoverPreview(deps, drawAim?.Path != null);
+            var visible = drawAim ?? Draft;
+            if (visible.Count == 0 && !cursor.HasValue) return deps;
+            var buffer = overlay.GetBuffer(out var writers);
+            writers.Complete();
+            PreviewOverlay.DrawSketch(buffer, visible, DrawType(visible), CombHeight(visible.Path), CursorFraction,
+                drawAim == null ? plan != null && frames >= 2 : hoverSubmitted && stillFrames >= 4);
+            var drawn = plan?.Drawing ?? hoverPlan?.Drawing;
+            if (drawn != null)
+                foreach (var junction in drawn.Junctions)
+                    buffer.DrawCircle(Color.white, new Color(.22f, 1, .63f, .55f), .7f, 0, new float2(0, 1),
+                        junction.Position + new float3(0, .5f, 0), 6f);
+            for (int i = 0; i < visible.Count; ++i)
+            {
+                var p = visible.Position(i);
+                DrawGrip(buffer, p, GripSize(p), i == 0, visible[i].Attached,
+                    i == drawGrip || i == hot, i >= Draft.Count);
+            }
+            if (cursor.HasValue && drawAim == null)
+                DrawGrip(buffer, cursor.Value.At, GripSize(cursor.Value.At), true, cursor.Value.Attached, false, true);
+            return deps;
+        }
+
+        private static void DrawGrip(Buffer buffer, float3 p, float size, bool first, bool snapped, bool hot, bool ghost)
+        {
+            var color = snapped ? new Color(.27f, 1, .68f) : ghost ? new Color(.83f, .94f, 1) :
+                first ? new Color(.28f, .85f, 1) : new Color(1, .63f, .2f);
+            var at = p + new float3(0, .55f, 0);
+            if (snapped) buffer.DrawCircle(color, Color.clear, size * .1f, 0, new float2(0, 1), at, size * 1.6f);
+            buffer.DrawCircle(hot ? color : Color.white, hot ? Color.white : color,
+                size * .16f, 0, new float2(0, 1), at, size * (hot ? 1.25f : ghost ? .75f : 1));
+        }
+    }
+}

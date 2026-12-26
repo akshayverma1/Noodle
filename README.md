@@ -1,0 +1,110 @@
+<p align="center">
+  <img src="assets/Paradox-Mods/Gallery.jpg" width="100%" alt="Noodle Road &amp; Rail Tools — highways winding from a bowl of noodles across the countryside">
+</p>
+
+# Noodle | Road & Rail Tools (Beta)
+
+Draw smooth roads freehand, build flowing interchanges and reshape roads and tracks in Cities: Skylines II.
+
+[Try the beta](#trying-the-beta) · [Tool guide](docs/guide.md) · [Practice map](docs/practice.md) · [How it works](#how-it-works) · [Build from source](#build-from-source)
+
+I started modding _Cities: Skylines II_ to try out some ideas I had for a better urban design tool. One of the things I’ve always wanted to do in the game is build really smooth, flowing interchanges. And while it’s certainly possible, the process is incredibly fiddly.
+
+Take something as simple as an off-ramp.
+
+_I’d like this lane to peel off the highway, run parallel to it for a bit and then start climbing at, say, 4% so it can cross over the other carriageway._
+
+Bézier curves are easy enough to manipulate individually. But I’d spend ages trying to get a whole bunch of them to look like one continuous sweep. I’d get one bit just right, move a node a little further down the road and have to go back and fix the first bit again.
+
+I built **Noodle** because I wanted to be able to draw that ramp as easily as I could describe it.
+
+## What you can do with Noodle
+
+### Build an interchange
+
+- **Connect any two points.** Pick two points anywhere along existing roads and connect them with a straight line, curve or loop. You don’t need to start or end at an existing node. You can even choose which lanes to connect at either end.
+- **Build gentle on- and off-ramps.** Let a ramp peel away gently and run alongside the highway for a bit, or do the same in reverse for an on-ramp. If the ramp slopes up or down, the slope only starts after the second node. This keeps the junction flat and helps prevent texture tearing.
+- **Build loops that fit.** Noodle fits a loop between the lanes you pick and checks the grade and clearance against surrounding roads. With **Balance** on, it even does the lane maths for you at both ends.
+- **Split and merge highways.** Divide a two-way road into two parallel one-way roads, or bring the two back together.
+
+<!-- Add a photo of a ramp running parallel to the highway before climbing into a loop. -->
+
+### Draw curves and slopes
+
+- **Draw smooth curves freehand.** Sketch a sweeping bend or a series of S-curves. Noodle uses clothoids to ease the road into and out of each turn.
+- **Lay train, subway and tram tracks.** All nine tools work on standalone tracks. Fill a gap with **Connect**, take a branch off the main line with **Ramp**, or split a double track into two one-way lines with **Divide**.
+- **Draw a parallel road.** Choose **Parallel**, pick two nodes on an existing road or track and drag to set the gap. Pull the handle across the original to switch sides. Reverse the copy to make the other carriageway.
+- **Draw at a fixed grade.** Set a 4% grade and the road climbs 4 metres for every 100 metres on the map once it eases into the slope. You don’t have to keep adjusting its elevation relative to the terrain.
+- **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath or take it to a specific elevation and hold it there. Use parabolic curves to ease from one grade to the next, just as road designers do.
+
+<!-- Show the elevation profile of an overpass with a level span. -->
+
+### Refine roads you’ve already built
+
+- **Move a road without losing the curve.** Drag a segment and the neighbouring curves adjust with it. Shift-click several nodes to move them together. Alt-click a node to switch between a sharp corner and a smooth bend.
+- **Smooth out existing roads.** Fix awkward bends along a stretch of road you’ve already built without having to redraw it.
+- **Find the bit that looks off.** Use the curvature comb to see where a bend suddenly tightens, or inspect the curvature and elevation profiles along the road. Snapping helps you line things up as you draw.
+
+<!-- Show the same stretch of road before and after smoothing with the curvature comb on. -->
+
+## A little detour into clothoids
+
+I’d never heard of a clothoid before I started working on Noodle.
+
+You can join a straight road to a perfectly circular bend, get the tangents to line up exactly and still end up with a road that looks a bit off.
+
+Imagine driving along the centre of that road. To follow it exactly, you’d have to hold the steering wheel straight until you reached the bend, then turn it by a fixed amount _instantly_. The direction of the road is continuous. Its curvature jumps from zero to a fixed value.
+
+One way road designers get around this is to put a **clothoid** between the straight and the circular arc. Its curvature changes linearly with distance along the curve. In other words, for every metre you travel, the bend tightens by the same amount. Go the other way and it gradually unwinds.
+
+Say you’re going from a straight into a bend with a radius of 100 metres. Halfway along the clothoid, the curvature is half that of the bend, so the radius at that point is _200 metres_.
+
+You can actually see this in Noodle. Turn on the **curvature comb** and look at the teeth. The tighter the bend, the longer the teeth. On a straight, they disappear. On a circular arc, they’re all the same length. On the clothoid joining the two, they grow steadily from zero to the length of the teeth on the arc.
+
+## Trying the beta
+
+[Noodle 0.9.0](docs/releases/0.9.0/notes.md) has been tested on the Windows Steam build of Cities: Skylines II 1.7.0f1. It works with the base game. Anarchy is optional.
+
+Start with the [practice map](docs/practice.md) for examples, or try Noodle in your own city. Save a copy of your city before trying a large edit.
+
+I’d love to see the interchanges you build with Noodle. I’d be just as interested in seeing the ones you _couldn’t_ quite get right. If something still feels fiddly, [file a bug report or share an idea on GitHub Issues](https://github.com/akshayverma1/Noodle/issues). A screenshot and a few steps to reproduce the problem are especially helpful. For bugs, please include your game and Noodle versions and whether Anarchy was on.
+
+## How it works
+
+Cities: Skylines II stores a road as a series of cubic Bézier curves. Noodle first works out the shape of the whole road, then fits the pieces the game needs.
+
+- **Fitting the bends.** [ThroughSolver](src/Noodle.Core/ThroughSolver.cs) solves for the direction at each point so neighbouring spans meet with the same direction and curvature. A clothoid changes curvature at a constant rate. The optional Bloss transition eases that rate at both ends.
+- **Rounding a corner.** [Connect](src/Noodle.Core/ConnectSolver.cs) and [Loop](src/Noodle.Core/LoopSolver.cs) use the directions of both roads to find where they would meet. For a right angle with 220 m on one side and 60 m on the other, Curve leaves 160 m straight and uses the remaining 60 m on each side to round the corner.
+- **Splitting a curve into road segments.** [NativeFit](src/Noodle.Core/NativeFit.cs) compares each proposed Bézier with the design at points along the route. It subdivides where needed. At those samples the fit must be within 3 cm in plan, 4 cm in height and 0.15° in heading. These checks happen before the game rebuilds the road and its junctions.
+- **Connecting the lanes.** [Draw](src/Noodle.Mod/DrawIntersections.cs) finds road crossings at the same height and submits each as a shared junction. Before you build, [PreviewLinks](src/Noodle.Mod/PreviewLinks.cs) checks that traffic can still go straight and turn between the roads.
+- **Keeping the highway straight.** On a five-lane highway the median sits off centre. When a ramp adds or removes a lane, Noodle [uses the lane positions](src/Noodle.Mod/HighwayCatalog.cs) to line up the median and [shifts the whole section](src/Noodle.Mod/RoadPlan.Courses.cs) while keeping its direction at both ends. On a one-way road it lines up the edge opposite the ramp.
+- **Moving several nodes.** [Elastic Move](src/Noodle.Core/ElasticMove.cs) measures distance along the road. On a hairpin, the opposite side can be close to the pointer but a long way along the road. Each selected node gets the full drag. A neighbour follows the strongest pull it receives, so the pulls from two nearby nodes never add up. [Move history](src/Noodle.Mod/MoveHistory.cs) stores the previous and applied curves for each edit. A stiffness adjustment starts from the original drag and has its own undo step.
+- **Joining a sloping road.** A [loop](src/Noodle.Core/LoopCrossing.cs) uses the lower approach to set the crossing height, then adds the chosen clearance for the upper deck. At either end, the road eases into the grade of the adjoining road. A −5% exit can meet a level road at 0%.
+- **Checking the grade.** The [profile](src/Noodle.Core/ConnectPath.cs) includes the exact points where a loop changes grade. Hover over **Min** or **Max** to find them on the map. [GradeExtrema](src/Noodle.Core/GradeExtrema.cs) checks both ends of a cubic and solves for the points in between where the grade can peak. Grade limits are off by default. Turn them on in Settings to start with 6% for roads and 1.5% for rail.
+- **Checking track connections.** [TrackGeometry](src/Noodle.Mod/TrackGeometry.cs) reads the game’s track lanes and follows the links through each new join. A single two-way track carries both directions on the same rails. A double track has a separate path in each direction.
+- **Building the result.** [Noodle.Mod](src/Noodle.Mod) sends the preview through the game’s network tools. The game creates the final lanes and decides which turns vehicles can use. Selecting a lane places the end of a loop there. It doesn’t restrict traffic to that lane.
+
+## Build from source
+
+The Windows build uses the Cities: Skylines II modding toolchain, .NET SDK 8 and the .NET Framework 4.8 targeting pack. Run these commands from the repository root in PowerShell.
+
+```powershell
+dotnet build src/Noodle.Mod -c Release
+.\tools\Package-Local.ps1
+```
+
+The ZIP in `artifacts` contains the mod, its geometry library, the Windows native library and the interface assets. See [installation and verification](docs/testing.md) for the local Mods folder, the offline tests and the in-game checks. To run just the geometry tests, use `dotnet run --project tests/Noodle.Tests -c Release`.
+
+## Thanks
+
+A big thank you to **Luca Rager (LucaDevDesign)** for [Network Tools](https://github.com/lucarager/CS2-NetworkTools), which was the starting point for Noodle. Much of the groundwork that made this mod possible was already laid by Luca, and I'm incredibly grateful to him for making his work open source. And thanks to **macsergey** for [Network Multitool](https://steamcommunity.com/sharedfiles/filedetails/?id=2560782729) for the original _Cities: Skylines_.
+
+Some interface icons and the direction arrows on the map come from [Heroicons](src/Noodle.Mod/Icons/heroicons-LICENSE.txt). The [bowl and wordmark](assets/Logo/Colour), [toolbar icons](assets/Toolbar) and [cover art](assets/Paradox-Mods) are included here.
+
+## License
+
+Noodle is available under the [MIT License](LICENSE). See the [Network Tools notice](src/Noodle.Mod/NOTICE.txt) and [Heroicons license](src/Noodle.Mod/Icons/heroicons-LICENSE.txt) for the third-party credits.
+
+## A note on AI
+
+I used AI to code Noodle. I’ve built it with care, paying attention to how a curve feels when you drag it and testing whether cars can actually take the ramps you build.

@@ -1,0 +1,899 @@
+using System;
+using Colossal.Mathematics;
+using Noodle.Core;
+using Noodle.Mod;
+using Unity.Entities;
+using Unity.Mathematics;
+using Piece = Noodle.Mod.HighwayLanes.Piece;
+using GeometryFlags = Game.Net.GeometryFlags;
+using General = Game.Prefabs.CompositionFlags.General;
+using static Noodle.AdapterTests.Program;
+
+namespace Noodle.AdapterTests
+{
+    internal static class SessionTests
+    {
+        // Mock only the installed game's directed lane cubics, in Unity coordinates.
+        // The 4.1 m spacing belongs to the two fixtures and is absent from the adapter.
+        private static HighwayLanes Highway(int id, float x, float z, float3 hit, bool reverse = false)
+        {
+            var entity = new Entity { Index = id, Version = 1 };
+            var pieces = new Piece[3];
+            for (int i = 0; i < pieces.Length; ++i)
+            {
+                var a = new float3(x, 0, z + (1 - i) * 4.1f);
+                var d = a + new float3(350, 0, 0);
+                var curve = new Bezier4x3(a, math.lerp(a, d, 1f / 3), math.lerp(a, d, 2f / 3), d);
+                pieces[i] = reverse ? new Piece(MathUtils.Invert(curve), new float2(1, 0))
+                                    : new Piece(curve, new float2(0, 1));
+            }
+            if (!HighwayLanes.TryFromCurves(entity, hit, true, true, pieces, out var road, out string error))
+                throw new InvalidOperationException(error);
+            return road;
+        }
+
+        // From the 38,000-case sweep. The natural crossing of the
+        // straight tangents is very near one of the two chosen points.
+        // Curved approaches cannot slide. Fixed must never move either pick.
+        private static void CheckProjection(ConnectPath loop)
+        {
+            var stations = new double[loop.Points.Count];
+            for (int i = 1; i < stations.Length; ++i)
+            {
+                var p = loop.Points[i - 1];
+                var q = loop.Points[i];
+                stations[i] = stations[i - 1] + math.length(new double2(p.X - q.X, p.Y - q.Y));
+            }
+            var over = loop.At(loop.Crossing.Second);
+            double OnDeck(double station) => MeasureRoad.Project(loop.Points, stations, over.X, over.Y, station - .22);
+            Check(Math.Abs(OnDeck(loop.Crossing.First) - loop.Crossing.First) < .0001 &&
+                  Math.Abs(OnDeck(loop.Crossing.Second) - loop.Crossing.Second) < .0001,
+                  "Plan projection follows each deck separately at exactly coincident XY");
+            float3 Point(NativePoint p) => new float3((float)p.X, (float)p.Z, -(float)p.Y);
+            var cubics = new System.Collections.Generic.List<Bezier4x3>();
+            Check(NativeFit.TryFit(loop, out var fit, 3), "Fit the measured grade-limited crossing");
+            foreach (var part in fit.Segments)
+                cubics.Add(new Bezier4x3(Point(part.A), Point(part.B), Point(part.C), Point(part.D)));
+            MeasureRoad.Measure(loop, cubics);
+            var damaged = cubics[0];
+            damaged.b.y += .3f;
+            cubics[0] = damaged;
+            bool failed = false;
+            try { MeasureRoad.Measure(loop, cubics); }
+            catch (InvalidOperationException ex) { failed = ex.Message.Contains("Centreline outside tolerance"); }
+            Check(failed, "Continuous projection still detects real height errors");
+        }
+
+        private static void NearbyLoops(HighwayLanes a, HighwayLanes b)
+        {
+            int[] ids = { 275, 2162, 3901, 8162, 8264, 9880, 11329, 12258, 13024,
+                          19867, 23127, 23839, 28398, 28546, 28919, 29351, 35636, 37123 };
+            var layouts = Noodle.Testing.LoopLayouts.Generate(38000);
+            double largest = 0;
+            int fixedFits = 0;
+            foreach (int id in ids)
+            foreach (string level in new[] { "8.75", "12" })
+            {
+                var (p, q, half, eased, over, ratio) = layouts[id];
+                var s = new ConnectSession(fitAtContacts: true);
+                s.Pick(a);
+                s.Pick(b);
+                s.Edit("loop");
+                s.Edit(eased ? "g3" : "g2");
+                s.Edit(over ? "over" : "under");
+                s.Edit("set-spiral:" + (int)Math.Round(100 * ratio));
+                s.Edit("set-clearance:" + level);
+                double roomA = p.Curvature == 0 ? 60 : 0;
+                double roomB = q.Curvature == 0 ? 60 : 0;
+                bool Place()
+                {
+                    ConnectPath chosen = null;
+                    bool Accept(ConnectPath path)
+                    {
+                        if (!NativeFit.TryFit(path, out _, 3) && !NativeFit.TryTightLoop(path, out _)) return false;
+                        chosen = path;
+                        return true;
+                    }
+                    s.FitLoop(p, q, roomA, roomB, halfWidth: half, accept: Accept);
+                    if (s.A != a || s.B != b || s.ShiftA > roomA || s.ShiftB > roomB ||
+                        s.ShiftA < 0 || s.ShiftB < 0 || !s.Slide && (s.ShiftA != 0 || s.ShiftB != 0))
+                        throw new InvalidOperationException($"Loop {id} lost a pick or exceeded its available straight.");
+                    return chosen?.Crossing != null && ReferenceEquals(chosen, s.Path) &&
+                        Near(chosen.Crossing.SecondLevel - chosen.Crossing.FirstLevel, (over ? 1 : -1) * s.Clearance);
+                }
+                if (Place()) ++fixedFits;
+                s.Edit("slide");
+                if (!Place()) throw new InvalidOperationException($"No sliding fit for layout {id} at {level} m.");
+                largest = Math.Max(largest, Math.Max(s.ShiftA, s.ShiftB));
+                double shiftA = s.ShiftA, shiftB = s.ShiftB;
+                s.Edit("set-radius:0");
+                if (!Place() || s.Radius != s.MinimumRadius || s.ShiftA != shiftA || s.ShiftB != shiftB)
+                    throw new InvalidOperationException($"Resizing moved a join or lost layout {id} at {level} m.");
+            }
+            Check(largest > 0, $"{ids.Length * 2} close loops fit with slide and at the radius stop, " +
+                $"{fixedFits} also fit with fixed ends, largest shift {largest:F2} m");
+        }
+
+        private static bool Near(double a, double b) => Math.Abs(a - b) < 1e-5;
+
+        private static bool Matches(LanePose a, LanePose b) =>
+            Near(a.X, b.X) && Near(a.Y, b.Y) && Near(a.Z, b.Z)
+            && Near(a.Tx, b.Tx) && Near(a.Ty, b.Ty) && Near(a.Curvature, b.Curvature);
+
+        private static bool Joins(ConnectSession s)
+        {
+            if (s.Path == null || s.Error.Length != 0) return false;
+            var pieces = s.Path.Pieces;
+            for (int i = 1; i < pieces.Count; ++i)
+                if (!Near(pieces[i - 1].End, pieces[i].Start)) return false;
+            return Matches(s.Path.At(0), s.A.Pose(s.LaneA))
+                && Matches(s.Path.At(s.Path.Length), s.B.Pose(s.LaneB));
+        }
+
+        private static void CheckBalance()
+        {
+            var a = Highway(1, -350, 0, new float3(-120, 0, 4));
+            var b = Highway(2, 200, 80, new float3(300, 0, 76));
+            var end = Highway(2, 200, 80, new float3(200, 0, 76));
+            var clearance = new ConnectSession();
+            clearance.Edit("loop");
+            clearance.MatchDeck(4, 7);
+            Check(Near(clearance.MinClearance, 8) && Near(clearance.Clearance, 8.75),
+                "Stock highway uses first 1.25 m grid level that yields a bridge");
+            clearance.MatchDeck(5, 7);
+            Check(Near(clearance.Clearance, 10), "Custom bridge minimum follows its road definition");
+            clearance.MatchDeck(3, 7.1);
+            Check(Near(clearance.Clearance, 7.5), "Collision envelope sets a floor for low-profile decks");
+            clearance.Edit("set-clearance:11.25");
+            clearance.MatchDeck(4, 7);
+            Check(Near(clearance.Clearance, 11.25), "Manual clearance survives a road change");
+            var s = new ConnectSession();
+            s.Pick(a);
+            s.Pick(b);
+            Check(a.Along && b.Along && !end.Along && s.ChangeA == 0 && s.ChangeB == 0,
+                "Wait for both road variants before changing the lane count");
+            s.SuggestBalance(1, true, true);
+            Check(s.AutomaticBalance && s.ChangeA == -1 && s.ChangeB == 1, "Balance both ends by default");
+            s.SuggestBalance(1, true, false);
+            Check(s.ChangeA == -1 && s.ChangeB == 0, "An unavailable receiving road keeps its existing lanes");
+            s.Balance(0);
+            s.SuggestBalance(1, true, true);
+            Check(s.ChangeA == 0 && s.ChangeB == 0, "Respect Keep after a later change to the connector");
+            s.Balance(1);
+            Check(s.ChangeA == -1 && s.ChangeB == 1 && s.BalanceCount == 1, "Single-lane balance");
+            s.Edit("set-afterA:4");
+            s.Edit("set-afterB:5");
+            s.Balance(1);
+            Check(s.AfterA == 4 && s.AfterB == 5, "Keep compatible through road choices");
+            s.Balance(2);
+            Check(s.ChangeA == -2 && s.ChangeB == 2 && s.AfterA == 0 && s.AfterB == 0,
+                "Changing connector width updates both lane groups");
+            Check(s.StepBack() && s.ChangeA == -2 && s.ChangeB == 0 && s.BalanceCount == 2,
+                "Undoing B keeps the exit choice");
+            var candidate = s.Candidate(b);
+            Check(candidate.ChangeB == 2 && s.ChangeB == 0, "Hover balances only the proposed merge");
+            s.Pick(end);
+            Check(s.ChangeB == 0 && s.ChangeA == -2, "A free end has no downstream road to change");
+            s.Reposition(b, false);
+            Check(s.ChangeB == 2 && s.ChangeA == -2, "Dragging back onto B restores its lane gain");
+            s.Edit("set-changeB:0");
+            Check(s.BalanceCount == 0 && s.ChangeB == 0 && s.ChangeA == -2, "Keep at B leaves A alone");
+            s.Edit("set-changeA:1");
+            s.Edit("set-changeB:-1");
+            Check(s.ChangeA == 1 && s.ChangeB == -1 && s.BalanceCount == 0, "Independent lane choices");
+            s.Balance(2);
+            s.Balance(0);
+            Check(s.ChangeA == 0 && s.ChangeB == 0 && s.BalanceCount == 0, "Balance off restores both roads");
+            s.Balance(1);
+            s.Balance(3);
+            Check(s.ChangeA == 0 && s.ChangeB == 0 && s.BalanceCount == 0, "Never drop the entire approach");
+            s.Balance(1);
+            s.Edit("defaults");
+            Check(s.ChangeA == 0 && s.ChangeB == 0 && s.BalanceCount == 0, "Reset clears automatic lane changes");
+            Console.WriteLine("Lane balance, manual overrides, road changes, Back and end drags passed.");
+        }
+
+        private static void CheckTrafficSide()
+        {
+            foreach (bool authoredLeft in new[] { false, true })
+            foreach (bool cityLeft in new[] { false, true })
+            foreach (bool mirror in new[] { false, true })
+            foreach (bool flip in new[] { false, true })
+            {
+                GeometryFlags flags = authoredLeft ? GeometryFlags.IsLefthanded : 0;
+                if (mirror) flags |= GeometryFlags.InvertCompositionHandedness;
+                if (flip) flags |= GeometryFlags.FlipCompositionHandedness;
+                var actual = HighwaySection.TrafficSide(flags, cityLeft).m_General;
+                if (((actual & General.Invert) != 0) != (mirror && authoredLeft != cityLeft) ||
+                    ((actual & General.Flip) != 0) != (flip && authoredLeft != cityLeft))
+                    throw new Exception("Wrong composition for city traffic side and authored prefab");
+            }
+            Check(true, "16 road composition cases for either traffic side, mirrored pieces and flipped lanes");
+        }
+
+        private static void CheckStreetVariants()
+        {
+            HighwayCatalog.Entry Model(string id, int forward, int back, float width) =>
+                new HighwayCatalog.Entry { Lanes = forward, Back = back, Width = width,
+                    RegularStreet = HighwayCatalog.IsRegularStreet(id), Name = "Translated title" };
+            var main = Model("Small Road", 1, 1, 16);
+            var parking = Model("Small Road Oneway - Single Sided Parking Angled", 1, 0, 16);
+            var gate = Model("HarborGateRoad02", 2, 1, 24);
+            var one = Model("Small Road Oneway - 1 lane", 1, 0, 16);
+            var regular = Model("Small Road Asymmetric", 2, 1, 16);
+            var options = new[] { gate, parking, Model("Alley Oneway", 1, 0, 8), one, regular };
+            Check(HighwayCatalog.AutomaticVariant(options, main, 2, 1) == regular &&
+                HighwayCatalog.AutomaticVariant(options, main, 1, 0) == one,
+                "Regular street and ramp beat the gate and parking road");
+            Check(HighwayCatalog.AutomaticVariant(new[] { gate, one, parking }, main, 2, 1) == null,
+                "Without a regular asymmetric road the lane balancer must keep the two-lane road");
+            Check(!HighwayCatalog.IsRegularStreet("QuayMedium01") && !HighwayCatalog.IsRegularStreet("Pedestrian Street") &&
+                HighwayCatalog.IsRegularStreet("Medium Road Asymmetric - 1+3 lanes") &&
+                HighwayCatalog.IsRegularStreet("Large Road Divided") && gate.Facing(2, 1) == gate,
+                "Special roads remain available for explicit choices only");
+        }
+
+        private static void CheckArrows()
+        {
+            var single = new HighwayCatalog.Entry { Lanes = 1, Reverse = true };
+            var forward = new PreviewArrows(single);
+            var backward = new PreviewArrows(single, true);
+            Check(!forward.Both && !forward.Reverse && !backward.Both && backward.Reverse &&
+                forward.Scale == 1 && new PreviewArrows(null).Scale == 0,
+                "One-way chevrons follow travel, independently of prefab storage");
+            foreach (int hand in new[] { 1, -1 })
+            {
+                var road = new HighwayCatalog.Entry
+                {
+                    Lanes = 3, Back = 2,
+                    ForwardOffsets = new float[] { 0, 4 * hand, 8 * hand },
+                    BackwardOffsets = new float[] { 4 * hand, 8 * hand }
+                };
+                foreach (bool flip in new[] { false, true })
+                foreach (bool reverse in new[] { false, true })
+                {
+                    var pair = new PreviewArrows(road.Oriented(flip), reverse);
+                    Check(pair.Both && pair.Stagger == 0 &&
+                        pair.Outward == hand * (flip != reverse ? 6 : 4) &&
+                        pair.Return == -hand * (flip != reverse ? 4 : 6),
+                        $"Both carriageways on asymmetric road, hand {hand}, flipped {flip}, reversed {reverse}");
+                }
+            }
+            var track = new HighwayCatalog.Entry { Lanes = 1, Back = 1,
+                ForwardOffsets = new[] { 0f }, BackwardOffsets = new[] { 0f } };
+            var shared = new PreviewArrows(track);
+            Check(shared.Both && shared.Outward == shared.Return && shared.Stagger > 2 * shared.Scale,
+                "Opposing arrows on a shared track never touch");
+            track.ForwardOffsets[0] = track.BackwardOffsets[0] = 2;
+            var pairOfTracks = new PreviewArrows(track);
+            Check(pairOfTracks.Both && pairOfTracks.Stagger == 0 &&
+                pairOfTracks.Outward - pairOfTracks.Return > 4.4f * pairOfTracks.Scale,
+                "One arrow per direction on double track");
+        }
+
+        private static void CheckConnectorChoices()
+        {
+            HighwayCatalog.Entry Road(int id, bool highway, int lanes, int back = 0) =>
+                new HighwayCatalog.Entry { Index = id, Highway = highway, Lanes = lanes, Back = back };
+            var three = Road(1, true, 3);
+            var two = Road(2, true, 2);
+            var ramp = Road(3, true, 1);
+            var custom = Road(4, true, 3);
+            var street = Road(5, false, 2, 1);
+            var avenue = Road(6, false, 2, 2);
+            var oneWay = Road(7, false, 4);
+            var open = Highway(1, -350, 0, default);
+            var along = Highway(2, 200, 80, new float3(300, 0, 76));
+            Check(HighwayCatalog.Match(three, three, along, along) == three &&
+                HighwayCatalog.Match(three, null, along, null) == three &&
+                HighwayCatalog.Match(two, three, along, along) == two &&
+                HighwayCatalog.Match(three, two, along, along) == two &&
+                HighwayCatalog.Match(custom, three, along, along) == custom, "Auto matches the narrower highway, tie goes to A");
+            Check(HighwayCatalog.Match(street, avenue, along, along) == street &&
+                HighwayCatalog.Match(avenue, street, along, along) == street &&
+                HighwayCatalog.Match(oneWay, street, open, along) == oneWay &&
+                HighwayCatalog.Match(street, oneWay, along, open) == oneWay,
+                "Auto counts both directions on streets and respects a one-way open end");
+            Check(HighwayCatalog.Match(avenue, oneWay, along, open) == oneWay &&
+                HighwayCatalog.Match(oneWay, avenue, open, along) == oneWay &&
+                HighwayCatalog.Match(avenue, oneWay, along, along) == avenue,
+                "A one-way open end takes priority over a lane-count tie in either order");
+            // The catalog stores the busier direction first, even when the
+            // player picked the single lane of the narrower 1+2 street.
+            HighwayLanes StreetPick(int id, bool wide)
+            {
+                int x = id * 300;
+                var lanes = new System.Collections.Generic.List<Piece> {
+                    LaneTests.Line(x, x + 200, -2),
+                    LaneTests.Line(x + 200, x, 2, 1, 0), LaneTests.Line(x + 200, x, 6, 1, 0)
+                };
+                if (wide) lanes.Add(LaneTests.Line(x, x + 200, -6));
+                var hit = new float3(x + 100, 0, -2);
+                if (!HighwayLanes.TryFromCurves(new Entity { Index = id }, hit, true, true, lanes, out var pick, out var error))
+                    throw new InvalidOperationException(error);
+                return pick;
+            }
+            var catalog = new HighwayCatalog();
+            CheckStreetVariants();
+            foreach (int sign in new[] { -1, 1 })
+            {
+                // The wider pavement has an extra metre of shoulder on
+                // each side. A width-only offset would miss by a metre.
+                var five = new HighwayCatalog.Entry { Width = 26, Back = 2, Lanes = 3,
+                    ForwardOffsets = sign < 0 ? new float[] { -8, -4, 0 } : new float[] { 0, 4, 8 },
+                    BackwardOffsets = sign < 0 ? new float[] { -8, -4 } : new float[] { 4, 8 } };
+                var four = new HighwayCatalog.Entry { Width = 20, Back = 1, Lanes = 3,
+                    ForwardOffsets = Array.ConvertAll(five.ForwardOffsets, x => x - sign * 2),
+                    BackwardOffsets = new float[] { sign * 6 } };
+                foreach (bool reverse in new[] { true, false })
+                {
+                    int side = reverse ? -sign : sign;
+                    var shift = four.ShiftFrom(five, five.Width, reverse, reverse, side < 0);
+                    Check(shift == 2 * side && five.ShiftFrom(four, four.Width, reverse, reverse, side < 0) == -shift,
+                        "Asymmetric lane gain and loss preserve the median independently of shoulder width");
+                }
+            }
+            foreach (bool wideFirst in new[] { true, false })
+            {
+                var pair = new ConnectSession();
+                pair.Pick(StreetPick(1, wideFirst));
+                pair.Pick(StreetPick(2, !wideFirst));
+                var connector = catalog.Connector(pair, wideFirst ? avenue : street, wideFirst ? street : avenue);
+                Check(connector.Index == street.Index && connector.Lanes == 1 && connector.Back == 2 &&
+                    connector.Reverse && street.Lanes == 2 && !street.Reverse,
+                    "Auto preserves the single forward lane of an asymmetric street at " + (wideFirst ? "B" : "A"));
+            }
+            var s = new ConnectSession();
+            s.ChooseConnector(ramp, null, null);
+            Check(s.ConnectorChoice(null, null) == ramp.Index && s.ConnectorChoice(three, two) == ramp.Index &&
+                s.ConnectorChoice(avenue, street) == 0, "A choice before A follows only its road family");
+            s.ChooseConnector(avenue, street, street);
+            s.Reset();
+            Check(s.ConnectorChoice(three, three) == ramp.Index && s.ConnectorChoice(street, avenue) == avenue.Index &&
+                s.ConnectorChoice(two, street) == 0, "Highway and street choices are independent across drafts");
+            s.ChooseConnector(three, avenue, street);
+            Check(s.ConnectorChoice(avenue, street) == three.Index, "Explicit cross-family connector is available for this draft");
+            s.Reset();
+            Check(s.ConnectorChoice(three, three) == ramp.Index && s.ConnectorChoice(avenue, null) == avenue.Index,
+                "Cross-family drafts do not overwrite saved choices");
+            var shared = Road(15, false, 1, 1);
+            var railway = Road(16, false, 1, 1);
+            var oneWayTrack = Road(17, false, 1);
+            var tram = Road(18, false, 1, 1);
+            shared.Track = railway.Track = oneWayTrack.Track = Game.Net.TrackTypes.Train;
+            tram.Track = Game.Net.TrackTypes.Tram;
+            Check(s.ConnectorChoice(railway, shared) == 0, "Street choices never carry over to tracks");
+            s.ChooseConnector(shared, railway, railway);
+            s.ChooseConnector(oneWayTrack, railway, railway);
+            s.ChooseConnector(tram, railway, railway);
+            Check(s.ConnectorChoice(railway, railway) == shared.Index, "Ignore incompatible track choices");
+            s.ChooseConnector(null, railway, railway);
+            Check(s.ConnectorChoice(railway, shared) == 0 && s.ConnectorChoice(three, two) == ramp.Index &&
+                s.ConnectorChoice(street, street) == avenue.Index, "Track Auto leaves road preferences alone");
+            s.ChooseConnector(null, three, two);
+            s.RemapChoices(i => i == avenue.Index ? 12 : 0);
+            Check(s.ConnectorChoice(three, null) == 0 && s.ConnectorChoice(street, street) == 12,
+                "Auto clears only the active family and refreshed catalog indices follow the prefab");
+            s.ChooseConnector(null, null, null);
+            Check(s.ConnectorChoice(street, avenue) == 0 && s.ConnectorChoice(null, null) == 0,
+                "Auto before the first pick clears both choices for the city");
+        }
+
+        private static void CheckAutomaticForks()
+        {
+            var s = new ConnectSession(fitAtContacts: true);
+            s.Pick(Highway(1, -350, 0, new float3(-120, 0, 4)));
+            s.Pick(Highway(2, 200, 80, new float3(300, 0, 76)));
+            s.Edit("loop");
+            s.SuggestBalance(1, true, true);
+            Check(s.AngleA == 6 && s.AngleB == 6, "Base game uses the normal fork at both ends");
+            s.SetAnarchy(true);
+            Check(s.AngleA == 0 && s.AngleB == 0 && !s.TryWiderBranch(),
+                "Anarchy follows the lane at a drop and a gain");
+            s.SuggestBalance(1, false, true);
+            Check(s.AngleA == 6 && s.AngleB == 0 && s.TryWiderBranch() && s.AngleA == 8 && s.AngleB == 0,
+                "Only the unavailable lane drop needs a wider fork");
+            s.Balance(0);
+            Check(s.AngleA == 6 && s.AngleB == 6 && s.TryWiderBranch() && s.AngleA == 8 && s.AngleB == 8 &&
+                s.TryWiderBranch() && s.Angle == 10 && !s.TryWiderBranch(), "Keep retries exactly as in the base game");
+            s.Balance(1);
+            s.Edit("set-changeB:0");
+            Check(s.AngleA == 0 && s.AngleB == 6, "An explicit Keep at B leaves the drop at A tangent");
+            s.Edit("set-angle:2.5");
+            Check(s.AngleA == 2.5 && s.AngleB == 2.5 && !s.TryWiderBranch(), "Manual angle overrides both ends");
+            s.SetAnarchy(false);
+            Check(s.AngleA == 2.5 && s.AngleB == 2.5, "Anarchy toggle leaves the manual angle alone");
+            s.Edit("angleAuto");
+            Check(s.AngleA == 6 && s.AngleB == 6, "Switching back to Auto restores both normal forks");
+        }
+
+        private static void CheckStockLandings()
+        {
+            // Actual stock launch, Keep and Balance cross-sections. A fixed
+            // 24.2 m level section stranded the first node inside the road.
+            var ramps = new[] {
+                (roadGap: 60.0, widthA: 16.0, laneA: 4.0, laneB: 4.0),
+                (roadGap: 70.0, widthA: 20.0, laneA: 6.0, laneB: 4.0),
+                (roadGap: 70.0, widthA: 20.0, laneA: 6.0, laneB: 8.0)
+            };
+            int count = 0;
+            foreach (var r in ramps)
+            foreach (bool eased in new[] { false, true })
+            foreach (int side in new[] { -1, 1 })
+            foreach (double grade in new[] { -.5, 0, .5 })
+            {
+                var s = new ConnectSession();
+                double angle = side * s.Angle * Math.PI / 180;
+                double a = r.widthA / 2 + 4.1, b = 8 + 4.1;
+                LanePose End(double x, double y) =>
+                    new LanePose(x, side * y, 460.132, Math.Cos(angle), Math.Sin(angle));
+                if (!ConnectSolver.TrySolve(End(0, r.laneA), End(200, r.roadGap - r.laneB), out var plan, eased: eased))
+                    throw new Exception("Missing stock ramp");
+                bool AtA(LanePose p) => side * (p.Y - 2 * p.Ty) >= a;
+                bool AtB(LanePose p) => side * (p.Y + 2 * p.Ty) <= r.roadGap - b;
+                bool Clear(LanePose p) => AtA(p) && AtB(p);
+                bool Level(NativeSegment c) => Math.Abs(c.A.Z - 460.132) < .0001 &&
+                    Math.Abs(c.B.Z - c.A.Z) < .0001 && Math.Abs(c.C.Z - c.A.Z) < .0001 &&
+                    Math.Abs(c.D.Z - c.A.Z) < .0001;
+                s.Edit("set-grade:" + grade.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                var path = s.Profile(plan, 2 * a, 2 * b, AtA, AtB);
+                if (grade != 0)
+                {
+                    var first = path.Vertical.FlatStart;
+                    var last = path.Vertical.FlatEnd;
+                    if (!(first > 2 * a && last > 2 * b && AtA(path.At(first)) && AtB(path.At(path.Length - last)) &&
+                        !AtA(path.At(first - .01)) && !AtB(path.At(path.Length - last + .01))))
+                        throw new Exception($"Missed edge of through road, got {first}, {last}");
+                }
+                if (!NativeFit.TryFit(path, out var fit, 5, Clear) && !NativeFit.TryFit(path, out fit, 3, Clear))
+                    throw new Exception("Cannot fit the stock connection");
+                int n = fit.Segments.Count;
+                if (!Level(fit.Segments[0]) || !Level(fit.Segments[n - 1]) ||
+                    Math.Abs(s.Grade - grade) > .0001 || Math.Sign(path.At(path.Length / 2).Z - 460.132) != Math.Sign(grade))
+                    throw new Exception("Changed grade or wrong stock landing");
+                for (int i = 1; i < n; i++)
+                    if (!Clear(fit.Segments[i].At(0))) throw new Exception("Node still overlaps the highway");
+                s.SetAnarchy(true);
+                s.Pick(Highway(1, -350, 0, new float3(-120, 0, 4)));
+                s.Pick(Highway(2, 200, 80, new float3(300, 0, 76)));
+                s.Balance(0);
+                var keep = s.Profile(plan, 2 * a, 2 * b, AtA, AtB);
+                if (!Near(keep.Vertical.FlatStart, path.Vertical.FlatStart) || !Near(keep.Vertical.FlatEnd, path.Vertical.FlatEnd))
+                    throw new Exception("Anarchy changed a Keep landing");
+                s.Edit("set-changeA:-1");
+                var mixed = s.Profile(plan, 2 * a, 2 * b, AtA, AtB);
+                if (grade != 0 && (mixed.Vertical.FlatStart != 2 * a || !Near(mixed.Vertical.FlatEnd, path.Vertical.FlatEnd)))
+                    throw new Exception("Anarchy changed the wrong landing");
+                s.Balance(1);
+                var relaxed = s.Profile(plan, 2 * a, 2 * b, AtA, AtB);
+                if (grade != 0 && (relaxed.Vertical.FlatStart != 2 * a || relaxed.Vertical.FlatEnd != 2 * b))
+                    throw new Exception("Extended an Anarchy landing unnecessarily");
+                count++;
+            }
+            Check(count == 36, "36 stock ramp layouts with Keep, Balance, mirrored curves, both transitions and signed grades");
+        }
+
+        private static void CheckParallelGap()
+        {
+            const double width = 12.4;
+            var near = DesignValue.ParallelGap(5, width, true, true);
+            var over = DesignValue.ParallelGap(-1, width, near.right, true);
+            var back = DesignValue.ParallelGap(.5, width, over.right, true);
+            Check(near == (true, 0) && over == (false, 0) && back == (true, 0),
+                "Parallel flips at the centreline, never at the first shoulder");
+            Check(DesignValue.ParallelGap(0, width, true, false) == (true, 0) &&
+                DesignValue.ParallelGap(.001, width, false, true) == (false, 0),
+                "The parallel grip keeps its side at the centreline");
+            Check(DesignValue.ParallelGap(-width - 3.73, width, true, false) == (false, 3.73) &&
+                DesignValue.ParallelGap(width + 3.73, width, false, true) == (true, 3.5) &&
+                DesignValue.ParallelGap(-width - 4, width, false, true) == (false, 4),
+                "Parallel measures and snaps the edge gap independently of direction and road width");
+        }
+
+        internal static void Run()
+        {
+            CheckParallelGap();
+            CheckConnectorChoices();
+            CheckArrows();
+            CheckAutomaticForks();
+            CheckTrafficSide();
+            CheckStockLandings();
+            CheckBalance();
+            var a = Highway(1, -350, 0, default);
+            var b = Highway(2, 200, 60, new float3(200, 0, 64.1f));
+            var s = new ConnectSession();
+            s.Pick(a);
+            int revision = s.Revision;
+            var trial = s.Candidate(b);
+            Check(Joins(trial) && trial.LaneB == 1 && s.B == null && s.Path == null && s.Revision == revision,
+                "Aiming at B draws a temporary guide without committing a pick");
+            trial.Edit("bend+");
+            Check(s.Bend == 0 && s.A == a && s.Revision == revision && s.Error == "",
+                "An edited hover path does not affect the active selection");
+            Check(ConnectSolver.TrySolve(new LanePose(0, 0, 0, 1, 0), new LanePose(175, -25, 1, 1, 0),
+                out var ramp), "Narrow ramp centreline");
+            trial.Edit("mid+", ramp);
+            Check(Near(trial.Path.At(trial.Path.Length * .5).Z, DesignValue.Step(ramp.At(ramp.Length / 2).Z, true, trial.ElevationStep)),
+                "Midpoint control follows the displayed route length");
+            Check(s.UsesStart(a) && !s.UsesStart(b), "Suppress a second hover target on the pick at A");
+            s.Pick(a);
+            Check(s.A == a && s.LaneA == 2 && s.B == null && s.Path == null && s.Error.Length > 0,
+                "Same-edge B leaves A selected");
+            var opposite = Highway(3, 200, 60, new float3(200, 0, 60), reverse: true);
+            s.Edit("curve");
+            s.Pick(opposite);
+            Check(s.A == a && s.B == opposite && s.Path != null && !s.Path.IsLoop && Joins(s),
+                "Curve makes a single U-bend between opposing picks");
+            s.Edit("straight");
+            Check(s.Straight && s.Path != null && s.Path.Pieces.Count == 1 && s.Path.Crossing == null,
+                "Straight joins opposing picks directly");
+            s.Edit("loop");
+            Check(s.A == a && s.B == opposite && s.Path?.Crossing != null && s.Over && Joins(s),
+                "Switching to a crossing loop keeps both picks");
+            s.StepBack();
+            s.Edit("curve");
+            s.Pick(b);
+            Check(s.LaneA == 2 && s.LaneB == 1 && Joins(s) && Near(s.Path.Length, 215.6673927075543),
+                "first-connect preview after invalid picks");
+            double length = s.Path.Length;
+            s.Edit("a+");
+            Check(s.A == a && s.B == b && s.LaneA == 3 && s.LaneB == 1 && Joins(s)
+                && s.Path.Length > length && Near(s.Path.At(0).Y, 4.1), "A changes 2 to 3 without repicking");
+            s.Edit("b+");
+            Check(s.A == a && s.B == b && s.LaneA == 3 && s.LaneB == 2 && Joins(s)
+                && Near(s.Path.Length, length) && Near(s.Path.At(s.Path.Length).Y, -60),
+                "B changes 1 to 2 without repicking");
+            s.Edit("a+");
+            Check(s.LaneA == 3 && Joins(s), "Lane index stays in range");
+
+            s.Edit("straight");
+            Check(s.Straight && s.Path.Pieces.Count == 1 && Near(s.Path.Length, Math.Sqrt(200 * 200 + 64.1 * 64.1)),
+                "Straight follows the chord");
+            s.Edit("curve");
+            var mid = s.Path.At(s.Path.Length / 2);
+            s.Edit("bend+");
+            Check(!s.Straight && s.Bend == 2 && Joins(s) && s.Path.At(s.Path.Length / 2).Y > mid.Y + 1,
+                "Bend moves the middle and preserves G2 joins");
+            s.Edit("grade+");
+            Check(s.Grade == 0.5 && s.Path.EntryGrade == 0 && s.Path.ExitGrade == 0 &&
+                Near(s.Path.GradeAt(.25 * s.Path.Length), .5) && Near(s.Path.GradeAt(.75 * s.Path.Length), -.5) && Joins(s),
+                "Grade changes in percent with both endpoint heights intact");
+            double height = s.Path.At(s.Path.Length / 2).Z;
+            s.Edit("mid+");
+            Check(Near(s.Path.At(s.Path.Length / 2).Z, DesignValue.Step(height, true, s.ElevationStep)) && Joins(s),
+                "Midpoint follows the elevation step without moving either endpoint");
+            var grade = s.Grade;
+            Check(s.StepBack() && s.A == a && s.B == null && s.LaneA == 3 && s.LaneB == 0 &&
+                s.Path == null && s.Grade == grade && s.Bend == 2 && s.Error == "", "Back keeps A, bend and grade");
+            s.Pick(b);
+            s.Edit("b+");
+            Check(Joins(s) && Near(s.Path.At(s.Path.Length / 2).Z, DesignValue.Step(height, true, s.ElevationStep)), "Re-pick restores the adjusted curve");
+            s.Edit("defaults");
+            Check(s.A == a && s.B == b && s.LaneA == 3 && s.LaneB == 2
+                && !s.Straight && s.Bend == 0 && s.Grade == 0 && Joins(s), "Defaults preserve both picks");
+            s.Edit("reset");
+            Check(s.A == null && s.B == null && s.LaneA == 0 && s.LaneB == 0
+                && s.Path == null && s.Error.Length == 0, "Cancel clears both roads and the preview");
+
+            s.Pick(a);
+            s.Pick(Highway(4, 200, 0, new float3(200, 0, 0)));
+            s.Edit("straight");
+            Check(s.LaneA == 2 && s.LaneB == 2 && Joins(s) && Near(s.Path.Length, 200),
+                "first-straight preview after cancellation");
+
+            s.Edit("reset");
+            s.Edit("loop");
+            s.Edit("radius-5");
+            s.Edit("radius-");
+            s.Pick(Highway(5, -345, 70, new float3(5, 0, 70)));
+            var start = new float3(-36.05f, 0, 29);
+            var direction = new float3(0, 0, 100);
+            var turn = new Bezier4x3(start, start + direction, start + 2 * direction, start + 3 * direction);
+            var edge = new Entity { Index = 6, Version = 1 };
+            if (!HighwayLanes.TryFromCurves(edge, start, true, true,
+                new[] { new Piece(turn, new float2(0, 1)) }, out var destination, out string error))
+                throw new InvalidOperationException(error);
+            var loopGuide = s.Candidate(destination);
+            Check(loopGuide.B == destination && loopGuide.LaneB == 1 && loopGuide.Path == null &&
+                loopGuide.Error == "" && s.B == null, "Loop guide waits for actual join angles without changing A");
+            s.Pick(destination);
+            Check(s.Loop && s.Radius == 45 && Joins(s) && s.Path.Crossing != null &&
+                Near(s.Path.Crossing.SecondLevel - s.Path.Crossing.FirstLevel, 8.75), "A loop crosses over itself at fixed picks");
+            var before = s.Path.At(s.Path.Crossing.First);
+            s.Edit("under");
+            var after = s.Path.At(s.Path.Crossing.First);
+            Check(Joins(s) && Near(before.X, after.X) && Near(before.Y, after.Y) &&
+                Near(s.Path.Crossing.FirstLevel - s.Path.Crossing.SecondLevel, 8.75), "Swapping levels keeps the plan");
+            s.Edit("set-clearance:14.25");
+            s.Edit("set-rise:1.25");
+            Check(s.ByHeight && Near(s.Rise, 1.25) && Near(s.Path.Crossing.SecondLevel, 1.25) &&
+                Near(s.Path.Crossing.FirstLevel, 15.5), "Underpass rise is relative to B");
+            s.ElevationStep = 1.25;
+            s.Edit("clearance+");
+            Check(Near(s.Clearance, 15) && Near(s.Path.Crossing.FirstLevel, 16.25), "Clearance snaps to the active elevation step");
+            s.Edit("clearance-");
+            Check(Near(s.Clearance, 13.75), "Clearance steps back on the same grid");
+            s.Edit("set-grade:2.5");
+            Check(!s.ByHeight && Near(s.Path.ExitGrade, 0) && Near(s.Path.Crossing.LowerGrade, 2.5),
+                "Under holds the chosen grade and eases into B");
+            s.Edit("over");
+            Check(s.Over && Near(s.Path.EntryGrade, 0) && Near(s.Path.Crossing.LowerGrade, 2.5),
+                "Over eases out of A to the chosen grade");
+            s.Edit("left");
+            Check(!s.Right && Joins(s) && !s.Path.Crossing.Right, "Left loop still crosses");
+            s.Edit("right");
+            s.Edit("radius+5");
+            s.Edit("radius+");
+            Check(s.Radius == 51 && Joins(s), "Turn and radius edits retain both lanes");
+            Check(s.StepBack() && s.StepBack() && !s.StepBack() && s.A == null && s.B == null &&
+                s.Loop && s.Radius == 51 && s.MinimumRadius == 0, "Back clears one pick at a time before closing");
+            s.Edit("reset");
+            Check(!s.Loop && !s.Straight && s.Radius == 51, "Reset restores the G2 tool");
+            s.Pick(a);
+            s.Pick(opposite);
+            Check(!s.Loop && Joins(s) && s.Path.Crossing == null, "Default to a simple opposing bend");
+            s.Edit("loop");
+            Check(s.Loop && Joins(s) && s.AutoRadius && s.Path.Crossing != null,
+                "Loop remains available for opposing picks");
+            s.FitLoop(new LanePose(0, 0, 0, 1, 0), new LanePose(-312, 312, 0, 0, -1), 0, 0);
+            Check(s.Path?.Crossing != null && s.AutoRadius && s.Radius < 150 && s.Path.Length > 800,
+                "Large loop automatically fits approaches without a 385 m minimum");
+            // Replay the two perpendicular approaches with the additional
+            // Draw destination already present on the Plains practice map.
+            var approach = new LanePose(360, 100, 0, -1, 0);
+            var destinationRoad = new LanePose(672, -212, 0, 0, 1);
+            var obstacle = new CrossingCurve(new NativePoint(100, -470, 0), new NativePoint(129, -470, 0),
+                new NativePoint(159, -470, 0), new NativePoint(189, -470, 0));
+            double FitNearDraw()
+            {
+                NativeFit fit = null;
+                s.FitLoop(approach, destinationRoad, 145, 142, halfWidth: 4,
+                    accept: c => NativeFit.TryFit(c, out fit, 5) || NativeFit.TryFit(c, out fit, 3));
+                double nearest = double.PositiveInfinity;
+                foreach (var c in fit.Segments)
+                    nearest = Math.Min(nearest, new CrossingCurve(c.A, c.B, c.C, c.D).Separation(obstacle));
+                return nearest;
+            }
+            double nearest = FitNearDraw();
+            double chosen = s.Radius;
+            int sequence = s.Revision;
+            Check(s.AutoRadius && chosen == LoopSolver.SuggestRadius(Math.Sqrt(2 * 312 * 312), 8) &&
+                FitNearDraw() == nearest && chosen == s.Radius && sequence == s.Revision,
+                "An extra approach has no effect on the calculated radius or picks");
+            s.Edit("slide");
+            s.FitLoop(new LanePose(0, 0, 0, 1, 0), new LanePose(60, 0, 0, 1, 0), 35, 200);
+            Check(s.Path?.Crossing != null && Near(s.ShiftA, 35) && Near(s.ShiftB, 62.5) &&
+                Near(s.Path.At(0).X, -35) && Near(s.Path.At(s.Path.Length).X, 122.5), "Use only available parallel straights");
+            var firstPick = s.A;
+            var lastPick = s.B;
+            double slideRadius = s.Radius;
+            Check(s.UseOriginalPicks() && s.HoldingPicks && s.Slide && !s.UseOriginalPicks(),
+                "A rejected slide gives the original picks a single retry");
+            s.FitLoop(new LanePose(0, 0, 0, 1, 0), new LanePose(60, 0, 0, 1, 0), 35, 200);
+            Check(s.A == firstPick && s.B == lastPick && s.ShiftA == 0 && s.ShiftB == 0 &&
+                s.Radius == slideRadius && s.Path?.Crossing != null, "Retry retains radius, both selections and direction");
+            var fixedCentre = LoopSolver.ArcCentre(s.Path);
+            s.MoveCentre(fixedCentre.X + 1, fixedCentre.Y);
+            Check(s.HoldingPicks && s.ShiftA == 0 && s.ShiftB == 0, "Centre drag keeps the working contacts");
+            s.Edit("fixed");
+            var from = s.A.Pose(s.LaneA);
+            var to = s.B.Pose(s.LaneB);
+            double preferred = LoopSolver.SuggestRadius(Math.Sqrt(Math.Pow(from.X - to.X, 2) + Math.Pow(from.Y - to.Y, 2)), 8);
+            s.FitLoop(from, to, 0, 0, halfWidth: 4, accept: candidate => false);
+            Check(s.Path != null && s.Radius == preferred && s.AutoRadius && s.MinimumRadius > 4,
+                "An unbuildable layout still shows the chosen design without trying other radii");
+            s.SetRadius(57.5);
+            s.FitLoop(from, to, 0, 0, halfWidth: 4);
+            Check(s.Path?.Crossing != null && !s.AutoRadius && Near(s.Radius, 57.5) && Joins(s),
+                "Manual radius retains both picks");
+            var one = new LanePose(0, 0, 0, 0, 1);
+            var two = new LanePose(130, 96, 0, 1, 0);
+            var arms = new ConnectSession(fitAtContacts: true);
+            arms.Edit("loop");
+            arms.Pick(a);
+            arms.Pick(opposite);
+            void Twin() => arms.FitLoop(new LanePose(0, 0, 0, 1, 0),
+                new LanePose(280, 0, 0, 1, 0), 120, 120, halfWidth: 4);
+            Twin();
+            double ar = arms.Path.Crossing.BendRadius(true), br = arms.Path.Crossing.BendRadius(false);
+            Check(ar > 0 && br > 0, "Expected two outside bends");
+            arms.Edit("approachA+");
+            Twin();
+            double ar1 = arms.Path.Crossing.BendRadius(true);
+            Check(ar1 > ar && Near(arms.Path.Crossing.BendRadius(false), br), "Independent entry bend step");
+            arms.Edit("set-approachB:72.25");
+            Twin();
+            Check(Near(arms.Path.Crossing.BendRadius(true), ar1) && Near(arms.Path.Crossing.BendRadius(false), 72.25),
+                "Independent exit radius");
+            arms.Edit("under");
+            Twin();
+            Check(arms.Path.Crossing.BendEdited(true) && arms.Path.Crossing.BendEdited(false), "Preserve bends on deck swap");
+            Check(LoopSolver.TryBendCentre(arms.Path, false, out var centerB, out _), "Missing B grip");
+            arms.MoveCentre(centerB.X - 8, centerB.Y, false);
+            Twin();
+            Check(LoopSolver.TryBendCentre(arms.Path, false, out var shiftedB, out _) &&
+                Math.Abs(shiftedB.X - centerB.X + 8) < .001, "Move the B grip");
+            arms.Edit("approachBAuto");
+            Twin();
+            Check(!arms.Path.Crossing.BendEdited(false) && Near(arms.Path.Crossing.BendRadius(false), br) &&
+                Near(arms.Path.Crossing.BendRadius(true), ar1), "Return only B to auto");
+            arms.Edit("centreAuto");
+            Twin();
+            Check(!arms.CentreMoved && !arms.Path.Crossing.BendEdited(true), "Recenter both bends");
+            var limited = new ConnectSession(fitAtContacts: true) { AutoGradeLimit = 4.5 };
+            limited.Edit("loop");
+            limited.Pick(a);
+            limited.Pick(opposite);
+            limited.Edit("set-clearance:8.75");
+            void Graded() => limited.FitLoop(new LanePose(355, -245, 460, 1, 0),
+                new LanePose(355, -91, 460, -1, 0), 80, 80, halfWidth: 4);
+            Graded();
+            double peak = 0;
+            for (int k = 0; k <= limited.Path.Length; ++k) peak = Math.Max(peak, Math.Abs(limited.Path.GradeAt(k)));
+            Check(peak > 4 && peak <= 4.5 && limited.AutoRadius && limited.ShiftA == 0 && limited.ShiftB == 0,
+                "Leave both endpoints fixed when automatic placement can satisfy a grade limit");
+            var firstLoop = limited.Path;
+            CheckProjection(firstLoop);
+            limited.Edit("set-grade:9");
+            Graded();
+            Check(Near(limited.Grade,9), "An explicit steep grade stays visible until the user requests a refit");
+            limited.Edit("set-radius:61");
+            Graded();
+            limited.Edit("fitGrade");
+            Graded();
+            Check(Near(firstLoop.Length, limited.Path.Length) && limited.AutoRadius && limited.A == a && limited.B == opposite &&
+                Near(limited.Grade,0) && Near(limited.Clearance,8.75), "Fit to grade resets the bends and grade without losing the picks");
+            var deferred = new ConnectSession(fitAtContacts: true);
+            deferred.Edit("loop");
+            deferred.Edit("set-radius:0.1");
+            deferred.Pick(a);
+            deferred.Pick(opposite);
+            Check(deferred.Path == null && deferred.Radius == .1, "No provisional radius before contact alignment");
+            // Two free ends from the loaded Plains test city. Changing
+            // vertical clearance used to shift this crossing in plan, even
+            // though the displayed automatic radius remained at 53 m.
+            var angled = new ConnectSession(fitAtContacts: true);
+            angled.Pick(a);
+            angled.Pick(opposite);
+            angled.SetAnarchy(true);
+            angled.Edit("loop");
+            void FitAngled() => angled.FitLoop(new LanePose(3590, 2809.99951171875, 460.132, 1, 0),
+                new LanePose(3610, 2741.999267578125, 460.132, 1, 0), 90, 90, halfWidth: 6,
+                accept: c => NativeFit.TryFit(c, out _, 7.5) || NativeFit.TryFit(c, out _, 3));
+            FitAngled();
+            var reference = angled.Path;
+            var at = reference.At(reference.Crossing.First);
+            double fixedLimit = LoopSolver.RadiusFloor(6, reference.Crossing.CrossingAngle, angled.Spiral * .01, angled.Eased);
+            Check(Near(fixedLimit, 7.01), "Balanced approach fits the full deck at the 7.01 m rim");
+            foreach (var change in new[] { "under", "set-clearance:7.5", "set-clearance:8.25", "set-clearance:8.75",
+                "set-clearance:10", "set-clearance:8", "set-clearance:14", "set-clearance:16",
+                "set-clearance:12", "set-rise:4", "over", "set-grade:0" })
+            {
+                angled.Edit(change);
+                FitAngled();
+                var curve = angled.Path;
+                Check(curve?.Crossing != null && Near(curve.Crossing.SecondLevel - curve.Crossing.FirstLevel,
+                    angled.Over ? angled.Clearance : -angled.Clearance), "Both deck levels after " + change);
+                Check(angled.AutoRadius && curve?.Crossing != null && angled.Radius == 53 &&
+                    Near(angled.MinimumRadius, fixedLimit) && Near(reference.Length, curve.Length) &&
+                    Near(at.X, curve.At(curve.Crossing.First).X) && Near(at.Y, curve.At(curve.Crossing.First).Y) &&
+                    Near(curve.Crossing.Clearance, angled.Clearance),
+                    $"Keep the crossing fixed while editing {change} (radius {angled.Radius}, min {angled.MinimumRadius}, lengths {reference.Length} and {curve?.Length}, " +
+                    $"crossing {at.X}, {at.Y} and {curve?.At(curve.Crossing.First).X}, {curve?.At(curve.Crossing.First).Y}, clearance {curve?.Crossing?.Clearance}/{angled.Clearance})");
+            }
+            foreach (var change in new[] { "set-grade:9", "set-grade:0", "approachA+", "approachB+", "centreAuto" })
+            {
+                angled.Edit(change);
+                FitAngled();
+                var crossing = angled.Path?.Crossing;
+                Check(crossing != null &&
+                    Near(crossing.BendRadius(true), change == "approachA+" || change == "approachB+" ? 41 : 40) &&
+                    Near(crossing.BendRadius(false), change == "approachB+" ? 41 : 40) &&
+                    Near(angled.Grade, change == "set-grade:9" ? 9 : 0),
+                    "Independent bend edits on saved approach " + change);
+            }
+            NearbyLoops(a, opposite);
+            // Fixed ends 27.76 m apart on a 14 m road. Previously all
+            // shortlisted curves had an extra crossing, yet specifying
+            // the other turn by hand worked. Check both mirror images.
+            foreach (int sign in new[] { -1, 1 })
+            {
+                var close = new ConnectSession(fitAtContacts: true);
+                close.Pick(a);
+                close.Pick(opposite);
+                close.Edit("loop");
+                close.Edit("g3");
+                double entry = sign * -1.96185688703043, exit = sign * 1.72414655287304;
+                var p = new LanePose(0, 0, 0, Math.Cos(entry), Math.Sin(entry));
+                var q = new LanePose(-14.6601163757314, sign * -23.5735576150816, 5.30898305369028,
+                    Math.Cos(exit), Math.Sin(exit));
+                bool FitClose()
+                {
+                    ConnectPath accepted = null;
+                    bool Accept(ConnectPath test)
+                    {
+                        if (accepted != null) throw new InvalidOperationException("Replaced an accepted loop.");
+                        if (!NativeFit.TryFit(test, out _, 3) && !NativeFit.TryTightLoop(test, out _)) return false;
+                        accepted = test;
+                        return true;
+                    }
+                    close.FitLoop(p, q, 0, 0, halfWidth: 7, accept: Accept);
+                    return accepted != null && ReferenceEquals(close.Path, accepted) &&
+                        Matches(p, accepted.At(0)) && Matches(q, accepted.At(accepted.Length));
+                }
+                double expected = LoopSolver.SuggestRadius(Math.Sqrt(q.X * q.X + q.Y * q.Y), 14);
+                Check(FitClose() && close.AutoRadius && close.Radius == expected
+                    && close.ShiftA == 0 && close.ShiftB == 0, "Automatic loop between close ends, mirror " + sign);
+                var crossing = close.Path.Crossing;
+                var centre = close.Path.At(crossing.First);
+                close.Edit("set-radius:0");
+                Check(FitClose() && close.Radius == close.MinimumRadius && close.Right == crossing.Right &&
+                    Near(centre.X, close.Path.At(close.Path.Crossing.First).X) &&
+                    Near(centre.Y, close.Path.At(close.Path.Crossing.First).Y),
+                    "Close ends keep the crossing at the radius limit, mirror " + sign);
+                int atLimit = close.Revision;
+                close.Edit("radius-");
+                Check(close.Path != null && close.Revision == atLimit, "Repeated decrease keeps the close loop, mirror " + sign);
+            }
+            foreach (double half in new double[] { 3, 4, 8, 12 })
+            {
+                s.Edit("autoRadius");
+                s.FitLoop(one, two, 0, 0, halfWidth: half);
+                double limit = s.MinimumRadius;
+                deferred.FitLoop(one, two, 0, 0, halfWidth: half);
+                Check(deferred.Radius == limit && deferred.MinimumRadius == limit &&
+                    deferred.Path.Pieces.Count == 5, "Changing width at the floor keeps the same crossing");
+                deferred.Edit("set-radius:0.01");
+                Check(deferred.Path != null && deferred.Radius == limit, "Repeated drag below limit keeps the preview");
+                s.Edit("set-radius:0.01");
+                s.FitLoop(one, two, 0, 0, halfWidth: half);
+                Check(s.Path?.Crossing != null && Near(s.Radius, limit) && s.MinimumRadius == limit &&
+                    limit > half && s.Path.Pieces.Count == 5, "Minimum radius and straight approaches at width " + half * 2);
+                int stopped = s.Revision;
+                s.Edit("radius-");
+                Check(s.Revision == stopped && s.Radius == limit && s.Path != null, "Decreasing at the limit leaves the preview in place");
+            }
+            s.SetAnarchy(true);
+            s.Edit("set-clearance:0.5");
+            Check(!s.TryWiderBranch(), "Anarchy keeps a tangent at free ends");
+            Check(s.A == a && s.B == opposite && s.Angle == 0 && s.Path?.Crossing != null && s.Clearance == .5,
+                "Anarchy supports low crossings and a tangent join");
+            s.Edit("set-angle:0");
+            s.Edit("angle+");
+            Check(s.Angle == .5 && !s.TryWiderBranch(), "A tangent join is editable");
+            s.Edit("angleAuto");
+            s.SetAnarchy(false);
+            Check(s.Angle == 6 && s.Path == null && s.A == a && s.B == opposite, "Normal clearance returns without losing the picks");
+            s.Edit("set-clearance:12");
+            Check(s.TryWiderBranch() && s.Angle == 8 && s.TryWiderBranch() && s.Angle == 10 &&
+                !s.TryWiderBranch() && s.A == a && s.B == opposite && !s.JoinAngle.HasValue,
+                "Automatic loop retries are bounded and retain both picks");
+            s.Edit("set-angle:6");
+            Check(!s.TryWiderBranch() && s.Angle == 6, "A manual fork angle stays fixed after a rejection");
+            s.Edit("angleAuto");
+            Check(s.Angle == 6, "Returning to automatic angles starts with a shallow fork");
+            s.SetRadius(401.25);
+            Check(!s.AutoRadius && Near(s.Radius, 401.25), "Manual radius accepts fractions above 150 m");
+            s.Reset();
+            s.Pick(a);
+            s.Pick(b);
+            s.Edit("set-grade:2.13");
+            s.Edit("grade+");
+            Check(s.Grade == 2.5, "Increase snaps to next half percent");
+            s.Edit("set-grade:-2,13");
+            s.Edit("grade-");
+            Check(s.Grade == -2.5, "Decrease snaps to negative half percent");
+            s.Edit("set-rise:3.25");
+            s.Edit("set-bend:-11.45");
+            Check(s.ByHeight && Near(s.Path.At(s.Path.Length * .5).Z, 3.25) && Joins(s),
+                "Entered rise stays fixed through a change of length");
+            double held = s.Grade;
+            s.Edit("byGrade");
+            s.Edit("set-grade:NaN");
+            s.Edit("set-grade:Infinity");
+            s.Edit("set-grade:1,2.3");
+            Check(!s.ByHeight && Near(s.Grade, held) && Near(s.Path.At(s.Path.Length * .5).Z, 3.25),
+                "Changing units preserves the shape and rejects malformed input");
+        }
+    }
+}

@@ -1,0 +1,74 @@
+{
+  "geometryVersion": 4,
+  "preset": 3,
+  "tool": "connect",
+  "sel": 3,
+  "roads": [
+    {
+      "id": 2,
+      "type": "road",
+      "points": [
+        {
+          "x": 104,
+          "y": -500
+        },
+        {
+          "x": 104,
+          "y": 100
+        },
+        {
+          "x": 104,
+          "y": 440
+        }
+      ],
+      "lanes": 2,
+      "two": true,
+      "k": 0,
+      "z": -6,
+      "grade": 0
+    },
+    {
+      "id": 1,
+      "type": "road",
+      "points": [
+        {
+          "x": -710,
+          "y": 72
+        },
+        {
+          "x": -115,
+          "y": 72
+        },
+        {
+          "x": 520,
+          "y": 72
+        }
+      ],
+      "lanes": 3,
+      "two": true,
+      "k": 0,
+      "z": 0,
+      "grade": 0
+    },
+    {
+      "id": 3,
+      "type": "connect",
+      "a": 1,
+      "b": 2,
+      "ta": 0.5813008130081389,
+      "tb": 0.509574468085113,
+      "laneA": 2,
+      "laneB": 1,
+      "loopSide": -1,
+      "transition": 26,
+      "comb": true,
+      "shape": "loop",
+      "radius": 53,
+      "bend": 0,
+      "k": 0,
+      "grade": 1,
+      "lanes": 1
+    }
+  ],
+  "next": 4
+}

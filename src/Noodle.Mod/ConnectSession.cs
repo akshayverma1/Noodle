@@ -1,0 +1,625 @@
+using System;
+using Noodle.Core;
+
+namespace Noodle.Mod
+{
+    // Only the two cross-sections and the user's choices live here. Changing a
+    // lane never raycasts again, even on the far half of a split edge.
+    internal sealed class ConnectSession
+    {
+        // In the game only the actual contact points include lane offsets and
+        // width. Headless callers may use the picked poses directly instead.
+        private readonly bool fitAtContacts;
+        private LoopCrossing alignment;
+        private (bool? bend, (double x, double y)? centre, double? radius)? pendingLoop;
+        internal bool CentreMoved => alignment?.Repositioned == true;
+        internal void MoveCentre(double x, double y, bool? bend = null)
+        {
+            if (!Loop || alignment == null || B == null) return;
+            pendingLoop = (bend, (x, y), null);
+            Refit(keepContacts: true);
+        }
+        private void SetApproach(bool first, double? radius)
+        {
+            if (!Loop || alignment == null || B == null || alignment.BendRadius(first) == 0) return;
+            pendingLoop = (first, null, radius);
+            Refit(keepContacts: true);
+        }
+        internal ConnectSession(bool fitAtContacts = false) => this.fitAtContacts = fitAtContacts;
+        internal HighwayLanes A { get; private set; }
+        internal HighwayLanes B { get; private set; }
+        internal int LaneA { get; private set; }
+        internal int LaneB { get; private set; }
+        // Manual choices belong to the current city. An explicit cross-family
+        // choice only overrides this draft. Merely hovering B never writes to
+        // either preference, even when the candidate is a different family.
+        private int highwayChoice, streetChoice, pendingChoice, draftChoice;
+        internal bool HasConnectorChoices => highwayChoice != 0 || streetChoice != 0;
+
+        internal void ChooseConnector(HighwayCatalog.Entry choice, HighwayCatalog.Entry a, HighwayCatalog.Entry b)
+        {
+            int index = choice?.Index ?? 0;
+            if (a?.Rail == true)
+            {
+                if (choice == null || choice.Track == a.Track && choice.Lanes == a.Lanes && choice.Back == a.Back)
+                    draftChoice = index;
+                return;
+            }
+            if (choice?.Rail == true) return;
+            pendingChoice = index;
+            draftChoice = a == null ? 0 : index;
+            if (a == null && choice == null) { highwayChoice = streetChoice = 0; return; }
+            if (a != null && (b != null && b.Highway != a.Highway || choice != null && choice.Highway != a.Highway))
+                return;
+            if ((a ?? choice).Highway) highwayChoice = index;
+            else streetChoice = index;
+        }
+
+        internal int ConnectorChoice(HighwayCatalog.Entry a, HighwayCatalog.Entry b)
+        {
+            if (a == null) return pendingChoice;
+            if (a.Rail || b?.Rail == true) return a.Rail ? draftChoice : 0;
+            if (draftChoice != 0) return draftChoice;
+            if (b != null && b.Highway != a.Highway) return 0;
+            return a.Highway ? highwayChoice : streetChoice;
+        }
+
+        internal bool Straight { get; private set; }
+        internal bool Loop { get; private set; }
+        internal bool Right { get; private set; } = true;
+        internal double Radius { get; private set; } = 51;
+        internal double MinimumRadius { get; private set; }
+        internal bool AutoRadius { get; private set; } = true;
+        internal double AutoGradeLimit = double.PositiveInfinity;
+        internal bool Anarchy { get; private set; }
+        // A right or left contact can be tangent, including a lane drop or
+        // gain. Keep its side separate from the angle, even at zero.
+        internal double? JoinAngle { get; private set; }
+        private int branchRetries;
+        // A kept lane still carries through traffic. Give its branch the
+        // same space as a normal fork even if Anarchy permits an overlap.
+        // A lane drop or gain can continue straight along the selected lane.
+        // Classify the two ends independently, including partial Balance.
+        internal bool KeepA => A?.Transition?.Continuous == true || A?.Along == true && A.Transition == null && ChangeA == 0;
+        internal bool KeepB => B?.Transition?.Continuous == true || B?.Along == true && B.Transition == null && ChangeB == 0;
+        internal bool UseStockForkA => !Anarchy || KeepA;
+        internal bool UseStockForkB => !Anarchy || KeepB;
+        private double StockAngle => 6 + 2 * branchRetries;
+        internal double AngleA => JoinAngle ?? (UseStockForkA ? StockAngle : 0);
+        internal double AngleB => JoinAngle ?? (UseStockForkB ? StockAngle : 0);
+        internal double Angle => Math.Max(AngleA, AngleB);
+        // An automatic fork can widen after a native shape rejection.
+        // Never move a manual angle or a player's repositioned loop.
+        internal bool CanWidenBranch => Loop && A != null && B != null && !JoinAngle.HasValue &&
+            (UseStockForkA || UseStockForkB) && !CentreMoved && branchRetries < 2;
+        internal bool TryWiderBranch()
+        {
+            if (!CanWidenBranch) return false;
+            ++branchRetries;
+            alignment = null;
+            Path = null;
+            ++Revision;
+            return true;
+        }
+        internal double MinClearance => Anarchy ? .01 : DeckHeight;
+        internal void SetAnarchy(bool enabled)
+        {
+            if (Anarchy == enabled) return;
+            Anarchy = enabled;
+            Refit();
+        }
+        private bool explicitSide, explicitShape, explicitGrade;
+        internal double ShiftA { get; private set; }
+        internal double ShiftB { get; private set; }
+        internal double RoomA { get; private set; }
+        internal double RoomB { get; private set; }
+        internal double SlideSpan { get; private set; }
+        internal double SlideTarget => Clearance * 18;
+        internal bool Over { get; private set; } = true;
+        internal double ElevationStep = 10;
+        // A collision-free crossing can still be solid embankment. CS2
+        // selects an elevated composition at twice m_ElevationLimit.
+        // Use the smallest supported increment for the initial height,
+        // independently of the player's current +/- step.
+        internal const double ElevationGrid = 1.25;
+        internal const double StockDeckHeight = 8;
+        internal double DeckHeight { get; private set; } = StockDeckHeight;
+        internal static double OnGrid(double height) => Math.Ceiling(height / ElevationGrid) * ElevationGrid;
+        internal static double DefaultClearance => OnGrid(StockDeckHeight);
+        private bool explicitClearance;
+        internal double Clearance { get; private set; } = DefaultClearance;
+        internal void MatchDeck(double elevationLimit, double crossingEnvelope)
+        {
+            double height = Math.Max(elevationLimit * 2, crossingEnvelope);
+            DeckHeight = height > 0 && height < double.PositiveInfinity ? height : StockDeckHeight;
+            if (!explicitClearance) Clearance = OnGrid(DeckHeight);
+        }
+        internal bool Slide { get; private set; }
+        internal bool HoldingPicks { get; private set; }
+        internal bool UseOriginalPicks()
+        {
+            if (!Loop || !Slide || HoldingPicks || (ShiftA == 0 && ShiftB == 0)) return false;
+            // Allow Slide is permission to shorten the roads, never a
+            // prerequisite. Only one fallback and always the same radius.
+            HoldingPicks = true;
+            alignment = null;
+            ShiftA = ShiftB = 0;
+            Path = null;
+            ++Revision;
+            return true;
+        }
+        internal bool Eased { get; private set; }
+        internal int Spiral { get; private set; } = 39;
+        internal int Transition { get; private set; } = 26;
+        internal int Revision { get; private set; }
+        internal double Bend { get; private set; }
+        internal double Grade { get; private set; }
+        internal bool ByHeight { get; private set; }
+        internal double Rise { get; private set; }
+        internal int ChangeA { get; private set; }
+        internal int ChangeB { get; private set; }
+        internal int AfterA { get; private set; }
+        internal int AfterB { get; private set; }
+        internal int BalanceCount { get; private set; }
+        internal bool AutomaticBalance { get; private set; } = true;
+        internal bool AlignA { get; private set; } = true;
+        internal bool AlignB { get; private set; } = true;
+        internal ConnectPath Path { get; private set; }
+        internal string Error { get; private set; } = "";
+
+        internal void ApplySettings(bool eased, double? angle, int transition, int spiral)
+        {
+            if (Eased == eased && JoinAngle == angle && Transition == transition && Spiral == spiral) return;
+            Eased = eased;
+            JoinAngle = angle;
+            Transition = transition;
+            Spiral = spiral;
+            Refit();
+        }
+
+        internal void Reset(string message = "")
+        {
+            ++Revision;
+            A = B = null;
+            draftChoice = 0;
+            LaneA = LaneB = 0;
+            Path = null;
+            Error = message;
+            AutomaticBalance = true;
+            Loop = Straight = false;
+            alignment = null;
+            pendingLoop = null;
+            Right = Over = AlignA = AlignB = true;
+            explicitClearance = false;
+            DeckHeight = StockDeckHeight;
+            Clearance = DefaultClearance;
+            Radius = 51;
+            MinimumRadius = 0;
+            AutoRadius = true;
+            JoinAngle = null;
+            branchRetries = 0;
+            ByHeight = explicitShape = explicitSide = explicitGrade = false;
+            Rise = 0;
+            ClearLaneChanges();
+            ShiftA = ShiftB = RoomA = RoomB = SlideSpan = 0;
+            HoldingPicks = Slide = Eased = false;
+            Spiral = 39;
+            Transition = 26;
+            Grade = Bend = 0;
+        }
+
+        internal void RemapChoices(Func<int, int> remap)
+        {
+            highwayChoice = remap(highwayChoice);
+            streetChoice = remap(streetChoice);
+            pendingChoice = remap(pendingChoice);
+            draftChoice = remap(draftChoice);
+            AfterA = remap(AfterA);
+            AfterB = remap(AfterB);
+        }
+
+        internal void Pick(HighwayLanes road)
+        {
+            if (A == null)
+            {
+                A = road;
+                LaneA = road.NearestLane;
+                Error = "";
+            }
+            else if (B == null && SelectDestination(road)) Refit();
+        }
+
+        private static bool Overlaps(HighwayLanes a, HighwayLanes b) =>
+            a != null && b != null && (a.Edge == b.Edge || a.Transition != null &&
+            (b.Edge == a.Transition.Narrow.Id || a.Transition.Node == b.Transition?.Node ||
+             a.Transition.Narrow.Id == b.Transition?.Narrow.Id) || b.Transition?.Narrow.Id == a.Edge);
+
+        internal bool UsesStart(HighwayLanes road) => Overlaps(A, road);
+
+        // A track connection carries the full cross-section. A single
+        // bidirectional track can meet double track, but a one-way end
+        // would leave the return journey disconnected.
+        internal string DestinationError(HighwayLanes road)
+        {
+            if (A == null) return null;
+            if (A.Track != road.Track)
+                return A.Rail ? "Pick an open end of the same track type as A." : "Pick another road to connect to A.";
+            if (A.Rail && (A.Count != road.Count || A.Opposite != road.Opposite))
+                return A.Opposite == 0 ? "A is one-way. Pick a one-way track at B." :
+                    "A carries traffic both ways. Pick a two-way track at B.";
+            if (UsesStart(road))
+                return A.Rail ? "Pick B on a different track section." : "Choose a different road section for B.";
+            return null;
+        }
+
+        private bool SelectDestination(HighwayLanes road)
+        {
+            string error = DestinationError(road);
+            if (error != null) { Error = error; return false; }
+            B = road;
+            LaneB = road.NearestLane;
+            if (BalanceCount > 0) UpdateBalance(BalanceCount);
+            // Picking is independent of solving. A backwards destination
+            // suggests a loop only until the player explicitly chooses a shape.
+            if (!explicitShape) Loop = !CanJoinDirectly(A.Pose(LaneA), road.Pose(LaneB));
+            Error = "";
+            return true;
+        }
+
+        // Only immutable lane snapshots and solved paths are shared. Editing
+        // a candidate B must never change either selection or its revision.
+        internal ConnectSession Candidate(HighwayLanes second)
+        {
+            var trial = (ConnectSession)MemberwiseClone();
+            // RoadPlan.Align fits the loop once using the actual junction
+            // angles and runway. A separate lane-only fit would be discarded
+            // on every mouse move, including its full intersection grid.
+            if (trial.A == null || trial.B != null || !trial.SelectDestination(second)) return trial;
+            if (!trial.Loop) trial.Refit();
+            return trial;
+        }
+
+        // Rewind only the last pick. Shape, grade, radius and A's edited
+        // lane are independent choices, useful again on the next attempt.
+        internal bool StepBack()
+        {
+            if (B != null) { B = null; LaneB = ChangeB = AfterB = 0; AlignB = true; }
+            else if (A != null) { A = null; LaneA = draftChoice = 0; AlignA = true; ClearLaneChanges(); }
+            else return false;
+            Refit();
+            return true;
+        }
+
+        internal void SetRadius(double value, bool automatic = false)
+        {
+            if (!Loop || double.IsNaN(value) || Math.Abs(value) > float.MaxValue) return;
+            value = Math.Max(.01, Math.Max(MinimumRadius, value));
+            if (Radius == value && automatic == AutoRadius) return;
+            Radius = value;
+            AutoRadius = automatic;
+            Refit();
+        }
+
+        internal ConnectPath Profile(ConnectPath path, double flatStart = 0, double flatEnd = 0,
+            Func<LanePose, bool> clearStart = null, Func<LanePose, bool> clearEnd = null,
+            double contactA = 0, double contactB = 0)
+        {
+            double z = path.At(0).Z, end = path.At(path.Length).Z;
+            flatStart = NativeFit.Landing(path, flatStart, false, UseStockForkA ? clearStart : null);
+            flatEnd = NativeFit.Landing(path, flatEnd, true, UseStockForkB ? clearEnd : null);
+            double initial = !explicitGrade && !ByHeight ?
+                VerticalCurve.CrestGrade(z, end, path.Length, flatStart, flatEnd, contactA, contactB) : Grade;
+            var vertical = VerticalCurve.Crest(z, end, path.Length, initial,
+                ByHeight ? z + Rise : (double?)null, out double sustained, flatStart, flatEnd, contactA, contactB);
+            Grade = sustained;
+            Rise = vertical.Height(.5 * path.Length) - z;
+            return path.WithVertical(vertical);
+        }
+
+        private void ClearLaneChanges()
+        {
+            BalanceCount = ChangeA = ChangeB = AfterA = AfterB = 0;
+        }
+
+        // Balance each available mainline independently. Missing variants,
+        // attached roads and a single remaining lane fall back to sharing.
+        internal void SuggestBalance(int lanes, bool canDrop, bool canAdd)
+        {
+            if (!AutomaticBalance) return;
+            int a = lanes > 0 && canDrop && A?.Along == true && A.Count > lanes ? -lanes : 0;
+            int b = lanes > 0 && canAdd && B?.Along == true && B.Count + lanes <= 32 ? lanes : 0;
+            if (a != ChangeA) AfterA = 0;
+            if (b != ChangeB) AfterB = 0;
+            ChangeA = a;
+            ChangeB = b;
+            BalanceCount = a == 0 && b == 0 ? 0 : lanes;
+        }
+
+        // Explicit lane choices take precedence until reset.
+        internal void Balance(int lanes)
+        {
+            AutomaticBalance = false;
+            UpdateBalance(lanes);
+            Refit();
+        }
+
+        private void UpdateBalance(int lanes)
+        {
+            if (lanes <= 0 || A == null || A.Along && A.Count <= lanes ||
+                B != null && B.Along && B.Count + lanes > 32)
+            {
+                ClearLaneChanges();
+                return;
+            }
+            int a = A.Along ? -lanes : 0, b = B != null && B.Along ? lanes : 0;
+            if (ChangeA != a) AfterA = 0;
+            if (ChangeB != b) AfterB = 0;
+            ChangeA = a;
+            ChangeB = b;
+            BalanceCount = lanes;
+        }
+
+        internal void Reposition(HighwayLanes road, bool first)
+        {
+            var prior = first ? A : B;
+            // The map picker follows the connected road and stops at forks.
+            if (prior == null || road == null || road.Track != prior.Track || Overlaps(road, first ? B : A) ||
+                prior.Edge == road.Edge && prior.Transition?.Node == road.Transition?.Node &&
+                prior.Reversed == road.Reversed && (first ? LaneA : LaneB) == road.NearestLane &&
+                Math.Abs(prior.Station - road.Station) < .0005f) return;
+            if (first)
+            {
+                A = road;
+                LaneA = road.NearestLane;
+                if (!A.Along || A.Reversed != prior.Reversed || A.Edge != prior.Edge) ChangeA = AfterA = 0;
+            }
+            else
+            {
+                B = road;
+                LaneB = road.NearestLane;
+                if (!B.Along || B.Reversed != prior.Reversed || B.Edge != prior.Edge) ChangeB = AfterB = 0;
+            }
+            if (BalanceCount > 0) UpdateBalance(BalanceCount);
+            Refit();
+        }
+
+        private static bool CanJoinDirectly(LanePose a, LanePose b)
+        {
+            double x = b.X - a.X, y = b.Y - a.Y;
+            return a.Tx * x + a.Ty * y > 0 && b.Tx * x + b.Ty * y > 0 || ConnectSolver.Opposing(a, b);
+        }
+
+        internal void Edit(string command, ConnectPath display = null)
+        {
+            if (command == "reset") { Reset(); return; }
+            var measured = display ?? Path;
+            if (DesignValue.Read(command, out string field, out double number))
+            {
+                switch (field)
+                {
+                    case "angle" when number >= 0 && number < 90: JoinAngle = number; break;
+                    case "clearance" when Loop: explicitClearance = true; Clearance = Math.Max(MinClearance, number); break;
+                    case "radius" when Loop: SetRadius(number); return;
+                    case "approachA" when Loop: SetApproach(true, number); return;
+                    case "approachB" when Loop: SetApproach(false, number); return;
+                    case "spiral" when Loop: Spiral = DesignValue.Whole(number, 10, 125); break;
+                    case "transition": Transition = DesignValue.Whole(number, 10, 45); break;
+                    case "a" when A != null: LaneA = DesignValue.Whole(number, 1, A.Count); break;
+                    case "b" when B != null: LaneB = DesignValue.Whole(number, 1, B.Count); break;
+                    case "bend": Bend = number; break;
+                    case "grade": explicitGrade = true; ByHeight = false; Grade = number; break;
+                    case "rise": ByHeight = true; Rise = number; break;
+                    case "changeA" when A != null: AutomaticBalance = false; ChangeA = DesignValue.Whole(number, -31, 31); AfterA = BalanceCount = 0; break;
+                    case "changeB" when B != null: AutomaticBalance = false; ChangeB = DesignValue.Whole(number, -31, 31); AfterB = BalanceCount = 0; break;
+                    case "afterA": AfterA = DesignValue.Whole(number, 0, int.MaxValue); break;
+                    case "afterB": AfterB = DesignValue.Whole(number, 0, int.MaxValue); break;
+                    default: return;
+                }
+            }
+            else if (command == "angleAuto") JoinAngle = null;
+            else if (command == "angle+" || command == "angle-")
+                JoinAngle = Math.Min(89.5, Math.Max(0, DesignValue.Step(Angle, command == "angle+", .5)));
+            else if (command == "alignA" && A?.Transition != null) AlignA = !AlignA;
+            else if (command == "alignB" && B?.Transition != null) AlignB = !AlignB;
+            else if (command == "straight" || command == "curve" || command == "loop")
+            {
+                explicitShape = true;
+                Straight = command == "straight";
+                Loop = command == "loop";
+            }
+            else if (Loop && (command == "left" || command == "right"))
+            { Right = command == "right"; explicitSide = true; }
+            else if (Loop && (command == "over" || command == "under")) Over = command == "over";
+            else if (Loop && (command == "clearance+" || command == "clearance-"))
+            {
+                double value = DesignValue.Step(Clearance, command == "clearance+", ElevationStep);
+                if (value >= MinClearance) { explicitClearance = true; Clearance = value; }
+            }
+            else if (Loop && command == "centreAuto") { pendingLoop = null; alignment = null; }
+            else if (Loop && alignment != null && (command == "approachA+" || command == "approachA-" ||
+                command == "approachB+" || command == "approachB-" || command == "approachAAuto" || command == "approachBAuto"))
+            {
+                bool first = command[8] == 'A';
+                SetApproach(first, command.Length > 10 ? (double?)null :
+                    DesignValue.Step(alignment.BendRadius(first), command[9] == '+', 1));
+                return;
+            }
+            else if (Loop && (command == "autoRadius" || command == "fitGrade"))
+            {
+                if (command == "fitGrade")
+                {
+                    Grade = Rise = 0;
+                    explicitGrade = ByHeight = false;
+                }
+                AutoRadius = true;
+                alignment = null;
+                if (B == null) Radius = 51;
+            }
+            else if (Loop && (command == "slide" || command == "fixed")) Slide = command == "slide";
+            else if (command == "g2" || command == "g3") Eased = command == "g3";
+            else if (Loop && (command == "spiral-" || command == "spiral+"))
+                Spiral = Math.Max(10, Math.Min(125, Spiral + (command == "spiral+" ? 5 : -5)));
+            else if (!Loop && (command == "transition-" || command == "transition+"))
+                Transition = Math.Max(10, Math.Min(45, Transition + (command == "transition+" ? 1 : -1)));
+            else if (Loop && (command == "radius-" || command == "radius+" ||
+                              command == "radius-5" || command == "radius+5"))
+            {
+                int step = command.Length == 8 ? 5 : 1;
+                SetRadius(Radius + (command[6] == '+' ? step : -step));
+                return;
+            }
+            else if (A == null) return;
+            else if (command == "a-" || command == "a+")
+                LaneA = Math.Max(1, Math.Min(A.Count, LaneA + (command == "a+" ? 1 : -1)));
+            else if (B == null) return;
+            else switch (command)
+            {
+                case "b-": LaneB = Math.Max(1, LaneB - 1); break;
+                case "b+": LaneB = Math.Min(B.Count, LaneB + 1); break;
+                case "bend-": Bend -= 2; break;
+                case "bend+": Bend += 2; break;
+                case "byGrade": explicitGrade = true; ByHeight = false; break;
+                case "byHeight": ByHeight = true; break;
+                case "grade-":
+                case "grade+": explicitGrade = true; ByHeight = false; Grade = DesignValue.Step(Grade, command == "grade+", .5); break;
+                case "rise-": case "rise+":
+                    Rise = DesignValue.Step(Rise, command == "rise+", ElevationStep); ByHeight = true; break;
+                case "mid-" when measured != null:
+                case "mid+" when measured != null:
+                    ByHeight = true;
+                    Rise = DesignValue.Step(measured.At(measured.Length / 2).Z - measured.At(0).Z, command == "mid+", ElevationStep);
+                    break;
+                case "defaults":
+                    Straight = Eased = Slide = ByHeight = explicitSide = explicitGrade = false;
+                    JoinAngle = null;
+                    AutomaticBalance = AutoRadius = true; alignment = null; Grade = Rise = Bend = 0; Radius = 51; ClearLaneChanges();
+                    Right = Over = AlignA = AlignB = true;
+                    explicitClearance = false; Clearance = OnGrid(DeckHeight); Spiral = 39; Transition = 26; break;
+                default: return;
+            }
+            Refit();
+        }
+
+        private void Refit(bool keepContacts = false)
+        {
+            if (!keepContacts && (!CentreMoved || !Loop || B == null || !(UseStockForkA || UseStockForkB) || JoinAngle.HasValue))
+                branchRetries = 0;
+            if (!keepContacts) { HoldingPicks = false; pendingLoop = null; }
+            ++Revision;
+            Path = null;
+            Error = "";
+            if (!Loop || B == null)
+            {
+                alignment = null;
+                pendingLoop = null;
+                MinimumRadius = 0;
+            }
+
+            ShiftA = ShiftB = RoomA = RoomB = SlideSpan = 0;
+            if (B == null) return;
+            LanePose a = A.Pose(LaneA), b = B.Pose(LaneB);
+            if (Loop)
+            {
+                if (!fitAtContacts) FitLoop(a, b, A.Runway(LaneA, true), B.Runway(LaneB, false));
+            }
+            else if (!CanJoinDirectly(a, b))
+                Error = "These lanes face away from the connection. Choose Loop to turn back.";
+            else if (!ConnectSolver.TrySolve(a, b, out var path, Straight, Grade, Bend, Eased, Transition * .01))
+                Error = "No fit for these lanes. Reduce bend or change the picks.";
+            else
+                Path = Profile(path);
+        }
+
+        internal void FitLoop(LanePose a, LanePose b, double roomA, double roomB,
+            Func<double, LanePose> moveA = null, Func<double, LanePose> moveB = null,
+            double turnA = 0, double turnB = 0, double halfWidth = 0, Func<ConnectPath, bool> accept = null,
+            double flatStart = 0, double flatEnd = 0, Func<double> branchStart = null, Func<double> branchEnd = null,
+            Func<double> gradeA = null, Func<double> gradeB = null)
+        {
+            Path = null;
+            Error = "";
+            ShiftA = ShiftB = 0;
+            MinimumRadius = LoopSolver.RadiusFloor(halfWidth);
+            RoomA = roomA;
+            RoomB = roomB;
+
+            // For close picks the climb can be much steeper than the turn
+            // itself. Only when requested, spread the approaches along
+            // available straights. Never shift an existing junction.
+            double x = b.X - a.X, y = b.Y - a.Y, distance = Math.Sqrt(x * x + y * y);
+            SlideSpan = distance;
+            double ua = Math.Atan2(a.Ty, a.Tx) - turnA, ub = Math.Atan2(b.Ty, b.Tx) - turnB;
+            if (Slide && !HoldingPicks && distance > .001)
+            {
+                double gainA = Math.Max(0, (x * Math.Cos(ua) + y * Math.Sin(ua)) / distance);
+                double gainB = Math.Max(0, (x * Math.Cos(ub) + y * Math.Sin(ub)) / distance);
+                double deficit = Math.Max(0, SlideTarget - distance);
+                double shareA = Math.Min(gainA * roomA, Math.Max(deficit / 2, deficit - gainB * roomB));
+                double shareB = Math.Min(gainB * roomB, Math.Max(0, deficit - shareA));
+                if (gainA > .01 && shareA > .001) ShiftA = Math.Min(roomA, shareA / gainA);
+                if (gainB > .01 && shareB > .001) ShiftB = Math.Min(roomB, shareB / gainB);
+                LanePose Shift(LanePose p, double d, double angle) =>
+                    new LanePose(p.X + d * Math.Cos(angle), p.Y + d * Math.Sin(angle), p.Z, p.Tx, p.Ty);
+                if (ShiftA > 0) a = moveA != null ? moveA(ShiftA) : Shift(a, -ShiftA, ua);
+                if (ShiftB > 0) b = moveB != null ? moveB(ShiftB) : Shift(b, ShiftB, ub);
+            }
+
+            // A crossover has no unique radius. Size the arc in proportion
+            // to the picked span, allowing for both outside road edges.
+            // The result is a starting value, never a limit on manual input.
+            if (AutoRadius && !CentreMoved) Radius = LoopSolver.SuggestRadius(distance, 2 * halfWidth);
+            Radius = Math.Max(MinimumRadius, Radius);
+            if (Clearance < MinClearance)
+            {
+                Error = $"Set clearance to at least {DeckHeight:0.##} m or enable Anarchy.";
+                return;
+            }
+            // Changing the height or swapping decks must not swing the
+            // crossing sideways while Auto is selected. The solver checks
+            // the actual contacts, width, turn and spirals before reuse.
+            var previous = alignment;
+            double limit = AutoRadius && !CentreMoved ? AutoGradeLimit : double.PositiveInfinity;
+            // Evaluate after sliding, when both lane contacts are final.
+            double tangentA = branchStart?.Invoke() ?? 0, tangentB = branchEnd?.Invoke() ?? 0;
+            double contactA = gradeA?.Invoke() ?? 0, contactB = gradeB?.Invoke() ?? 0;
+            flatStart = Math.Max(flatStart, tangentA);
+            flatEnd = Math.Max(flatEnd, tangentB);
+            ConnectPath result = null;
+            if (pendingLoop.HasValue)
+            {
+                var edit = pendingLoop.Value;
+                pendingLoop = null;
+                // Keep the last viable preview if the target would push
+                // the deck past an approach or introduce a second crossing.
+                if (edit.centre.HasValue)
+                {
+                    var target = edit.centre.Value;
+                    if (edit.bend.HasValue)
+                        LoopSolver.TryMoveBend(previous, edit.bend.Value, target.x, target.y, out result, accept);
+                    else LoopSolver.TryReposition(previous, target.x, target.y, out result, accept);
+                }
+                else LoopSolver.TryResizeBend(previous, edit.bend.Value, edit.radius, out result, accept);
+            }
+            if (result == null && !LoopSolver.TryCrossing(a, b, Radius, explicitSide ? Right : (bool?)null, Over, Clearance,
+                explicitGrade ? Grade : 0, ByHeight ? Rise : (double?)null, out result, Eased, Spiral * .01, halfWidth, accept, previous,
+                clampToMinimum: true, flatStart: flatStart, flatEnd: flatEnd, gradeLimit: limit, tangentStart: tangentA, tangentEnd: tangentB,
+                    contactGradeA: contactA, contactGradeB: contactB) &&
+                (accept == null || !LoopSolver.TryCrossing(a, b, Radius, explicitSide ? Right : (bool?)null, Over, Clearance,
+                    explicitGrade ? Grade : 0, ByHeight ? Rise : (double?)null, out result, Eased, Spiral * .01, halfWidth, previous: previous,
+                    clampToMinimum: true, flatStart: flatStart, flatEnd: flatEnd, gradeLimit: limit, tangentStart: tangentA, tangentEnd: tangentB,
+                    contactGradeA: contactA, contactGradeB: contactB)))
+            {
+                Error = Slide ? "Move either point farther along the road or reverse the loop." :
+                    "Move either point farther along the road or allow the ends to slide.";
+                return;
+            }
+            Path = result;
+            alignment = result.Crossing;
+            Radius = alignment.Radius;
+            MinimumRadius = LoopSolver.RadiusFloor(halfWidth, result.Crossing.CrossingAngle, Spiral * .01, Eased);
+            Right = result.Crossing.Right;
+            Grade = result.Crossing.LowerGrade;
+            Rise = result.Crossing.LowerRise;
+        }
+    }
+}

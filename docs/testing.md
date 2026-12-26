@@ -1,0 +1,170 @@
+# Building and testing Noodle
+
+[Tool guide](guide.md) · [Practice map](practice.md) · [Source map](#source-map)
+
+## Build a Windows copy
+
+Use a Windows checkout, a local installation of Cities: Skylines II and the game's modding toolchain. The projects use the .NET 8 SDK and the .NET Framework 4.8 targeting pack. Open a fresh PowerShell window after installing the toolchain so it picks up the `CSII_*` environment variables.
+
+From the repository root, run
+
+```powershell
+dotnet build src/Noodle.Mod -c Release
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Package-Local.ps1
+```
+
+The first command runs the game’s postprocessor without deploying the mod. The second checks the version, rejects debug paths and test code, and compares every ZIP entry with the build by SHA-256. It writes a versioned folder and ZIP in `artifacts`. Move both aside before packaging the same version again.
+
+1. Close Cities II. Extract the ZIP and copy the **Noodle** folder to `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Mods`. Use the game's own user data path if you changed it.
+2. Check that the folder contains `Noodle.dll`, `Noodle.Core.dll`, `Noodle_win_x86_64.dll`, `Noodle.mjs`, `Noodle.css` and `Icons`. Keep only one copy of Noodle active.
+3. Start a city, click the bowl near the top left and hover over the nine tools. Choose **Move** to try the [selection and undo exercise](guide.md#undo-a-stiffness-change).
+
+If you prefer a [practice session](practice.md), run it before installing. Its launcher requires an empty local Mods folder. To remove the local installation, close the game and move just the Noodle folder out of Mods.
+
+## Checks without opening the game
+
+The [geometry tests](../tests/Noodle.Tests) run independently of Cities II.
+
+```powershell
+dotnet run --project tests/Noodle.Tests -c Release
+```
+
+For all nine offline suites, also install Node.js 22 or later and the game toolchain. The adapter tests look for the installed assemblies under `CSII_MANAGEDPATH`.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Test-Noodle.ps1
+```
+
+This runs the reference solver, artwork checks, interface tests, four recorded sets of junction geometry, the C# geometry tests and the adapter tests. No game launch occurs without `-Game`.
+
+The [corner tests](../tests/Noodle.Tests/ConnectTurnTests.cs) check left and right turns with the extra straight on either side. They measure every Bézier control against both tangent lines, then exercise the Bend handle down to a 1 cm edit. The [profile tests](../tests/Noodle.Tests/SlopeTests.cs) cover both signs of grade, peaks between samples and a change in slope at a shared node.
+
+The [0.9 test data](../tests/Noodle.AdapterTests/Data/Plains-0.9.routes) contains the curves, lane pairs and test labels for 155 routes on a disposable map. The [geometry check](../tools/check-junctions.mjs) measures the direction of each branch where it joins the road. It changes copies of the curves in memory to confirm it catches both the previous 2° approach and a through section bending back to the next node.
+
+### Optional panel layout check
+
+With Chrome installed, run the following commands from the project root. Set `NOODLE_CHROME` to the browser executable if it’s outside the standard Windows installation folder.
+
+```powershell
+npm install --prefix artifacts/panel-lab --no-save --ignore-scripts react@18.3.1 react-dom@18.3.1
+node tools/panel-lab.mjs --check-layout
+```
+
+The [layout check](../tests/ui/test-layout.mjs) uses a temporary browser profile and the real panel with sample data. It scrolls a list of 120 roads, checks that Recommended stays visible and tries the track pickers at three sizes. On a loop with unevenly spaced grade samples, it hovers over Min and Max and checks all three graphs against the distance sent to the map. Review the in-game controls separately.
+
+## Checks in Cities II
+
+Start Steam, close Cities II and leave the local Mods folder empty. The launcher uses a new, paused Plains city with autosave, audio and subscribed mods disabled. It stages a temporary mod, waits for the game to exit and returns the test files and logs to a new folder under `artifacts/sessions`. Run one session at a time.
+
+```powershell
+dotnet build src/Noodle.Mod -c Smoke
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Interactions
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Interactions -Left
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Asymmetric
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Asymmetric -Left
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Tracks
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Tracks -Left
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -TrackForks
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -TrackForks -Left
+```
+
+To check Move, Connect, Ramp, Parallel, Slope and Draw in a single load, run **Interactions** once. Add `-Development` to use the isolated development mods and exercise Anarchy’s low-clearance warning.
+
+The interaction suite queues short left and right Shift and Alt clicks with Unity input devices. It supplies known map picks, moves nodes on two roads, undoes and redoes a separate stiffness edit, moves an offset join, checks a ramp with a fixed far junction and builds a loop from a specific lane. It also tests the shortcut, road selection across highways and streets, and dragging a Parallel handle across the original in both directions. These are controlled input and geometry tests. Use [the practice launcher](practice.md) to review pointer targeting, scale and tooltips by hand.
+
+For Draw, the suite builds both kinds of T-junction and a four-way intersection. It queries the game’s pathfinding graph for through traffic and turns. Slope checks include picking in either direction across an existing grade change. Move checks include an elastic drag on a loop that crosses itself and an undo.
+
+For Connect, the interaction suite checks node snapping, moves A and B past a node in both directions and tests Straight and Curve between opposing one-way roads. It previews connections partway along the roads and checks the routes between open ends after building. It measures the grade at 10,001 distances along the loop, checks each map probe and compares the actual slope of a −5% exit with the road at B after building. It also edits and resets an 87° corner, builds it, checks routing and measures the rebuilt road against both approach lines. The street and track tests check the directions and positions passed to the preview overlay.
+
+The asymmetric suite builds 24 ramps. Twelve use Auto on the **Five-Lane Asymmetric Highway**, four keep all five lanes and eight widen the four-lane highway to five. It tests exits and entries on both sides, with open ends, attached ends and existing nodes. It checks all four control points on each through section and its neighbours, measures the gap between the edges at the junction cut and verifies routes in both directions. Add `-Development` to exercise the 0° dedicated ramp with Anarchy.
+
+The test also reads the pavement boundaries and car lanes the game creates. Finally, it asks the game to remove the four **Keep** branches. The game may join neighbouring sections. The test checks that all four highways still have their original endpoints, five lanes and routes in both directions.
+
+The track suite checks the eight standard train, tram and subway track types. It connects two ends, extends one end with Draw, moves a node, smooths the line, makes a parallel copy and changes the grade. It also draws one-way tracks in reverse and joins double track to a shared two-way track. Subway sections must stay in their tunnels 20 m underground.
+
+After each build the test checks physical joins and asks the game for a track-only path, including a return trip on two-way lines. It tries a wrong-way pick, incompatible track types, mixing one-way and two-way ends, and an excessive grade.
+
+The track fork suite branches off each track type and joins it again on a separate stretch. It checks the through routes as well as the branch. For each two-way type it also divides and rejoins both directions, including single shared tracks. The subway tests check that every new section remains in a tunnel. Add `-Development` to either track suite for Anarchy.
+
+For the full construction and reload run, use
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Test-Noodle.ps1 -Game
+```
+
+Add `-Development` to exercise temporary copies of locally cached packages from **Development Playset**. Add `-Left` for left-hand traffic and eased transitions. The script stops before launching if any offline check fails.
+
+### Verify the saved roads
+
+A construction run exports a disposable `TestCity.bin`. Build the independent reader and pass it a copy from the same checkout. The following example selects the newest complete export from a Development run. Check the path printed before starting the last command.
+
+```powershell
+dotnet build src/Noodle.Mod -c SaveCheck
+dotnet build src/Noodle.Mod -c Release
+$copy = Get-ChildItem .\artifacts\sessions\NoodleSmoke-*\TestCity.bin |
+    Where-Object { Test-Path (Join-Path $_.DirectoryName 'Development.json') } |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1
+if (!$copy) { throw 'Run the construction test with -Development first.' }
+$copy.FullName
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -CheckCopy $copy.FullName -WithRelease -Development -DriveJunctions -PreviewLoops -BuildLoop -CheckRail
+```
+
+This reads a copy in memory, drives test cars, requests train paths in both directions and checks loop previews, cancellation, grade limits and an underpass. The reader can also run without Noodle. Use `-CheckCopy $copy.FullName -Development` alone for the same Development export. For a stock export, select its `TestCity.bin` and omit `-Development`. The reader refuses ordinary city saves.
+
+## What we checked in 0.9.0
+
+[Read the 0.9.0 beta notes](releases/0.9.0/notes.md) for the changes you can try in this build.
+
+These results are from disposable Plains cities on the Windows Steam build of Cities: Skylines II 1.7.0f1. We tested the base game and a local development playset that included Anarchy 1.8.1, Network Tools and Road Builder.
+
+| Check | Result |
+| --- | --- |
+| Interaction | Left and right Shift selected and deselected nodes. Three selected nodes moved across two roads. Undo and redo treated the drag and stiffness change as two edits. |
+| Offset node | The two road ends were 2 m apart at one shared node. A drag moved the join and undo restored both original curves. |
+| Ramp alignment | The through section shifted sideways along its full length. The next section stayed in place. The five-lane checks measured at least 0.49 m between the ramp edge and main road at the junction cut. |
+| Removing a ramp | After removing all four Keep branches, each highway remained straight for its full 297 m. Cars could still travel both ways. |
+| Loop placement | Selecting different lanes moved the preview in 4 m steps on the test highway. The lane graph connected the chosen third lanes after construction. |
+| Loop grade | The graph covered the full range from −9.56% to +3.55%. All 73 probes mapped to the expected distance on the road. |
+| Corner | With 220 m on one approach and 60 m on the other, Curve left 160 m straight. After a 2 m Bend edit and reset, the game built five segments. Their centreline stayed within 6 mm of the design at the measured points. |
+| Direction markers | The two arrows on an asymmetric street changed sides with traffic handedness. All eight stock track types showed the expected direction count. Shared tracks used a pair of arrows spaced along the rails. |
+| Connect road picker | Auto matched equal highways and chose the smaller lane count in either pick order. Manual choices on highways and streets survived a switch between the two. Auto restored each independently. |
+| Track tools | The game found 91 paths after building and editing all eight stock track types, including connections between single and double tracks underground. |
+| Track switches | The game found 62 paths through branches, splits and merges. Both directions ran through double and shared tracks. |
+| Asymmetric street | Auto connected **Four-Lane Road** to **Three-Lane Asymmetric Road** with one lane toward B and two coming back. The game found a route in each direction, and both return lanes connected. |
+| Parallel | Dragging the handle across a straight road and back moved the preview to the expected side and gap. Starting a new drag on the left also worked. The copy kept its opposite traffic direction. |
+| Straight forks | Shared lanes measured 6° in Connect and 5° in Ramp with Anarchy off and on. Dedicated lanes used the same angles in the base game and 0° with Anarchy on. |
+| Fork angle | On the 101 m loop with Keep, Auto reached 8° at both ends with Anarchy off and on. All 34 recorded preview node positions and lane counts matched. A simulated car drove from lane 3 to lane 3 across 31 road edges in both runs. With a lane drop and gain, the Anarchy preview used 0° at both ends. |
+| Save and reload | 46 cars completed their routes. The game found train paths in both directions on six rail alignments. |
+| Loop clearance | 30 of 31 previews could be built. The 7.5 m crossing was blocked because the game filled the opening. Cancelling preserved the road geometry and budget. The 53 m radius underpass then built with 8.75 m of separation. |
+
+The tests cover specific road types, junctions and mod versions. They cannot guarantee the same outcome with every custom road or playset.
+
+## Test the fork angle
+
+With the game closed, use the Smoke build to compare the same pair of three-lane highways on a fresh practice map. Run each command separately. Both use Keep and the automatic angle. The first runs with the base game. The second uses the development playset with Anarchy. Compare the fork angles, lane counts and node positions in the two logs.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Branch -Loop -Finite -Radius 101 -Traffic
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Branch -Loop -Finite -Radius 101 -Traffic -Development
+```
+
+To compare manual angles, append `-Angle 0` or `-Angle 2` to the second command. In earlier tests both angles carried traffic with Anarchy, but the game drew crossing white lines at the shared junctions.
+
+The test checks the lane graph, asks the game for a path and tracks a simulated car. A short lane can fall between samples of the car’s current lane. In that case the check requires navigation evidence and a recorded crossing of the lane midpoint in the direction of travel. The route alone cannot pass the test.
+
+## Source map
+
+| Path | Contents |
+| --- | --- |
+| [Noodle.Core](../src/Noodle.Core) | C# geometry, curves, grades and fitting to Bézier segments. |
+| [Noodle.Mod](../src/Noodle.Mod) | Game systems, road and track selection, preview validation, move history and settings. |
+| [Noodle.mjs](../src/Noodle.Mod/Noodle.mjs) and [Noodle.css](../src/Noodle.Mod/Noodle.css) | Toolbar, controls, tooltips and profile charts. |
+| [Noodle.Tests](../tests/Noodle.Tests) and [Noodle.AdapterTests](../tests/Noodle.AdapterTests) | Reference geometry, game-facing tests and measured lane data. |
+| [Game tests](../tests/game) | Practice map, in-game checks, vehicle routes and save verification. |
+| [UI tests](../tests/ui) and [prototype tests](../tests/prototype) | Toolbar, artwork, road picker and reference geometry checks. |
+| [tools](../tools) | Windows launchers, local packaging, road geometry checks and the panel preview. |
+| [Noodle.html](../prototype/Noodle.html) and [prototype](../prototype) | The original browser experiments. Open the HTML file from a local checkout. |
+| [assets](../assets) | Finished logos, toolbar artwork and cover art. |
+
+[Back to Noodle](../README.md)

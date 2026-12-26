@@ -1,0 +1,101 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <ToolPath>$(CSII_TOOLPATH)</ToolPath>
+    <ToolPath Condition="'$(ToolPath)' == ''">$([System.Environment]::GetEnvironmentVariable('CSII_TOOLPATH', 'EnvironmentVariableTarget.User'))</ToolPath>
+    <IsPublishable>false</IsPublishable>
+    <NuGetAudit>false</NuGetAudit>
+    <Version>0.9.0</Version>
+    <AssemblyName>Noodle</AssemblyName>
+    <RootNamespace>Noodle.Mod</RootNamespace>
+    <AssemblyName Condition="'$(Configuration)' == 'SaveCheck'">RoadCheck</AssemblyName>
+    <EnableDefaultCompileItems Condition="'$(Configuration)' == 'SaveCheck'">false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <Import Project="$(ToolPath)\Mod.props" />
+  <!-- Some build shells inherit CSII_* but cannot read the user's registry. -->
+  <PropertyGroup Condition="'$(UnityModProjectPath)' == ''">
+    <ManagedPath>$(CSII_MANAGEDPATH)</ManagedPath>
+    <UserDataPath>$(CSII_USERDATAPATH)</UserDataPath>
+    <UnityModProjectPath>$(CSII_UNITYMODPROJECTPATH)</UnityModProjectPath>
+    <ModPostProcessorPath>$(CSII_MODPOSTPROCESSORPATH)</ModPostProcessorPath>
+    <MSCORLIBPath>$(CSII_MSCORLIBPATH)</MSCORLIBPath>
+    <EntitiesVersion>$(CSII_ENTITIESVERSION)</EntitiesVersion>
+    <EntityPackagePath>$(UnityModProjectPath)\Library\PackageCache\com.unity.entities@$(EntitiesVersion)\Unity.Entities\SourceGenerators</EntityPackagePath>
+    <AssemblySearchPaths>$(AssemblySearchPaths);$(ManagedPath)</AssemblySearchPaths>
+  </PropertyGroup>
+  <Import Project="$(ToolPath)\Mod.targets" />
+  <!-- The installed targets enable Burst debugging for all configurations.
+       Shipping that PDB reference would record the local user profile. -->
+  <Target Name="ReleasePostProcessorConfig" AfterTargets="ModPostProcessorConfig" Condition="'$(Configuration)' == 'Release'">
+    <PropertyGroup>
+      <ModPostProcessorArgs>$(ModPostProcessorArgs.Replace(' -d ', ' '))</ModPostProcessorArgs>
+    </PropertyGroup>
+  </Target>
+  <PropertyGroup Condition="'$(Configuration)' == 'Smoke'">
+    <DefineConstants>$(DefineConstants);NOODLE_SMOKE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Smoke'">
+    <Compile Include="..\..\tests\game\MapSmokeTest.cs" Link="MapSmokeTest.cs" />
+    <Compile Include="..\..\tests\game\NetworkSmoke.cs" Link="NetworkSmoke.cs" />
+    <Compile Include="..\..\tests\game\EditorSmoke.cs" Link="EditorSmoke.cs" />
+    <Compile Include="..\..\tests\game\DrawSmoke.cs" Link="DrawSmoke.cs" />
+    <Compile Include="..\..\tests\game\GradeSmoke.cs" Link="GradeSmoke.cs" />
+    <Compile Include="..\..\tests\game\TangentSmoke.cs" Link="TangentSmoke.cs" />
+    <Compile Include="..\..\tests\game\ElasticSmoke.cs" Link="ElasticSmoke.cs" />
+    <Compile Include="..\..\tests\game\InteractionSmoke.cs" Link="InteractionSmoke.cs" />
+    <Compile Include="..\..\tests\game\EditingChecks.cs" Link="EditingChecks.cs" />
+    <Compile Include="..\..\tests\game\RouteEditingChecks.cs" Link="RouteEditingChecks.cs" />
+    <Compile Include="..\..\tests\game\AsymmetricSmoke.cs" Link="AsymmetricSmoke.cs" />
+    <Compile Include="..\..\tests\game\TrackSmoke.cs" Link="TrackSmoke.cs" />
+    <Compile Include="..\..\tests\game\TrackForkSmoke.cs" Link="TrackForkSmoke.cs" />
+    <Compile Include="..\..\tests\game\CopySmoke.cs" Link="CopySmoke.cs" />
+    <Compile Include="..\..\tests\game\RefinementSmoke.cs" Link="RefinementSmoke.cs" />
+    <Compile Include="..\..\tests\game\DesignSmoke.cs" Link="DesignSmoke.cs" />
+    <Compile Include="..\..\tests\game\TrafficSmoke.cs" Link="TrafficSmoke.cs" />
+    <Compile Include="..\..\tests\game\PracticeGround.cs" Link="PracticeGround.cs" />
+    <Compile Include="..\..\tests\game\PracticeTour.cs" Link="PracticeTour.cs" />
+    <Compile Include="..\..\tests\game\TourPictures.cs" Link="TourPictures.cs" />
+    <Reference Include="UnityEngine.ScreenCaptureModule" Private="false" />
+    <Compile Include="..\..\tests\game\MeasureRoad.cs" Link="MeasureRoad.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'SaveCheck'">
+    <Compile Include="..\..\tests\game\SaveCheck.cs" Link="SaveCheck.cs" />
+    <Compile Include="..\..\tests\game\LoopPreviewCheck.cs" Link="LoopPreviewCheck.cs" />
+    <Compile Include="..\..\tests\game\RailPathCheck.cs" Link="RailPathCheck.cs" />
+    <Compile Include="..\..\tests\game\JunctionTraffic.cs" Link="JunctionTraffic.cs" />
+    <Compile Include="..\..\tests\game\JunctionTrace.cs" Link="JunctionTrace.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Smoke' Or '$(Configuration)' == 'SaveCheck'">
+    <Compile Include="..\..\tests\game\TrafficCar.cs" Link="TrafficCar.cs" />
+    <Compile Include="..\..\tests\game\TrafficTrail.cs" Link="TrafficTrail.cs" />
+    <Compile Include="..\..\tests\game\RouteProbe.cs" Link="RouteProbe.cs" />
+    <Compile Include="..\..\tests\game\RouteArchive.cs" Link="RouteArchive.cs" />
+    <Compile Include="..\..\tests\game\RoadReview.cs" Link="RoadReview.cs" />
+    <Compile Include="..\..\tests\game\SupportProbe.cs" Link="SupportProbe.cs" />
+    <Compile Include="..\..\tests\game\PathProbe.cs" Link="PathProbe.cs" />
+    <Reference Include="Colossal.AssetPipeline" Private="false" Condition="'$(Configuration)' == 'SaveCheck'" />
+  </ItemGroup>
+
+  <!-- Keep the official checks and IL postprocessor. A build must never deploy,
+       remove a mod directory, or launch the Paradox publisher. -->
+  <Target Name="ClearOutput" />
+  <Target Name="DeployWIP" />
+  <Target Name="RunModPublisher">
+    <Error Text="Noodle is a local build. Publishing is disabled." />
+  </Target>
+  <Target Name="BlockPublishing" BeforeTargets="Publish;ModPublisherConfig">
+    <Error Text="Noodle is a local build. Publishing is disabled." />
+  </Target>
+  <ItemGroup>
+    <ProjectReference Include="..\Noodle.Core\Noodle.Core.csproj" Condition="'$(Configuration)' != 'SaveCheck'" />
+    <Reference Include="UnityEngine.JSONSerializeModule" Private="false" />
+    <Reference Include="Colossal.UI;Colossal.AssetPipeline" Private="false" Condition="'$(Configuration)' != 'SaveCheck'" />
+    <Reference Include="Colossal.Collections" Private="false" />
+    <Reference Include="Colossal.Localization" Private="false" />
+    <Reference Include="Game;Colossal.Core;Colossal.Logging;Colossal.IO.AssetDatabase;Colossal.Mathematics;Colossal.UI.Binding;Unity.Burst;Unity.Collections;Unity.Entities;Unity.Mathematics;Unity.InputSystem;UnityEngine.CoreModule">
+      <Private>false</Private>
+    </Reference>
+    <Reference Update="System;System.Core;System.Data" Private="false" />
+    <None Update="Noodle.mjs;Noodle.css;NOTICE.txt" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' != 'SaveCheck'" />
+    <None Update="Icons\*.svg;Icons\*.txt" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' != 'SaveCheck'" />
+  </ItemGroup>
+</Project>
