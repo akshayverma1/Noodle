@@ -286,6 +286,7 @@ namespace Noodle.Mod
             }));
 
             QueueHoverChecks(Connect);
+            QueueSelectionChecks(Connect, Anarchy);
             editorChecks.Enqueue(("Snap to ordinary nodes and drag A and B both ways", 15, step =>
             {
                 if (step == 0)
@@ -307,7 +308,8 @@ namespace Noodle.Mod
                             var chosen = first ? tool.Session.A : tool.Session.B;
                             Need(shift == 0 ? chosen.Transition?.Node == node :
                                 chosen.Along && math.abs(chosen.Pose(chosen.NearestLane).X - hit.x - shift) < .2,
-                                "Incorrect station after dragging " + shift);
+                                $"Incorrect station at {(first ? "A" : "B")} after dragging {shift}, " +
+                                $"position {chosen.Pose(chosen.NearestLane).X:F2}, expected {hit.x + shift:F2}");
                         }
                     }
                 }

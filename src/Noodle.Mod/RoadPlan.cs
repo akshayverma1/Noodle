@@ -263,8 +263,8 @@ namespace Noodle.Mod
             // A narrowing can free space inside that footprint. Try the same
             // curve with the usual subdivision and let the preview check the
             // replacement lanes and shoulders before enabling Build.
-            bool insetA = s.UseStockForkA && !path.IsLoop && from.Interior;
-            bool insetB = s.UseStockForkB && !path.IsLoop && to.Interior;
+            bool insetA = s.UseStockForkA && !path.IsLoop && (from.Interior || from.SharedTaper);
+            bool insetB = s.UseStockForkB && !path.IsLoop && (to.Interior || to.SharedTaper);
             if (fit == null && !FitRoute(path, from, to, width, out fit, insetA, insetB) &&
                 (!(insetA || insetB) || !FitRoute(path, from, to, width, out fit)) &&
                 !NativeFit.TryFit(path, out fit, 3))

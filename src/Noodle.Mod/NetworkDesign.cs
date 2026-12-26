@@ -109,7 +109,7 @@ namespace Noodle.Mod
 
         internal void Select(HighwayPick source)
         {
-            if (AwaitingEnd)
+            if (AwaitingEnd || EditingRun && Pick != null)
             {
                 if (source.Node == Pick.Node) { Message = "Choose a different node for the other end."; return; }
                 if (Mode != WorkMode.Slope && source.First.Track != Pick.First.Track)
@@ -117,7 +117,9 @@ namespace Noodle.Mod
                     Message = Pick.First.Rail ? "Pick another track of the same kind." : "Pick another road.";
                     return;
                 }
-                if (Mode == WorkMode.Slope) ResetSlope();
+                if (Mode == WorkMode.Slope) RetargetSlope = EndPick != null;
+                Chain = null;
+                Path = Other = Stem = null;
                 EndPick = source;
                 Message = "";
                 return;
@@ -146,7 +148,7 @@ namespace Noodle.Mod
         internal NetworkDesign Candidate(HighwayPick source)
         {
             var copy = (NetworkDesign)MemberwiseClone();
-            if (copy.Pick == null || copy.AwaitingEnd) copy.Select(source);
+            if (copy.Pick == null || copy.AwaitingEnd || copy.EditingRun) copy.Select(source);
             return copy;
         }
 

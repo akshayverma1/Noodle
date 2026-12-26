@@ -2,6 +2,7 @@ using System;
 using Colossal.UI.Binding;
 using Game;
 using Game.City;
+using Game.Input;
 using Game.UI;
 using Noodle.Core;
 using UnityEngine.InputSystem;
@@ -13,7 +14,7 @@ namespace Noodle.Mod
         public override GameMode gameMode => GameMode.Game;
         private ConnectTool tool;
         private CityConfigurationSystem city;
-        private ValueBinding<string> preview, catalog, markers;
+        private ValueBinding<string> preview, catalog, markers, shortcut;
         private ValueBinding<int> editKey;
         private int editor, requestedKey, sentKey;
         private string[] lastNames;
@@ -22,7 +23,9 @@ namespace Noodle.Mod
         private double[] curvature, elevation, grades, distances, corners;
         private double midpoint;
         private int profileRevision;
-        private InputAction toggleKey, closeKey, enterKey;
+        private InputAction closeKey, enterKey;
+        private ProxyAction toggleKey;
+        private ProxyBinding.Watcher shortcutWatcher;
         private bool toggleRequested, closeRequested, finishRequested;
 
         [Serializable]
@@ -104,20 +107,13 @@ namespace Noodle.Mod
             AddBinding(markers = new ValueBinding<string>("noodle", "markers", "{}"));
             AddBinding(preview = new ValueBinding<string>("noodle", "preview", "{}"));
             AddBinding(catalog = new ValueBinding<string>("noodle", "catalog", "{}"));
-            // Capture the chord at the key event. A tap can begin and end
-            // between tool updates, especially when the game is rendering slowly.
-            toggleKey = new InputAction("NoodleToggle", InputActionType.Button, "<Keyboard>/n");
+            AddBinding(shortcut = new ValueBinding<string>("noodle", "shortcut", ""));
+            toggleKey = Mod.Settings.GetAction(NoodleSettings.ToggleAction);
+            shortcutWatcher = new ProxyBinding.Watcher(Mod.Settings.ToggleToolbar, binding =>
+                shortcut.Update(ShortcutLabel(binding)));
             closeKey = new InputAction("NoodleClose", InputActionType.Button, "<Keyboard>/escape");
             enterKey = new InputAction("NoodleEnter", InputActionType.Button, "<Keyboard>/enter");
             enterKey.AddBinding("<Keyboard>/numpadEnter");
-            toggleKey.performed += context =>
-            {
-                if (!(context.control.device is Keyboard keys) || !keys.ctrlKey.isPressed || !keys.shiftKey.isPressed) return;
-                toggleRequested = true;
-#if NOODLE_SMOKE
-                ++ToggleEvents;
-#endif
-            };
             closeKey.performed += _ =>
             {
                 if (tool.Editing) requestedKey = -editor;
@@ -135,20 +131,56 @@ namespace Noodle.Mod
             };
         }
 
+        internal static string ShortcutLabel(ProxyBinding binding)
+        {
+            if (!binding.isSet) return "";
+            string Key(string path)
+            {
+                string key = path.Substring(path.LastIndexOf('/') + 1);
+                if (key.Length == 1) return key.ToUpperInvariant();
+                switch (key.ToLowerInvariant())
+                {
+                    case "ctrl": return "Ctrl";
+                    case "shift": return "Shift";
+                    case "alt": return "Alt";
+                    default: return InputControlPath.ToHumanReadableString(path,
+                        InputControlPath.HumanReadableStringOptions.OmitDevice);
+                }
+            }
+            var parts = new System.Collections.Generic.List<string>();
+            foreach (var modifier in binding.modifiers)
+                if (!string.IsNullOrEmpty(modifier.m_Path)) parts.Add(Key(modifier.m_Path));
+            int Rank(string key) => key == "Ctrl" ? 0 : key == "Alt" ? 1 : key == "Shift" ? 2 : 3;
+            parts.Sort((a, b) => Rank(a).CompareTo(Rank(b)));
+            parts.Add(Key(binding.path));
+            return string.Join(" + ", parts);
+        }
+
+        private void Toggle(ProxyAction action, InputActionPhase phase)
+        {
+            if (phase != InputActionPhase.Performed) return;
+            toggleRequested = true;
+#if NOODLE_SMOKE
+            ++ToggleEvents;
+#endif
+        }
+
         protected override void OnStartRunning()
         {
             base.OnStartRunning();
-            toggleKey.Enable();
+            toggleKey.onInteraction += Toggle;
+            toggleKey.shouldBeEnabled = true;
             closeKey.Enable();
             enterKey.Enable();
 #if NOODLE_SMOKE
-            Mod.Log.Info($"Shortcut controls bound, toggle {toggleKey.controls.Count}, close {closeKey.controls.Count}, enter {enterKey.controls.Count}");
+            Mod.Log.Info($"Shortcut controls bound, toggle {ShortcutLabel(Mod.Settings.ToggleToolbar)}, close {closeKey.controls.Count}, enter {enterKey.controls.Count}");
 #endif
         }
 
         protected override void OnStopRunning()
         {
-            toggleKey.Disable();
+            toggleKey.onInteraction -= Toggle;
+            toggleKey.shouldBeEnabled = false;
             closeKey.Disable();
             enterKey.Disable();
             editor = requestedKey = 0;
@@ -159,7 +191,7 @@ namespace Noodle.Mod
 
         protected override void OnDestroy()
         {
-            toggleKey?.Dispose();
+            shortcutWatcher?.Dispose();
             closeKey?.Dispose();
             enterKey?.Dispose();
             base.OnDestroy();

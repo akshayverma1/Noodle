@@ -100,8 +100,17 @@ namespace Noodle.AdapterTests
                 var same = Road(!exit, size + 2, other);
                 foreach (float x in new[] { -12, 0, 12 })
                 {
+                    // At the other end of a 2 -> 3 (or 2 -> 4) taper there
+                    // is no spare lane. Keep the selected side and the taper.
+                    if (!HighwayLanes.TryTransition(node, centre, narrow, wide, new float3(x, 2, -4),
+                        !exit, left, false, out var shared, allowShared: true) ||
+                        !shared.Transition.Shared || shared.Transition.Continuous || shared.ChangedLanes != 0 ||
+                        shared.Count != 2 || shared.Edge != narrow.Id || shared.Transition.Through != size + 2 ||
+                        shared.Transition.Exit != !exit || shared.Transition.Correction(true) != 0 ||
+                        shared.Transition.Correction(false) != 0 || shared.NearestLane != 2)
+                        throw new Exception("Reversed lane gain/drop failed to snap as a shared turn");
                     if (!HighwayLanes.TryTransition(node, centre, wide, same, new float3(x, 2, -4),
-                        exit, left, false, out var continuous, allowContinuous: true) ||
+                        exit, left, false, out var continuous, allowShared: true) ||
                         !continuous.Transition.Continuous || continuous.ChangedLanes != 0 ||
                         continuous.Transition.Correction(true) != 0 || continuous.Transition.Correction(false) != 0 ||
                         continuous.NearestLane != size + 2 || continuous.Runway(1, true) != 0 ||

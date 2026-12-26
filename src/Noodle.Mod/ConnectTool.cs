@@ -355,6 +355,7 @@ namespace Noodle.Mod
 
         internal void PickNetwork(HighwayPick selected)
         {
+            if (!CanEndRun(selected)) return;
             int held = Design.Mode == WorkMode.Move && !selected.Interior ?
                 System.Array.FindIndex(Design.Selection, p => p.Node == selected.Node) : -1;
             if (held >= 0 && Design.Selection.Length > 1)
@@ -451,6 +452,10 @@ namespace Noodle.Mod
             Highways.Refresh(EntityManager, prefabs, roadTypes, GetBufferLookup<NetSubSection>(true),
                 GetBufferLookup<NetSectionPiece>(true), GetComponentLookup<NetPieceData>(true),
                 GetComponentLookup<NetVertexMatchData>(true), config.leftHandTraffic);
+            // A paused draft can outlive road edits made with other tools.
+            // Recompute reachability when the player comes back to the draft.
+            if (Design.Mode == WorkMode.Slope && Design.Pick != null)
+                Design.Route = new SlopeRoute(Design.Pick.Node);
             Session.RemapChoices(Remap);
             Design.FirstChoice = Remap(Design.FirstChoice);
             Design.SecondChoice = Remap(Design.SecondChoice);
@@ -473,6 +478,7 @@ namespace Noodle.Mod
 
         protected override void OnStopRunning()
         {
+            ReleaseTargets();
             FlushSettings();
             Anarchy.Leave();
             applyAction.onInteraction -= RecordPointer;
@@ -500,6 +506,7 @@ namespace Noodle.Mod
 
         protected override void OnDestroy()
         {
+            ReleaseTargets();
             modifiedClick?.Dispose();
             Anarchy.Leave();
             base.OnDestroy();
@@ -887,13 +894,25 @@ namespace Noodle.Mod
                 PressNetwork(hoverMove);
                 handle = true;
             }
-            if (!handle && (Design.Pick == null || Design.Placing || Design.AwaitingEnd) && OverMap &&
+            bool run = Design.EditingRun;
+            if (!handle && (Design.Pick == null || Design.Placing || Design.AwaitingEnd || run) && OverMap &&
                 GetRaycastResult(out Entity entity, out RaycastHit hit))
             {
                 HighwayPick.TryPick(EntityManager, entity, hit.m_HitPosition, Design.Mode,
-                    config.leftHandTraffic, out hover, out var message, Design.Entry, Snap);
-                if (hover != null && Design.Mode == WorkMode.Slope) hover = SlopeEnd(entity, hover);
-                if (hover != null && Design.AwaitingEnd && Design.Mode != WorkMode.Slope && hover.First.Track != Design.Pick.First.Track)
+                    config.leftHandTraffic, out hover, out var message, Design.Entry, Snap, Design.Pick?.First.Track);
+                if (hover != null && run && Design.Pick != null)
+                {
+                    if (Design.Mode == WorkMode.Slope) hover = SlopeEnd(entity, hover);
+                    if (!CanEndRun(hover))
+                    {
+                        hover = null;
+                        message = Design.Mode == WorkMode.Slope ? "Choose a highlighted node connected to A." :
+                            Design.CopyBeside ? "Choose a highlighted node on the same road or track." :
+                            "Choose a highlighted node. Leave at least one node between A and B.";
+                    }
+                    else message = Design.AwaitingEnd ? "Click to set B." : "Click to move B here.";
+                }
+                if (hover != null && Design.AwaitingEnd && !run && hover.First.Track != Design.Pick.First.Track)
                 {
                     hover = null;
                     message = Design.Pick.First.Rail ? "Pick another track of the same kind." : "Pick another road.";
@@ -911,7 +930,7 @@ namespace Noodle.Mod
             inputDeps = UpdatePlan(inputDeps);
             bool slope = Design.Mode == WorkMode.Slope;
             bool ghost = hover != null && Design.Mode != WorkMode.Move &&
-                (!slope && Design.Pick == null || Design.AwaitingEnd && hover.Node != Design.Pick.Node);
+                (!run && Design.Pick == null || Design.AwaitingEnd && hover.Node != Design.Pick.Node);
             var lastHover = Design.AwaitingEnd ? aimDesign?.EndPick : aimDesign?.Pick;
             if (ghost && (lastHover == null || lastHover.First.Id != hover.First.Id ||
                 hover.FollowEdge != lastHover.FollowEdge || hover.Node != lastHover.Node ||
@@ -925,19 +944,22 @@ namespace Noodle.Mod
             }
             inputDeps = HoverPreview(inputDeps, ghost);
             var pick = Design.Placing && hover != null ? hover : Design.Pick ?? hover;
-            if (pick == null && !slope) return inputDeps;
+            if (pick == null && !run) return inputDeps;
             var buffer = overlay.GetBuffer(out var writers);
             writers.Complete();
             var display = ghost ? aimDesign : Design;
-            if (slope)
+            if (run)
             {
-                PreviewOverlay.DrawSlope(buffer, display, ghost ? hoverPlan : plan, hover, ghost,
+                PreviewOverlay.DrawSelection(buffer, display, slope ? ghost ? hoverPlan : plan : null, hover, ghost,
                     CombHeight(display.Path), CursorFraction);
+                if (!slope && display.Path != null)
+                    PreviewOverlay.DrawNetwork(buffer, display, display.Pick, CombHeight(display.Path), CursorFraction,
+                        Highways, ghost ? hoverSubmitted && stillFrames >= 4 : plan != null && frames >= 2);
                 DrawHandles(buffer);
                 return ShowSlopeNodes(buffer, inputDeps, hover);
             }
             PreviewOverlay.DrawNetwork(buffer, display, pick, CombHeight(display.Path), CursorFraction,
-                Highways, ghost ? hoverSubmitted && stillFrames >= 4 : plan != null && frames >= 2);
+                Highways, ghost ? hoverSubmitted && stillFrames >= 4 : plan != null && frames >= 2, Design.Pick == null);
             DrawHandles(buffer);
             return inputDeps;
         }
@@ -1005,10 +1027,10 @@ namespace Noodle.Mod
             bool deferred = commitOnValidation;
             buildRequested = commitOnValidation = false;
             CanBuild = Validate(out var status, out int cost, out bool retryGeometry, out bool invalidFork);
-            if (RetryLoop(retryGeometry, invalidFork))
+            if (RetryFork(retryGeometry, invalidFork))
             {
 #if NOODLE_SMOKE
-                Mod.Log.Info($"Checking loop again at {Session.Angle:F1}°, original ends {Session.HoldingPicks}. " +
+                Mod.Log.Info($"Checking connection again at {Session.Angle:F1}°, original ends {Session.HoldingPicks}. " +
                     (CanBuild ? "Kept lane needs more room at the fork." : status));
 #endif
                 // A revised preview needs a fresh, deliberate Build press.
@@ -1057,15 +1079,16 @@ namespace Noodle.Mod
             return inputDeps;
         }
 
-        private bool RetryLoop(bool retryGeometry, bool invalidFork)
+        private bool RetryFork(bool retryGeometry, bool invalidFork)
         {
-            if (Design.Active || Drawing || !Session.Loop || plan.Start == null || plan.End == null) return false;
+            if (Design.Active || Drawing || plan.Start == null || plan.End == null) return false;
+            if (!Session.Loop && !Session.SharedTaper) return false;
             if (!CanBuild)
             {
                 // Try the original ends first if a shortened section collapsed.
                 if (!retryGeometry) return false;
                 if (Session.UseOriginalPicks()) return true;
-                return invalidFork && (plan.Start.Interior || plan.End.Interior) && Session.TryWiderBranch();
+                return invalidFork && (plan.Start.Interior || plan.End.Interior || Session.SharedTaper) && Session.TryWiderBranch();
             }
             // Anarchy can hide the native shape error. Use the same bounded
             // retry if a shared fork still overlaps the next through node.
@@ -1316,7 +1339,9 @@ namespace Noodle.Mod
                         return Session.Loop ? "Increase the loop radius or allow the ends to slide." :
                             "The game rejected a short or tight section. Widen the bend.";
                     case ErrorType.BlocksConnection: return "The junction would block another connection.";
-                    case ErrorType.OverlapExisting: return "Overlaps another object. Move the route or change its height.";
+                    case ErrorType.OverlapExisting:
+                        invalidFork = Session.SharedTaper;
+                        return "Overlaps another object. Move the route or change its height.";
                     case ErrorType.NotEnoughClearance: return "Not enough clearance. Adjust the height or the route.";
                     case ErrorType.SteepSlope: return "The slope is too steep. Spread the climb over a longer distance.";
                     case ErrorType.NotEnoughMoney: retryGeometry = false; return "Insufficient funds.";

@@ -80,8 +80,8 @@ namespace Noodle.Mod
         // same space as a normal fork even if Anarchy permits an overlap.
         // A lane drop or gain can continue straight along the selected lane.
         // Classify the two ends independently, including partial Balance.
-        internal bool KeepA => A?.Transition?.Continuous == true || A?.Along == true && A.Transition == null && ChangeA == 0;
-        internal bool KeepB => B?.Transition?.Continuous == true || B?.Along == true && B.Transition == null && ChangeB == 0;
+        internal bool KeepA => A?.Transition?.Shared == true || A?.Along == true && A.Transition == null && ChangeA == 0;
+        internal bool KeepB => B?.Transition?.Shared == true || B?.Along == true && B.Transition == null && ChangeB == 0;
         internal bool UseStockForkA => !Anarchy || KeepA;
         internal bool UseStockForkB => !Anarchy || KeepB;
         private double StockAngle => 6 + 2 * branchRetries;
@@ -90,12 +90,18 @@ namespace Noodle.Mod
         internal double Angle => Math.Max(AngleA, AngleB);
         // An automatic fork can widen after a native shape rejection.
         // Never move a manual angle or a player's repositioned loop.
-        internal bool CanWidenBranch => Loop && A != null && B != null && !JoinAngle.HasValue &&
+        internal bool SharedTaper => A?.Transition?.SharedTaper == true || B?.Transition?.SharedTaper == true;
+        internal bool CanWidenBranch => (Loop || !Straight && SharedTaper) && A != null && B != null && !JoinAngle.HasValue &&
             (UseStockForkA || UseStockForkB) && !CentreMoved && branchRetries < 2;
         internal bool TryWiderBranch()
         {
             if (!CanWidenBranch) return false;
             ++branchRetries;
+            if (!Loop)
+            {
+                Refit(keepContacts: true);
+                return true;
+            }
             alignment = null;
             Path = null;
             ++Revision;

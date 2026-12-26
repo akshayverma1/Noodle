@@ -6,9 +6,10 @@ namespace Noodle.Core
     /// <summary>Copy the actual centreline at a constant horizontal distance.</summary>
     public static class ParallelFit
     {
-        public enum Problem { None, Corner, Fold, Fit }
+        public enum Problem { None, Fold, Fit }
         // More than one native cubic can be needed for an original section.
         // Retain the index and parameter interval for direction and validation.
+        // A circular join belongs to the preceding road's end station [1,1].
         public readonly struct Span
         {
             public readonly NativeSegment Curve;
@@ -45,23 +46,147 @@ namespace Noodle.Core
             spans = null;
             if (survey == null || survey.Count == 0 || survey.Count > NativeFit.MaxSegments ||
                 !LanePose.Finite(distance) || !(halfWidth >= 0)) return Problem.Fit;
-            var result = new List<Span>(survey.Count);
-            Sample end = default;
+            var curves = new NativeSegment[survey.Count];
+            var from = new double[survey.Count];
+            var to = new double[survey.Count];
+            var turns = new double[survey.Count];
             for (int i = 0; i < survey.Count; ++i)
             {
                 if (survey[i]?.Length != 4) return Problem.Fit;
-                var curve = new NativeSegment(survey[i]);
-                var start = new Sample(curve, 0, distance);
-                if (!start.Valid(halfWidth)) return Problem.Fold;
-                if (i > 0 && (end.Pose.DistanceTo(start.Pose) > .035 || Abs(end.Pose.Z - start.Pose.Z) > .025))
-                    return Problem.Corner;
-                end = new Sample(curve, 1, distance);
-                if (!end.Valid(halfWidth)) return Problem.Fold;
-                var error = Fit(curve, i, 0, 1, start, end, distance, halfWidth, result);
+                curves[i] = new NativeSegment(survey[i]);
+                to[i] = 1;
+                if (i == 0) continue;
+                var a = curves[i - 1].At(1);
+                var b = curves[i].At(0);
+                if (!a.IsValid || !b.IsValid || a.DistanceTo(b) > .035 || Abs(a.Z - b.Z) > .025)
+                    return Problem.Fit;
+                double turn = Atan2(a.Tx * b.Ty - a.Ty * b.Tx, a.Tx * b.Tx + a.Ty * b.Ty);
+                if (Abs(turn * distance) <= .035) continue;
+                if (turn * distance > 0)
+                {
+                    // The offsets overlap on the inside. Trim to the actual
+                    // intersection, which can lie on two curved approaches.
+                    if (!Trim(curves[i - 1], curves[i], distance, from[i - 1], out to[i - 1], out from[i]))
+                        return Problem.Fold;
+                }
+                else turns[i] = turn;
+            }
+
+            var result = new List<Span>(survey.Count);
+            for (int i = 0; i < curves.Length; ++i)
+            {
+                var start = new Sample(curves[i], from[i], distance);
+                var end = new Sample(curves[i], to[i], distance);
+                if (!start.Valid(halfWidth) || !end.Valid(halfWidth) || to[i] <= from[i]) return Problem.Fold;
+                int first = result.Count;
+                bool rounded = turns[i] != 0 && Abs(turns[i] * distance) >= Max(NativeFit.MinimumSpan, 2 * halfWidth);
+                if (rounded)
+                {
+                    // A circular outside join stays exactly one offset from
+                    // the corner, even on a switchback. It needs no extension
+                    // of the original roads or new nodes on the original.
+                    var prior = new Sample(curves[i - 1], 1, distance);
+                    if (!Round(result, i - 1, prior, start, turns[i], distance, halfWidth)) return Problem.Fold;
+                }
+                var error = Fit(curves[i], i, from[i], to[i], start, end, distance, halfWidth, result);
                 if (error != Problem.None) return error;
+                if (i > 0 && !rounded)
+                {
+                    // An arc shorter than one road width would leave two
+                    // junctions almost on top of one another. Use the meeting
+                    // point of the tangents for this small outside corner.
+                    double extend = turns[i] == 0 ? 0 : Abs(distance) * Tan(Abs(turns[i]) / 2);
+                    if (!Join(result, first, extend)) return Problem.Fold;
+                }
             }
             spans = result.ToArray();
             return Problem.None;
+        }
+
+        private static bool Trim(NativeSegment a, NativeSegment b, double d, double first, out double t, out double u)
+        {
+            t = 1;
+            u = 0;
+            for (int step = 0; step < 20; ++step)
+            {
+                var left = new Sample(a, t, d);
+                var right = new Sample(b, u, d);
+                var p = left.Pose;
+                var q = right.Pose;
+                double x = q.X - p.X, y = q.Y - p.Y;
+                if (x * x + y * y < 1e-12) return t > first && u < 1;
+                double det = p.Tx * q.Ty - p.Ty * q.Tx;
+                if (Abs(det) < 1e-10 || !(left.Speed > 0 && right.Speed > 0)) return false;
+                double dt = (x * q.Ty - y * q.Tx) / (left.Speed * det);
+                double du = (x * p.Ty - y * p.Tx) / (right.Speed * det);
+                double nextT = Max(first, Min(1, t + dt));
+                double nextU = Max(0, Min(1, u + du));
+                if (nextT == t && nextU == u) return false;
+                t = nextT;
+                u = nextU;
+            }
+            return false;
+        }
+
+        private static bool Join(List<Span> spans, int index, double extend)
+        {
+            var left = spans[index - 1];
+            var right = spans[index];
+            var p = left.Curve.At(1);
+            var q = right.Curve.At(0);
+            double x = (p.X + q.X + (p.Tx - q.Tx) * extend) * .5;
+            double y = (p.Y + q.Y + (p.Ty - q.Ty) * extend) * .5;
+            double z = (p.Z + q.Z) * .5;
+            if (!(extend <= NativeFit.MaxLength)) return false;
+
+            // Move the adjacent control with its endpoint to preserve both
+            // heading and grade. The two trims can be at different heights.
+            LanePose Point(NativePoint v) => new LanePose(v.X, v.Y, v.Z, 1, 0);
+            LanePose Shift(NativePoint v, LanePose end) =>
+                new LanePose(v.X + (x - end.X), v.Y + (y - end.Y), v.Z + (z - end.Z), 1, 0);
+            var join = new LanePose(x, y, z, 1, 0);
+            var a = left.Curve;
+            var b = right.Curve;
+            spans[index - 1] = new Span(new NativeSegment(new[] { Point(a.A), Point(a.B), Shift(a.C, p), join }),
+                left.Source, left.From, left.To);
+            spans[index] = new Span(new NativeSegment(new[] { join, Shift(b.B, q), Point(b.C), Point(b.D) }),
+                right.Source, right.From, right.To);
+            return true;
+        }
+
+        private static bool Round(List<Span> output, int source, Sample a, Sample b, double turn,
+            double d, double halfWidth)
+        {
+            double radius = Abs(d);
+            if (!(radius > halfWidth)) return false;
+            double length = radius * Abs(turn);
+            int n = (int)Ceiling(Max(Abs(turn) / (PI / 2), length / NativeFit.MaxLength));
+            if (n < 1 || n > NativeFit.MaxSegments - output.Count) return false;
+            double handle = 4.0 / 3 * radius * Tan(Abs(turn) / (4 * n));
+            var start = a.Pose;
+            var finish = b.Pose;
+            double cx = start.X + d * start.Ty, cy = start.Y - d * start.Tx;
+            // Interpolate the deck between the two endpoint grades.
+            double rise = finish.Z - start.Z;
+            double ga = a.Grade * .01, gb = b.Grade * .01;
+            double k = 3 * rise - length * (2 * ga + gb), m = length * (ga + gb) - 2 * rise;
+            LanePose Handle(LanePose v, double h, double grade) =>
+                new LanePose(v.X + h * v.Tx, v.Y + h * v.Ty, v.Z + h * grade, v.Tx, v.Ty);
+            var p = start;
+            double g = ga;
+            for (int i = 1; i <= n; ++i)
+            {
+                double t = (double)i / n, c = Cos(turn * t), s = Sin(turn * t);
+                double tx = start.Tx * c - start.Ty * s, ty = start.Tx * s + start.Ty * c;
+                double z = start.Z + t * (ga * length + t * (k + m * t));
+                double next = ga + t * (2 * k + 3 * m * t) / length;
+                var q = i == n ? finish : new LanePose(cx - d * ty, cy + d * tx, z, tx, ty);
+                var arc = new NativeSegment(new[] { p, Handle(p, handle, g), Handle(q, -handle, next), q });
+                output.Add(new Span(arc, source, 1, 1));
+                p = q;
+                g = next;
+            }
+            return true;
         }
 
         private static Problem Fit(NativeSegment curve, int index, double from, double to, Sample a, Sample b,

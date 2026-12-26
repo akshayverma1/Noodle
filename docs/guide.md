@@ -1,12 +1,31 @@
 # Noodle tool guide
 
-[Move](#move) · [Draw](#draw) · [Connect](#connect) · [Tracks](#tracks) · [Loop](#loop) · [Ramp](#ramp) · [Divide and Merge](#divide-and-merge) · [Slope](#slope) · [Smooth](#smooth) · [Parallel](#parallel) · [Settings](#settings)
+[Online guide](https://github.com/akshayverma1/Noodle/wiki) · [What can I select?](#what-can-i-select) · [Move](#move) · [Draw](#draw) · [Connect](#connect) · [Tracks](#tracks) · [Loop](#loop) · [Ramp](#ramp) · [Divide and Merge](#divide-and-merge) · [Slope](#slope) · [Smooth](#smooth) · [Parallel](#parallel) · [Settings](#settings)
 
-Click the bowl or press **Ctrl + Shift + N** to show the toolbar. Hover over a button to see its name and what to pick. Click **×** in the tool panel or click the active tool again to close the panel and leave the toolbar visible. Choose the same tool to resume your draft. Click the bowl again to put Noodle away.
+Click the bowl or press **Ctrl + Shift + N** to show the toolbar. Change the shortcut in **Options → Noodle → Keyboard shortcut**. Hover over a button to see its name and what to pick. Click **×** in the tool panel or click the active tool again to close the panel and leave the toolbar visible. Choose the same tool to resume your draft. Click the bowl again to put Noodle away.
 
 **Right-click** steps back one pick. **Esc** cancels a numeric edit or a pending move first. Otherwise it closes Noodle. Switching tools usually starts a fresh draft.
 
 If **Anarchy** is available, Noodle turns it on when you open a tool. You can switch it off from the tool panel. Closing the panel restores the previous setting. Simply opening the toolbar leaves Anarchy alone.
+
+## What can I select?
+
+In **Slope**, **Smooth** and **Parallel**, click A to see which nodes can be B. Grey circles mark available ends. Hover to see the route and click to keep it outlined. To extend or shorten it, click another grey node. A stays put. Right-click to go back one step.
+
+| Tool | What determines the selection |
+| --- | --- |
+| Slope | Follow the connected network through road changes and junctions. A road passing overhead has no shared node. Point at a segment to choose that approach when routes tie. |
+| Smooth | Leave at least one node between the ends. A bend needs a movable interior node. End the stretch at a junction or a change of road type. |
+| Parallel | A single segment is enough. Follow one continuous road or track of the same type and lane layout. A sharp corner is fine. A junction or change of type can be an endpoint. |
+| Move | Pick an open end, an ordinary two-section node or a point along a section. Elastic movement stops at branches and changes of type. A building connection can prevent inserting a new node. |
+| Connect | For a road, use a point along a lane, a through node or an open end. An existing intersection with several branches cannot take another Connect pick. The two picks need separate sections. For tracks, use matching open ends. |
+| Draw | Use Auto to cross a road at its height. Keep crossings at least 3 m apart and cross a given section once per build. Start a new stretch for a second crossing. |
+| Ramp | Start at a compatible open end, along a road or at a through node. Adding or removing lanes needs a suitable unlocked road. Use Keep to share a lane. |
+| Divide and Merge | Divide starts at an open two-way end. Merge needs two open one-way ends with traffic in opposite directions. |
+
+You can select a route even when a particular edit won’t fit. A tight bend can fold the inside edge over itself. A bridge can run out of clearance or put a side road outside its height range. Read the message on **Build** and adjust the gap, slope or length.
+
+Noodle currently handles up to 128 sections per Move or Smooth edit and up to 128 source and fitted sections in Parallel. On a long route, work in stretches. Fixed or building-owned networks are excluded from editing.
 
 ## Move
 
@@ -47,6 +66,8 @@ Once you place two points, **Build** checks the road between the points you’ve
 
 Choose the lane where traffic should leave at A and the lane it should reach at B. The lane numbers count from the driver’s left. **Curve**, **Straight** and **Loop** keep the two picks when you switch shape. With snapping on, aim near a through node to reuse it. Drag A or B in either direction along the road, including past a through node, or across lanes. The handle stops at a branch.
 
+**Read the marker.** A green ring means you’ve snapped to a node. The dark arrow inside the white marker shows the lane direction. At A, the incoming lane carries traffic to the connector. At B, the outgoing lane carries it away. You can snap where a two-lane highway widens to three lanes or where three lanes narrow to two. If there’s no spare lane for the turn, traffic shares the outside lane.
+
 **Read the arrows.** The green arrows show the directions available on the connector. A one-way ramp has one direction even between two-way roads. A two-way connection shows opposing arrows, one on each side. On a shared single track they sit a little way apart along the rails. The white arrow at each pick follows the particular lane you selected.
 
 **Round a corner.** If the two roads point into a corner, **Curve** uses the longer approach as a straight run before or after the turn. Between parallel roads running the same way you’ll get an S-curve. For opposing one-way ends, **Curve** makes a U-turn if there’s room. **Straight** draws a direct link with angled joins. Use **Loop** for a crossing with separate levels. Drag **Bend** to move the middle sideways, or set it to 0 to restore the automatic shape.
@@ -59,7 +80,7 @@ Open **Connector road**. **Recommended** starts with the one-lane one-way highwa
 
 **Balance** subtracts the connector’s lane count at an exit and adds it at a merge where compatible unlocked roads are available. **Keep** shares a lane. For a lane that ends at a junction, aim at the disappearing lane. Use **Align** to line up the narrower section where the surviving lanes are offset.
 
-When a road narrows, the game can flag a particular lane movement as unsafe even if a route exists. Hover over the warning on **Build** for details. Try dragging A to another lane or choosing a different connector.
+**Review turn** means the game found a route but marked a lane movement as unsafe. This can happen when a turn shares a lane at a change in road width. Hover over **Build** for details. Try moving A or B to a different lane or choosing a different connector.
 
 ## Tracks
 
@@ -117,7 +138,7 @@ Adjust **Road gap**, **Taper length** and **Straight run** on the map or in the 
 
 ## Slope
 
-Look for the grey nodes on the map. Choose A, then hover along the same road or track to see the stretch you’ll edit. Hover over a segment to include it through the far node, or point directly at the node you want. Click B to keep the outline visible as you adjust the slope. The profile reads from A to B.
+Look for the grey nodes on the map. Choose A, then hover over a connected road or track to see the stretch you’ll edit. The route can pass through junctions and changes of road type. Hover over a segment to include it through the far node, or point directly at the node you want. Click B to keep the outline visible as you adjust the slope. The profile reads from A to B.
 
 | Shape | Use it to |
 | --- | --- |
@@ -125,7 +146,7 @@ Look for the grey nodes on the map. Choose A, then hover along the same road or 
 | Crest or dip | Raise a bridge or lower a tunnel. Drag the marker to set the approach length and add a level section. |
 | Free end | Hold one end still and adjust the other. A positive grade climbs away from the held end. |
 
-**Interior nodes → Keep** uses existing node positions. **Slide** redistributes the same nodes along the alignment. A sharp corner needs its own node. If every node marks a corner, use Keep or smooth the road first.
+**Interior nodes → Keep** uses existing node positions. **Slide** redistributes the same nodes along the alignment. Junctions, changes of type and sharp corners keep their positions on the map. They can still change height. Use Keep if there are no other nodes to slide.
 
 A height relative to A only equals the clearance over a crossing when A and the crossing are level. Check the actual span, terrain and pillars. Use **Underground** to inspect tunnels.
 
@@ -137,9 +158,11 @@ Try the same stretch at 0 m and 160 m. Compare the minimum radius in both previe
 
 ## Parallel
 
-Choose **Parallel** and select two nodes on a continuous road or track. Drag the orange handle to set the gap between the edges. Cross the original centreline to switch sides and drag back to switch again. The side buttons use the view looking from A to B. **Same** and **Opposite** control traffic direction independently. If a tight bend folds the copy over itself, reduce the gap or choose the outside of the bend.
+Choose **Parallel** and select two nodes on a continuous road or track. Drag the orange handle to set the gap between the edges. Cross the original centreline to switch sides and drag back to switch again. The side buttons use the view looking from A to B. **Same** and **Opposite** control traffic direction independently. At a sharp corner, Noodle trims the inside edges to their meeting point. On the outside, the copy follows a short arc around the corner, or meets at a point if there’s too little room for an arc. If the gap uses up a whole section on the inside, reduce it or switch sides.
 
 ## Settings
+
+To change the toolbar shortcut, open the game’s **Options → Noodle → Keyboard shortcut** and select **Toggle Noodle toolbar**. The default is **Ctrl + Shift + N**. The bowl tooltip and Help show your current shortcut. The bowl still works if you clear the shortcut.
 
 Open the sliders button from any editor. You can change all the shared preferences in one place, including settings for tools you have yet to open.
 
@@ -147,7 +170,7 @@ Open the sliders button from any editor. You can change all the shared preferenc
 | --- | --- |
 | Reach | Sets the spread of an elastic move along each side of the selection. |
 | Transition | **Clothoid** changes curvature at a constant rate. **Bloss** eases the rate at the ends. |
-| Ramp angle | **Auto** starts a shared fork at 6° and can try 8° or 10° for a tight loop. With Anarchy, a lane that ends or begins uses 0°. A manual angle applies to both ends. |
+| Ramp angle | In Connect, **Auto** starts a shared fork at 6°. If the game rejects the shape, Noodle can try 8° or 10° on loops and on curves that share a lane where the road changes width. With Anarchy, a lane that ends or begins uses 0°. A manual angle applies to both ends. |
 | End transitions | Sets the share of the bend used by each transition. A straight approach is outside that length. |
 | Spiral length | Sets a loop’s transition length as a percentage of its radius. |
 

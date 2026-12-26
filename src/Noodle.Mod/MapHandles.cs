@@ -233,9 +233,12 @@ namespace Noodle.Mod
                 return;
             }
             if (Session.A == null) return;
-            Add(Grip.A, plan?.Start?.Contact + new float3(0, .45f, 0) ?? At(Session.A.Pose(Session.LaneA)));
+            // The previous preview can survive until the tool update after
+            // a reset, lane change or fresh click. Never drag its old contact.
+            var current = revision == Session.Revision ? plan : null;
+            Add(Grip.A, current?.Start?.Contact + new float3(0, .45f, 0) ?? At(Session.A.Pose(Session.LaneA)));
             if (Session.B == null) return;
-            Add(Grip.B, plan?.End?.Contact + new float3(0, .45f, 0) ?? At(Session.B.Pose(Session.LaneB)));
+            Add(Grip.B, current?.End?.Contact + new float3(0, .45f, 0) ?? At(Session.B.Pose(Session.LaneB)));
             if (path == null || Session.Straight) return;
             var pose = path.BendPoint;
             if (!Session.Loop)

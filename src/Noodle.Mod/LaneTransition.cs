@@ -12,15 +12,20 @@ namespace Noodle.Mod
     // selection. The logical node can be offset from either road mouth.
     internal sealed class LaneTransition
     {
+        // Wide is the selected approach at A or departure at B. In Ramp
+        // it always has the extra lanes. In Connect it can be either side.
         internal HighwaySection Wide, Narrow;
         internal Entity Node;
         internal float3 Position, Mouth;
         internal float2 Forward;
         internal bool Exit;
-        internal int Through;
+        internal int Through, ReturnThrough;
+        internal bool ReturnChanges;
         internal float[] Offsets, NarrowOffsets;
 
-        internal bool Continuous => Through == Offsets.Length;
+        internal bool Continuous => Through == Offsets.Length && !ReturnChanges;
+        internal bool Shared => Through >= Offsets.Length;
+        internal bool SharedTaper => Through > Offsets.Length;
         internal bool NarrowEnd => Narrow.Ends.m_End == Node;
         internal Entity Far => NarrowEnd ? Narrow.Ends.m_Start : Narrow.Ends.m_End;
 
@@ -30,7 +35,7 @@ namespace Noodle.Mod
         // at the real mouths, not at the recentered logical junction.
         internal float Correction(bool right)
         {
-            if (Continuous) return 0;
+            if (Shared || ReturnChanges) return 0;
             var axis = Narrow.Axis;
             var other = NarrowEnd ? axis.d : axis.a;
             var tangent = math.normalizesafe(NarrowEnd ? axis.d.xz - axis.c.xz : axis.b.xz - axis.a.xz)
@@ -71,7 +76,7 @@ namespace Noodle.Mod
     internal sealed partial class HighwayLanes
     {
         internal LaneTransition Transition { get; private set; }
-        internal int ChangedLanes => Transition == null ? 0 : Count - Transition.Through;
+        internal int ChangedLanes => Transition == null || Transition.Shared ? 0 : Count - Transition.Through;
         internal Entity Attachment(EntityManager em, bool outgoing) => Transition != null && Transition.Exit == outgoing
             ? Transition.Node : FreeNode(em, outgoing);
 
@@ -148,16 +153,17 @@ namespace Noodle.Mod
             if (u == null || v == null) return false;
             // A regular two-way node has two valid approaches. Use the
             // nearer carriageway instead of the buffer's storage order.
-            TryTransition(node, pos, u, v, hit, exit, leftHand, direct, out road, allowContinuous: true);
-            if (TryTransition(node, pos, v, u, hit, exit, leftHand, direct, out var other, allowContinuous: true) &&
+            TryTransition(node, pos, u, v, hit, exit, leftHand, direct, out road, allowShared: true);
+            if (TryTransition(node, pos, v, u, hit, exit, leftHand, direct, out var other, allowShared: true) &&
                 (road == null || other.SnapDistance(hit, exit) < road.SnapDistance(hit, exit))) road = other;
             return road != null;
         }
 
-        // A leaves the wider incoming road. B joins the wider outgoing
-        // road. Read the directed ports regardless of edge storage order.
+        // A needs an incoming lane and B an outgoing lane. For Connect a
+        // taper the other way shares the outside lane with through traffic.
+        // Ramp still uses the surplus to infer whether it is an on/off-ramp.
         internal static bool TryTransition(Entity node, float3 pos, HighwaySection wide, HighwaySection narrow,
-            float3 hit, bool exit, bool leftHand, bool direct, out HighwayLanes road, bool allowContinuous = false)
+            float3 hit, bool exit, bool leftHand, bool direct, out HighwayLanes road, bool allowShared = false)
         {
             road = null;
             bool atEnd = wide.Ends.m_End == node, otherEnd = narrow.Ends.m_End == node;
@@ -166,8 +172,10 @@ namespace Noodle.Mod
             int count = reverse ? wide.Backward : wide.Forward;
             int through = otherReverse ? narrow.Backward : narrow.Forward;
             int opposite = reverse ? wide.Forward : wide.Backward;
-            if (through <= 0 || count < through || count == through && !allowContinuous || count > 32 ||
-                opposite != (otherReverse ? narrow.Forward : narrow.Backward)) return false;
+            int returning = otherReverse ? narrow.Forward : narrow.Backward;
+            if (count <= 0 || through <= 0 || count > 32 || through > 32 || opposite > 32 || returning > 32 ||
+                (opposite == 0) != (returning == 0) ||
+                !allowShared && (count <= through || opposite != returning)) return false;
             var axis = wide.Axis;
             float3 mouth = atEnd ? axis.d : axis.a;
             float2 forward = math.normalizesafe(atEnd ? axis.d.xz - axis.c.xz : axis.b.xz - axis.a.xz)
@@ -220,7 +228,7 @@ namespace Noodle.Mod
             System.Array.Sort(common);
             if (!direct)
             {
-                if (along > trim + SnapMetres || math.abs(across) > wide.Width / 2 + 3) return false;
+                if (along > trim + SnapMetres || math.abs(across) > math.max(wide.Width, narrow.Width) / 2 + 3) return false;
                 // Either mesh can be cut back for a taper. Measure the
                 // gap on the narrow side as well so the magnet covers
                 // either visible lane end, even with asymmetric shoulders.
@@ -237,7 +245,8 @@ namespace Noodle.Mod
             {
                 Opposite = opposite,
                 Transition = new LaneTransition { Node = node, Wide = wide, Narrow = narrow, Exit = exit,
-                    Position = pos, Mouth = mouth, Forward = forward, Through = through, Offsets = lanes, NarrowOffsets = common }
+                    Position = pos, Mouth = mouth, Forward = forward, Through = through, ReturnThrough = returning,
+                    ReturnChanges = returning != opposite, Offsets = lanes, NarrowOffsets = common }
             };
             return true;
         }

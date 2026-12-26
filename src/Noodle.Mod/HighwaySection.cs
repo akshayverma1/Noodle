@@ -96,6 +96,17 @@ namespace Noodle.Mod
             return source;
         }
 
+        // A node can touch a road, a track and an uneditable service edge.
+        // Use the same eligibility rule for a direct hit and for the path out of A.
+        internal static HighwaySection ReadStretch(EntityManager em, Entity id, bool copy, TrackTypes? track)
+        {
+            var road = Read(em, id, true);
+            if (road == null || track.HasValue && road.Track != track.Value) return null;
+            bool editable = copy ? HighwayCatalog.Available(em, road.Type, road.Rail) :
+                em.HasComponent<PlaceableNetData>(road.Type);
+            return editable ? road : null;
+        }
+
         internal bool Current(EntityManager em) => (geometryOnly ? HeightEdge(em, Id) :
             Rail ? TrackGeometry.Read(em, Id, null, Snapshot) :
             HighwayLanes.ReadLanes(em, Id, null, Snapshot)) &&
@@ -336,7 +347,7 @@ namespace Noodle.Mod
         }
 
         internal static bool TryPick(EntityManager em, Entity hitObject, float3 hit, WorkMode mode, bool leftHand,
-            out HighwayPick pick, out string message, bool entry = false, bool snap = true)
+            out HighwayPick pick, out string message, bool entry = false, bool snap = true, TrackTypes? track = null)
         {
             pick = null;
             entry &= mode == WorkMode.Split;
@@ -355,6 +366,10 @@ namespace Noodle.Mod
                 "Pick a point along a road or track, or an open end.";
             Entity node = Entity.Null;
             Entity edge = hitObject;
+            HighwaySection Approach(Entity id) => mode == WorkMode.Slope ? HighwaySection.ReadHeight(em, id) :
+                stretch ? HighwaySection.ReadStretch(em, id, mode == WorkMode.Parallel, track) :
+                HighwaySection.Read(em, id, true);
+            HighwaySection road;
             if (em.HasComponent<Node>(hitObject))
             {
                 node = hitObject;
@@ -362,11 +377,11 @@ namespace Noodle.Mod
                 if (stretch ? degree < 1 : degree != 1 && (mode != WorkMode.Move || degree != 2)) return false;
                 var connected = em.GetBuffer<ConnectedEdge>(node, true);
                 edge = connected[0].m_Edge;
-                if (mode == WorkMode.Slope)
-                    for (int i = 1; i < connected.Length && !HighwaySection.HeightEdge(em, edge); ++i)
-                        edge = connected[i].m_Edge;
+                road = Approach(edge);
+                for (int i = 1; stretch && road == null && i < connected.Length; ++i)
+                    road = Approach(connected[i].m_Edge);
             }
-            var road = mode == WorkMode.Slope ? HighwaySection.ReadHeight(em, edge) : HighwaySection.Read(em, edge, true);
+            else road = Approach(edge);
             if (road == null) return false;
             bool move = mode == WorkMode.Move;
             var axis = road.Axis;

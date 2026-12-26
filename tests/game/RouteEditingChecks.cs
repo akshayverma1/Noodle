@@ -25,7 +25,7 @@ namespace Noodle.Mod
         {
             var raycasts = World.GetExistingSystemManaged<RaycastSystem>();
             var context = new object();
-            var probes = new List<(float3 At, float3 Ray, Entity Node, int Delta, bool Highway)>();
+            var probes = new List<(float3 At, float3 Ray, Entity Node, int Delta, int Before, int After)>();
             bool done = false;
             editorChecks.Enqueue(("Connect hover over continuous highway and street nodes", 13, step =>
             {
@@ -33,16 +33,17 @@ namespace Noodle.Mod
                 if (step == 4)
                 {
                     if (tool.Session.A != null || tool.Session.B != null) throw new Exception("Expected fresh Connect");
-                    foreach (var highway in new[] { true, false })
+                    foreach (var (p, before, after) in new[] {
+                        (EditorRow(2, 0), 2, 2), (origin + new float3(-560, 0, -315), 1, 1),
+                        (origin + new float3(-180, 0, -535), 2, 3), (origin + new float3(15, 0, -652), 3, 2) })
                     {
-                        float3 p = highway ? EditorRow(2, 0) : origin + new float3(-560, 0, -315);
                         var node = EntityManager.GetComponentData<Edge>(GradeEdge(p, false)).m_End;
                         foreach (var side in new[] { -2f, 2f })
                         foreach (var dx in new[] { -24, -11, -5, -1, 0, 1, 5, 11, 24 })
                         foreach (var ray in new[] { new float3(0, -1, 0), new float3(.6f, -1, -.35f) })
                         {
                             var at = p + new float3(dx, 0, side);
-                            probes.Add((at, ray, node, dx, highway));
+                            probes.Add((at, ray, node, dx, before, after));
                             raycasts.AddInput(context, new RaycastInput
                             {
                                 m_Line = new Line3.Segment(at - ray * 120, at + ray * 40),
@@ -71,18 +72,24 @@ namespace Noodle.Mod
                         ++checkedPoints;
                         bool near = math.abs(sample.Delta) < 20;
                         bool found = tool.TryRoadHover(target, hit, eye, sample.Ray, 3, first, out var road, out var why);
-                        bool ok = found && (near ? road.Transition?.Node == sample.Node && road.Transition.Continuous &&
+                        int selected = first ? sample.Before : sample.After;
+                        int through = first ? sample.After : sample.Before;
+                        bool ok = found && (near ? road.Transition?.Node == sample.Node &&
+                            road.Count == selected && road.Transition.Through == through &&
+                            road.Transition.Shared == (selected <= through) &&
+                            road.ChangedLanes == math.max(0, selected - through) &&
                             road.Transition.Exit == first && math.abs((float)road.Pose(road.NearestLane).X -
                                 (sample.At.x - sample.Delta)) < .02f : road.Along && road.Transition == null);
                         if (found && first && near)
                         {
                             tool.TestAim(road);
-                            ok &= tool.Hint.Contains("Snapped to node") && tool.Session.A == null;
+                            ok &= tool.Hint.Contains(sample.Before == sample.After ? "Snapped to node" :
+                                $"Snapped to {sample.Before} → {sample.After}") && tool.Session.A == null;
                         }
                         if (!ok)
                         {
                             ++missed;
-                            failure ??= $"highway {sample.Highway} dx {sample.Delta} A {first}, ray {sample.Ray}, " +
+                            failure ??= $"lanes {sample.Before}->{sample.After} dx {sample.Delta} A {first}, ray {sample.Ray}, " +
                                 $"target {target.Index}, expected {sample.Node.Index}, hit {hit}, " +
                                 $"node {road?.Transition?.Node.Index}, along {road?.Along}, {why}";
                         }
@@ -105,6 +112,199 @@ namespace Noodle.Mod
                 finally { tool.Command("snap"); }
                 done = true;
             }));
+        }
+
+        private void QueueSelectionChecks(Action connect, Action<bool> anarchy)
+        {
+            float3 P(float x, float z) => origin + new float3(x, 0, z);
+            var d = tool.Design;
+            void Need(bool ok, string message)
+            {
+                if (!ok) throw new Exception(message + ". " + tool.BuildStatus + " " + d.Message);
+            }
+            HighwayPick At(float3 p, bool start = false)
+            {
+                var ends = EntityManager.GetComponentData<Edge>(GradeEdge(p, start));
+                var node = start ? ends.m_Start : ends.m_End;
+                Need(HighwayPick.TryPick(EntityManager, node, p, d.Mode, left, out var pick, out var why), why);
+                return pick;
+            }
+            foreach (var mode in new[] { "slope", "parallel", "smooth" })
+            {
+                HighwayPick first = null, initial = null, further = null, elsewhere = null;
+                editorChecks.Enqueue((mode + " hides disconnected ends, extends B and shortens without losing settings", 33, step =>
+                {
+                    if (step == 0)
+                    {
+                        anarchy(true);
+                        tool.Command(mode);
+                        tool.Command("reset");
+                        tool.Command("defaults");
+                        first = At(EditorRow(1, 0));
+                        initial = At(EditorRow(3, 0));
+                        further = At(EditorRow(5, 0));
+                        elsewhere = At(EditorRow(4, 1));
+                        tool.PickNetwork(first);
+                        Need(!tool.CanEndRun(first) && !tool.CanEndRun(elsewhere) &&
+                            tool.CanEndRun(initial) && tool.CanEndRun(further) &&
+                            tool.CanEndRun(At(EditorRow(2, 0))) == (mode != "smooth"), "Wrong highlighted targets");
+                        tool.PickNetwork(elsewhere);
+                        Need(d.AwaitingEnd && d.Pick == first, "Accepted disconnected B");
+                        tool.PickNetwork(initial);
+                    }
+                    if (step == 7)
+                    {
+                        Need(d.Chain?.Count == 2, "Initial range");
+                        if (mode == "slope")
+                        {
+                            tool.Command("slope-crest");
+                            tool.Command("nodes-slide");
+                            tool.Command("set-rise:1");
+                        }
+                        else tool.Command(mode == "parallel" ? "set-gap:7" : "set-smoothing:70");
+                    }
+                    if (step == 12)
+                    {
+                        tool.PickNetwork(elsewhere);
+                        Need(d.EndPick == initial, "Bad click cleared B");
+                        tool.PickNetwork(further);
+                    }
+                    if (step == 20 || step == 33)
+                    {
+                        Need(d.Pick == first && d.EndPick == (step == 20 ? further : initial) &&
+                            d.Chain?.Count == (step == 20 ? 4 : 2) && d.Path != null, "Wrong range after moving B");
+                        Need(mode == "slope" ? d.SlideNodes && d.SlopeMode == Noodle.Core.SlopeShape.Crest :
+                            mode == "parallel" ? d.Gap == 7 : d.Smoothing == 70, "Lost settings");
+                        if (step == 20)
+                        {
+                            if (mode == "slope") tool.Command("set-peak:195");
+                            tool.PickNetwork(initial);
+                        }
+                        else if (mode == "slope") Need(d.PeakMetres <= d.MaxPeak, "Peak outside the shorter route");
+                    }
+                }));
+            }
+
+            SlopeRoute prior = null;
+            editorChecks.Enqueue(("Editable approach after a fixed edge and Slope draft refresh", 20, step =>
+            {
+                if (step == 0)
+                {
+                    tool.Command("slope");
+                    tool.Command("reset");
+                    var at = EditorRow(2, 0);
+                    var node = At(at).Node;
+                    var fixedEdge = EntityManager.GetBuffer<ConnectedEdge>(node, true)[0].m_Edge;
+                    // On the disposable map, make the first approach read-only
+                    // just for this hit test. The other approach is still usable.
+                    Need(!EntityManager.HasComponent<Fixed>(fixedEdge), "Already fixed");
+                    EntityManager.AddComponent<Fixed>(fixedEdge);
+                    try
+                    {
+                        foreach (var mode in new[] { WorkMode.Smooth, WorkMode.Parallel, WorkMode.Slope })
+                            Need(HighwayPick.TryPick(EntityManager, node, at, mode, left, out var pick, out _) &&
+                                pick.First.Id != fixedEdge, "Skipped the editable approach for " + mode);
+                    }
+                    finally { EntityManager.RemoveComponent<Fixed>(fixedEdge); }
+                    tool.PickNetwork(At(EditorRow(1, 0)));
+                    tool.PickNetwork(At(EditorRow(3, 0)));
+                    prior = d.Route;
+                }
+                if (step == 6) tool.Command("collapse");
+                if (step == 12) tool.Command("slope");
+                if (step == 20)
+                    Need(prior != null && d.Route != prior && d.Chain?.Count == 2 &&
+                        tool.CanEndRun(At(EditorRow(5, 0))), "Stale selection after resuming Slope");
+            }));
+
+            foreach (bool outside in new[] { true, false })
+            {
+                RoadPlan built = null;
+                HighwayPick a = null, b = null;
+                editorChecks.Enqueue(("Parallel " + (outside ? "outside" : "inside") + " a 90 degree corner", 35, step =>
+                {
+                    if (step == 0)
+                    {
+                        tool.Command("parallel");
+                        tool.Command("reset");
+                        tool.Command("defaults");
+                        anarchy(false);
+                        a = At(P(458, -55), true);
+                        b = At(P(546, 33));
+                        tool.PickNetwork(a);
+                        tool.PickNetwork(b);
+                        tool.Command(outside ? "right" : "left");
+                        tool.Command("set-gap:8");
+                    }
+                    if (step == 15)
+                    {
+                        built = tool.Pending;
+                        Need(built != null && built.Courses.Length == (outside ? 3 : 2) &&
+                            built.Originals == null && d.Chain.Count == 2, "Wrong corner plan");
+                        Apply("Parallel " + (outside ? "outside" : "inside") + " corner");
+                    }
+                    if (step == 35)
+                    {
+                        Need(a.Current(EntityManager) && b.Current(EntityManager), "Original changed");
+                        Entity begin = GradeEdge(built.Courses[0].m_Curve.a, true);
+                        Entity end = GradeEdge(built.Courses[built.Courses.Length - 1].m_Curve.d, false);
+                        Need(RouteProbe.Check(EntityManager, begin, end, out var lanes), "Missing lane links " + lanes);
+                        Need(PathProbe.Check(World, begin, end, out var path), "Missing route " + path);
+                    }
+                }));
+            }
+
+            double exitAngle = 0, entryAngle = 0;
+            foreach (bool unrestricted in new[] { true, false })
+            {
+                HighwayLanes a = null, b = null;
+                editorChecks.Enqueue(("Connect 2 to 3 at A and 3 to 2 at B, Anarchy " + unrestricted, 34, step =>
+                {
+                    if (step == 0)
+                    {
+                        connect();
+                        anarchy(unrestricted);
+                        tool.Command("curve");
+                        var p = P(-180, -535);
+                        var q = P(15, -652);
+                        Need(HighwayLanes.TryPick(EntityManager, GradeEdge(p, false), p - new float3(0,0,3),
+                            out a, out _, true, left), "Missed A");
+                        Need(HighwayLanes.TryPick(EntityManager, GradeEdge(q, true), q + new float3(0,0,3),
+                            out b, out _, false, left), "Missed B");
+                        tool.Session.Pick(a);
+                        tool.Session.Pick(b);
+                    }
+                    if (step == 16)
+                    {
+                        var plan = tool.Pending;
+                        Mod.Log.Info($"Shared taper angles {tool.Session.AngleA:F1}/{tool.Session.AngleB:F1}, " +
+                            $"Anarchy {tool.Anarchy.Enabled}, {tool.BuildStatus}");
+                        Need(tool.CanBuild && plan.Start.Existing && plan.End.Existing && tool.Session.KeepA &&
+                            tool.Session.KeepB && !plan.Start.Realigned && !plan.End.Realigned &&
+                            plan.Start.EntryCount == 2 && plan.Start.ExitCount == 3 &&
+                            plan.End.EntryCount == 3 && plan.End.ExitCount == 2, "Shared tapers");
+                        if (unrestricted)
+                        {
+                            exitAngle = tool.Session.AngleA;
+                            entryAngle = tool.Session.AngleB;
+                        }
+                        else
+                        {
+                            Need(exitAngle > 0 && entryAngle > 0 && exitAngle == tool.Session.AngleA &&
+                                entryAngle == tool.Session.AngleB, "Anarchy changed a shared fork");
+                            Apply("Shared tapers");
+                        }
+                    }
+                    if (!unrestricted && step == 34)
+                    {
+                        var entry = GradeEdge(P(-260, -535), true);
+                        var exit = GradeEdge(P(95, -652), false);
+                        Need(PathProbe.Check(World, entry, exit, out var path), "Connector path " + path);
+                        Need(PathProbe.Check(World, entry, GradeEdge(P(-100, -535), false), out _) &&
+                            PathProbe.Check(World, GradeEdge(P(-65, -652), true), exit, out _), "Through paths lost");
+                    }
+                }));
+            }
         }
 
         private void QueueSlopeChecks(Action<bool> anarchy)

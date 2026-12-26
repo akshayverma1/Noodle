@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Colossal;
 using Colossal.IO.AssetDatabase;
+using Game.Input;
 using Game.Modding;
 using Game.Settings;
 using Game.UI;
@@ -8,15 +9,21 @@ using Game.UI;
 namespace Noodle.Mod
 {
     [FileLocation("Noodle")]
-    [SettingsUIGroupOrder(Geometry, Grades)]
-    [SettingsUIShowGroupName(Geometry, Grades)]
+    [SettingsUIGroupOrder(Shortcuts, Geometry, Grades)]
+    [SettingsUIShowGroupName(Shortcuts, Geometry, Grades)]
+    [SettingsUIKeyboardAction(ToggleAction, ActionType.Button, Usages.kToolUsage)]
     public sealed class NoodleSettings : ModSetting
     {
         internal const string General = "General", Grades = "GradeLimits", Geometry = "Geometry";
+        internal const string Shortcuts = "Shortcuts", ToggleAction = nameof(ToggleToolbar);
         internal const float RoadDefault = 6, RailDefault = 1.5f;
         internal const float MaxPercent = 100;
 
         public NoodleSettings(IMod mod) : base(mod) => SetDefaults();
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.N, ToggleAction, ctrl: true, shift: true)]
+        public ProxyBinding ToggleToolbar { get; set; }
 
         [SettingsUISection(General, Geometry)]
         public bool Bloss { get; set; }
@@ -93,6 +100,10 @@ namespace Noodle.Mod
             {
                 { settings.GetSettingsLocaleID(), "Noodle" },
                 { settings.GetOptionTabLocaleID(NoodleSettings.General), "General" },
+                { settings.GetOptionGroupLocaleID(NoodleSettings.Shortcuts), "Keyboard shortcut" },
+                { settings.GetBindingMapLocaleID(), "Noodle" },
+                { settings.GetBindingKeyLocaleID(NoodleSettings.ToggleAction), "Toggle Noodle toolbar" },
+                { settings.GetBindingKeyHintLocaleID(NoodleSettings.ToggleAction), "Show or hide Noodle’s toolbar." },
                 { settings.GetOptionGroupLocaleID(NoodleSettings.Grades), "Grade limits" },
                 { settings.GetOptionGroupLocaleID(NoodleSettings.Geometry), "Tool settings" }
             };
@@ -101,6 +112,8 @@ namespace Noodle.Mod
                 text[settings.GetOptionLabelLocaleID(key)] = name;
                 text[settings.GetOptionDescLocaleID(key)] = description;
             }
+            Add(NoodleSettings.ToggleAction, "Toggle Noodle toolbar",
+                "Choose a shortcut to show or hide Noodle. You can always click the bowl in the top left.");
             Add(nameof(settings.Bloss), "Use Bloss transitions",
                 "Ease more gently into each bend in Draw, Connect, Merge and Smooth. Turn off to use clothoids.");
             Add(nameof(settings.MoveReach), "Move reach (m)",

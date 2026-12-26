@@ -14,6 +14,7 @@ namespace Noodle.Mod
     internal sealed partial class NetworkDesign
     {
         internal SlopeRoute Route;
+        private bool RetargetSlope;
         internal SlopeShape SlopeMode;
         internal SlopeProfile Slope;
         internal double[] Stations;
@@ -30,6 +31,7 @@ namespace Noodle.Mod
         private void ResetSlope()
         {
             Slope = null;
+            RetargetSlope = false;
             SlopeMode = SlopeShape.Between;
             Ease = null;
             Stations = null;
@@ -206,6 +208,15 @@ namespace Noodle.Mod
             Stations = distances;
             StartFree = HighwaySection.Degree(em, Chain.Start) == 1;
             EndFree = HighwaySection.Degree(em, Chain.End) == 1;
+            if (RetargetSlope)
+            {
+                // Keep the chosen height, easing and Keep/Slide setting. A
+                // shorter selection may no longer have a movable tip or crest.
+                RetargetSlope = false;
+                if (SlopeMode == SlopeShape.End && !(FromEnd ? StartFree : EndFree) ||
+                    SlopeMode == SlopeShape.Crest && n < 2) SlopeMode = SlopeShape.Between;
+                if (SlopeMode == SlopeShape.Crest) SetStops(PeakMetres, LevelMetres);
+            }
             if (SlopeMode == SlopeShape.End && !(FromEnd ? StartFree : EndFree))
                 return "The end to be raised is attached. Select an open end or keep both ends fixed.";
             if (SlopeMode == SlopeShape.Crest && n < 2)

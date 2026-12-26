@@ -27,6 +27,7 @@ namespace Noodle.Mod
         internal Entity Junction, Entering, Leaving;
         internal bool Interior => Node == Entity.Null;
         internal bool Existing => Source.Transition != null;
+        internal bool SharedTaper => Source.Transition?.SharedTaper == true;
         internal bool Moved;
         internal double Room, Turn;
         internal Entity Anchor => Interior && After == null ? Source.Edge : Node;
@@ -87,6 +88,10 @@ namespace Noodle.Mod
             float width = em.GetComponentData<NetGeometryData>(point.Prefab).m_DefaultWidth;
             // The native splitter tests both road footprints. Prefer a first
             // junction beyond them, including the 4 m end of a narrow ramp.
+            // On a 2 -> 3 exit (or 3 -> 2 entry) the selected lane
+            // belongs to the smaller arm. The first new node has to clear
+            // the larger pavement, including the cut back towards the fork.
+            if (point.SharedTaper) width = math.max(width, source.Transition.Narrow.Width);
             float endRadius = math.max(4f, road.Width * .5f);
             point.nodeClearance = width * .5f + endRadius + .1f;
             point.nodeInset = endRadius * .5f;
@@ -96,19 +101,19 @@ namespace Noodle.Mod
                 if (change.Exit != outgoing || free == Entity.Null || !change.Current(em))
                     return $"The node at {id} has changed. Pick it again.";
                 if (lane != 1 && lane != source.Count) return $"Choose the left or right edge at {id}.";
-                if (!change.Continuous && (road.Lanes != source.ChangedLanes || road.Back != 0))
+                if (!change.Shared && (road.Lanes != source.ChangedLanes || road.Back != 0))
                     return $"The lane change at {id} needs a one-way connector with {source.ChangedLanes} " +
                         (source.ChangedLanes == 1 ? "lane." : "lanes.");
                 double side = selected.Tx * (other.Y - selected.Y) - selected.Ty * (other.X - selected.X);
-                bool right = change.Continuous && source.Count == 1 ? side > 0 : lane == source.Count;
-                if (change.Continuous && !loop && (right ? side : -side) < -width)
+                bool right = change.Shared && source.Count == 1 ? side > 0 : lane == source.Count;
+                if (change.Shared && !loop && (right ? side : -side) < -width)
                     return $"Pick lane {(right ? 1 : source.Count)} at {id} to face the ramp.";
                 point.T = outgoing != source.Reversed ? 1 : 0;
                 point.RightSide = right;
                 turn = (outgoing ? 1 : -1) * (right ? 1 : -1) * angleDegrees * Math.PI / 180;
                 var contact = new float3((float)selected.X, (float)selected.Z, -(float)selected.Y);
                 var normal = MathUtils.Right(change.Forward);
-                if (change.Continuous && road.Back > 0) pos = change.Position;
+                if (change.Shared && road.Back > 0) pos = change.Position;
                 else
                 {
                     point.Contact = contact;
@@ -233,7 +238,7 @@ namespace Noodle.Mod
             // The game's cut extends back from a new node. A centre just
             // outside the through road can still leave a folded shoulder.
             // Reserve half the node radius along the approach tangent.
-            if (!inset || !Interior) return true;
+            if (!inset || !Interior && !SharedTaper) return true;
             float along = Outgoing ? -nodeInset : nodeInset;
             return AllowsNode(position + along * new float3((float)p.Tx, 0, -(float)p.Ty), false, mergeMargin);
         }

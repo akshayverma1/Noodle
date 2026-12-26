@@ -73,6 +73,7 @@ namespace Noodle.Mod
         private bool fitFailed;
         private readonly float3[] laneMouths = new float3[3];
         private Keyboard testKeys;
+        private Game.Input.ProxyBinding originalToggle;
         private Mouse testPointer;
 
         // Unity may start synthetic devices disabled in a background test.
@@ -202,6 +203,15 @@ namespace Noodle.Mod
                     bool invert = i == 1 || i == 4;
                     Straight(invert ? eastEnd : west, invert ? west : eastEnd, lanes, street: true, back: lanes);
                 }
+                // A lane gain at A and a lane drop at B. Neither taper
+                // has a dedicated lane for this new movement.
+                Straight(P(-260, -535), P(-180, -535), 2);
+                Straight(P(-180, -535), P(-100, -535), 3);
+                Straight(P(-65, -652), P(15, -652), 3);
+                Straight(P(15, -652), P(95, -652), 2);
+                // A true right angle with room for both offset copies.
+                Straight(P(458, -55), P(546, -55), 2);
+                Straight(P(546, -55), P(546, 33), 2);
                 Straight(P(-500, -60), P(-315, -60), 3);
                 Straight(P(-285, 0), P(-100, 0), 3);
                 Straight(P(265, -310), P(315, -310), 1);
@@ -666,7 +676,42 @@ namespace Noodle.Mod
             if (step == 485)
             {
                 Need(World.GetExistingSystemManaged<ConnectUISystem>().ToggleEvents == 1, "Ctrl + Shift + N missed");
-                InputSystem.RemoveDevice(testKeys);
+                originalToggle = Mod.Settings.ToggleToolbar.Copy();
+                Need(ConnectUISystem.ShortcutLabel(originalToggle) == "Ctrl + Shift + N", "Default shortcut name");
+                var changed = originalToggle.Copy();
+                changed.path = "<Keyboard>/f9";
+                Need(Game.Input.InputManager.instance.SetBinding(changed, out _), "Cannot rebind shortcut");
+            }
+            if (step == 490)
+            {
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftCtrl, Key.LeftShift, Key.N));
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState());
+            }
+            if (step == 496)
+            {
+                Need(World.GetExistingSystemManaged<ConnectUISystem>().ToggleEvents == 1, "Old shortcut still active");
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftCtrl, Key.LeftShift, Key.F9));
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState());
+            }
+            if (step == 502)
+            {
+                var ui = World.GetExistingSystemManaged<ConnectUISystem>();
+                try
+                {
+                    Need(ConnectUISystem.ShortcutLabel(Mod.Settings.ToggleToolbar) == "Ctrl + Shift + F9",
+                        "Stale toolbar shortcut " + ConnectUISystem.ShortcutLabel(Mod.Settings.ToggleToolbar));
+                    Need(ui.ToggleEvents == 2, "Rebound shortcut event count " + ui.ToggleEvents);
+                }
+                finally
+                {
+                    Game.Input.InputManager.instance.SetBinding(originalToggle, out _);
+                    InputSystem.RemoveDevice(testKeys);
+                }
+            }
+            if (step == 507)
+            {
+                Need(ConnectUISystem.ShortcutLabel(Mod.Settings.ToggleToolbar) == "Ctrl + Shift + N", "Restore shortcut");
+                Mod.Log.Info("PASS rebind toolbar to Ctrl + Shift + F9 and restore default in memory");
                 if (tool.ToolbarOnly || tool.Active) tool.Command("cancel");
                 Mod.Log.Info("PASS Ctrl + Shift + N, bare N and previous chord ignored");
                 if (editorErrors.Count != 0) throw new Exception("Editor checks failed: " + string.Join(", ", editorErrors));

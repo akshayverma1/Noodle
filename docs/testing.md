@@ -1,6 +1,6 @@
 # Building and testing Noodle
 
-[Tool guide](guide.md) · [Practice map](practice.md) · [Source map](#source-map)
+[Tool guide](https://github.com/akshayverma1/Noodle/wiki) · [Practice map](practice.md) · [Source map](#source-map)
 
 ## Build a Windows copy
 
@@ -70,11 +70,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 
 
 To check Move, Connect, Ramp, Parallel, Slope and Draw in a single load, run **Interactions** once. Add `-Development` to use the isolated development mods and exercise Anarchy’s low-clearance warning.
 
-The interaction suite queues short left and right Shift and Alt clicks with Unity input devices. It supplies known map picks, moves nodes on two roads, undoes and redoes a separate stiffness edit, moves an offset join, checks a ramp with a fixed far junction and builds a loop from a specific lane. It also tests the shortcut, road selection across highways and streets, and dragging a Parallel handle across the original in both directions. These are controlled input and geometry tests. Use [the practice launcher](practice.md) to review pointer targeting, scale and tooltips by hand.
+The interaction suite queues short left and right Shift and Alt clicks with Unity input devices. It supplies known map picks, moves nodes on two roads, undoes and redoes a separate stiffness edit, moves an offset join, checks a ramp with a fixed far junction and builds a loop from a specific lane. It also tests the shortcut, road selection across highways and streets, and dragging a Parallel handle across the original in both directions. It rebinds the toolbar in memory, checks that the old shortcut no longer fires and restores the original binding. These are controlled input and geometry tests. Use [the practice launcher](practice.md) to review pointer targeting, scale and tooltips by hand.
 
 For Draw, the suite builds both kinds of T-junction and a four-way intersection. It queries the game’s pathfinding graph for through traffic and turns. Slope checks include picking in either direction across an existing grade change. Move checks include an elastic drag on a loop that crosses itself and an undo.
 
-For Connect, the interaction suite checks node snapping, moves A and B past a node in both directions and tests Straight and Curve between opposing one-way roads. It previews connections partway along the roads and checks the routes between open ends after building. It measures the grade at 10,001 distances along the loop, checks each map probe and compares the actual slope of a −5% exit with the road at B after building. It also edits and resets an 87° corner, builds it, checks routing and measures the rebuilt road against both approach lines. The street and track tests check the directions and positions passed to the preview overlay.
+For Slope, Smooth and Parallel, it checks that disconnected nodes disappear from the available endpoints after A, then moves B further along the road and back without losing the tool settings. Parallel builds on both sides of a 90° corner and checks the routes along the copies.
+
+For Connect, native raycasts test both picks on continuous roads and at both ends of a lane change. The suite checks a one-lane connection from a two-to-three-lane transition to a three-to-two-lane transition, including both through routes. It moves A and B past a node in both directions and tests Straight and Curve between opposing one-way roads. It previews connections partway along the roads and checks the routes between open ends after building. It measures the grade at 10,001 distances along the loop, checks each map probe and compares the actual slope of a −5% exit with the road at B after building. It also edits and resets an 87° corner, builds it, checks routing and measures the rebuilt road against both approach lines. The street and track tests check the directions and positions passed to the preview overlay.
 
 The asymmetric suite builds 24 ramps. Twelve use Auto on the **Five-Lane Asymmetric Highway**, four keep all five lanes and eight widen the four-lane highway to five. It tests exits and entries on both sides, with open ends, attached ends and existing nodes. It checks all four control points on each through section and its neighbours, measures the gap between the edges at the junction cut and verifies routes in both directions. Add `-Development` to exercise the 0° dedicated ramp with Anarchy.
 

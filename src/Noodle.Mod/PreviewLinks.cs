@@ -146,12 +146,36 @@ namespace Noodle.Mod
             }
         }
 
+        // An existing taper can add lanes after an exit or remove lanes
+        // before an entrance. Traffic can fan out or merge on either side.
+        // Require every incoming and outgoing lane to stay connected.
+        private bool TaperLanes()
+        {
+            uint reached = 0;
+            for (int i = 0; i < from.Count; ++i)
+            {
+                uint targets = Follow(1u << i);
+                if (targets == 0) return false;
+                reached |= targets;
+            }
+            return to.Count > 0 && reached == (uint.MaxValue >> (32 - to.Count));
+        }
+
         private bool Through(JoinPoint p)
         {
             if (!p.Interior && !p.Existing) return true;
-            if (!SameLanes(p.Leaving, p.Junction, p.Entering, p.Source.Opposite)) return false;
+            var taper = p.Source.Transition;
+            if (taper?.ReturnChanges == true)
+            {
+                int entering = p.Outgoing ? taper.ReturnThrough : p.Source.Opposite;
+                int leaving = p.Outgoing ? p.Source.Opposite : taper.ReturnThrough;
+                if (!ReadPorts(p.Leaving, p.Junction, true, from) || !ReadPorts(p.Entering, p.Junction, false, to) ||
+                    from.Count != entering || to.Count != leaving || !TaperLanes()) return false;
+            }
+            else if (!SameLanes(p.Leaving, p.Junction, p.Entering, p.Source.Opposite)) return false;
             if (!ReadPorts(p.Entering, p.Junction, true, from) || !ReadPorts(p.Leaving, p.Junction, false, to) ||
                 from.Count != p.EntryCount || to.Count != p.ExitCount) return false;
+            if (taper?.Shared == true && from.Count != to.Count) return TaperLanes();
             if (p.After != null || p.Existing)
             {
                 // Match from the unaltered edge, even when two or more lanes

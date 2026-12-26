@@ -33,4 +33,4 @@ Run one command from the checkout in PowerShell. Each starts its own session.
 
 Open the regular mod in any city. To reproduce a practice exercise, place the starting roads with the game’s road tool first. For a simple split, build an open-ended three-lane one-way highway, choose **Ramp**, click the outgoing end and select **Remove** with a one-lane ramp. Check that the preview leaves two through lanes before choosing **Build**.
 
-[Tool guide](guide.md) · [Build and test](testing.md) · [Back to Noodle](../README.md)
+[Tool guide](https://github.com/akshayverma1/Noodle/wiki) · [Build and test](testing.md) · [Back to Noodle](../README.md)

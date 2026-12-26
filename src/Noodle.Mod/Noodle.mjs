@@ -46,7 +46,7 @@ const row = (label, control, tip = "") => h("div", { className: "noodle-row nood
 const badge = id => div("noodle-badge noodle-" + id.toLowerCase(), id.toUpperCase());
 const modes = ["Connect", "Ramp", "Divide", "Move", "Draw", "Smooth", "Merge", "Slope", "Parallel"];
 const toolbarOrder = [3, 4, 0, 1, 2, 6, 7, 5, 8];
-const toggleShortcut = "Ctrl + Shift + N";
+const shortcut = bindValue("noodle", "shortcut", "");
 const instructions = [
     "Pick two road lanes or two open track ends. Join them with a straight, a curve or a loop.",
     "Choose where traffic leaves or joins the main road. Pick a track to make a one-way branch.",
@@ -1060,6 +1060,7 @@ function QuickOptions({ state: s, menu, open }) {
 }
 
 function HelpPanel({ state: s, mode, close }) {
+    const toggleShortcut = useValue(shortcut);
     const note = [
         "Green arrows show which way traffic can travel on the new connection. " +
             (s.rail ? "Match one-way track with one-way track. Double track can also join a shared two-way track of the same kind. Use Underground to pick tunnel ends." :
@@ -1070,10 +1071,10 @@ function HelpPanel({ state: s, mode, close }) {
         (s.rail ? "Snap to an open end to extend the track." :
             "With Intersections on Auto, end on a road to join it or draw across it at the same height.") +
             " Press Enter or click the last point to pause. Choose Extend to keep drawing. Use [ and ] for the next point’s elevation.",
-        "Fit a curve to an existing road or track. Select two nodes and drag the middle to adjust the bend.",
+        "Leave at least one node between A and B. Click another grey node to move B, or drag the middle to adjust the bend.",
         s.rail ? "Choose one incoming track and one outgoing track of the same kind. Auto uses double track when available." : "Each side keeps its lane count. Use Turn and Side offset to line up the new road with the rest of your network.",
-        "Choose Slide to place a crest or dip between nodes. In Grade mode, set a height limit to level off, then hold to an open end or return to B. The graphs read from A to B.",
-        "The gap is measured between the nearest edges. Switching sides keeps the direction you chose. Try a smaller gap if the inside of a bend is too tight."
+        "Click another grey node to move B. Choose Slide to place a crest or dip between nodes. In Grade mode, a height limit lets you level off before you reach B.",
+        "Click another grey node to move B. The gap is measured between the nearest edges. Switching sides keeps the direction you chose. If an inside corner overlaps, reduce the gap."
     ];
     return div("noodle-panel noodle-inspector",
         div("noodle-row noodle-header", div("noodle-title", "Help · " + modes[mode]), iconButton("Hide help", "close", close, "Close help.")),
@@ -1082,7 +1083,7 @@ function HelpPanel({ state: s, mode, close }) {
             div("noodle-block noodle-shortcuts",
                 row("Undo last pick", div("noodle-secondary", "Right-click")),
                 row("Close and keep draft", div("noodle-secondary", "Esc")),
-                row("Toggle Noodle", div("noodle-secondary", toggleShortcut))),
+                row("Toggle Noodle", div("noodle-secondary", toggleShortcut || "Unassigned"))),
             s.practice ? examples(s.inspect, close) : null));
 }
 
@@ -1236,7 +1237,8 @@ function Panel() {
 function Launcher() {
     const s = JSON.parse(useValue(preview));
     const ui = window["cs2/ui"];
-    const title = "Noodle · " + toggleShortcut;
+    const toggleShortcut = useValue(shortcut);
+    const title = toggleShortcut ? "Noodle · " + toggleShortcut : "Noodle";
     if (ui?.Button && ui?.Tooltip) return h(ui.Tooltip, { tooltip: title, delayTime: 0, direction: "down" },
         h(ui.Button, { variant: "floating", onSelect: () => command(s.active ? "cancel" : "open"),
             src: iconHost + "logo.svg", selected: !!s.active, "aria-label": "Noodle" }));

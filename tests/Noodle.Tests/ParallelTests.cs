@@ -27,6 +27,73 @@ namespace Noodle.Tests
             return new NativeSegment(a, b, length, .5, 2);
         }
 
+        private static void CheckCorners(LanePose[] line, LanePose[] turn)
+        {
+            ParallelFit.Span[] Fit(LanePose[][] input, double distance)
+            {
+                if (ParallelFit.TryFit(input, distance, 4, out var spans) != ParallelFit.Problem.None ||
+                    !ConnectPath.TrySurvey(Array.ConvertAll(spans, s => Points(s.Curve)), out _))
+                    throw new Exception("Corner lost its shared node");
+                for (int i = 1; i < spans.Length; ++i)
+                {
+                    var a = spans[i - 1].Curve.D;
+                    var b = spans[i].Curve.A;
+                    if (a.X != b.X || a.Y != b.Y || a.Z != b.Z) throw new Exception("Seam in parallel copy");
+                }
+                return spans;
+            }
+
+            var inside = Fit(new[] { line, turn }, 8);
+            var node = inside[0].Curve.D;
+            if (inside.Length != 2 || Abs(node.X - 72) > 1e-6 || Abs(node.Y - 8) > 1e-6 ||
+                inside[0].To >= 1 || inside[1].From <= 0) throw new Exception("Did not trim to the inside corner");
+            var outside = Fit(new[] { line, turn }, -8);
+            if (outside.Length != 3 || outside[1].From != 1 || outside[1].Source != 0 ||
+                outside[2].Source != 1) throw new Exception("Missing exterior arc or lost source direction");
+            for (int i = 0; i <= 100; i++)
+            {
+                var p = outside[1].Curve.At(i / 100.0);
+                if (Abs(Sqrt((p.X - 80) * (p.X - 80) + p.Y * p.Y) - 8) > .003 || p.X < 80 || p.Y > 0)
+                    throw new Exception("Outside corner lost its offset");
+            }
+
+            foreach (int side in new[] { -1, 1 })
+            foreach (int degrees in new[] { 5, 30, 60, 90, 115, 145 })
+            {
+                double angle = side * degrees * PI / 180;
+                LanePose P(double x, double y, double z) => new LanePose(x + 1250, y - 950, 127 + z, 1, 0);
+                LanePose Arm(double x) => P(Cos(angle) * x, Sin(angle) * x, -.025 * x);
+                var a = new[] { P(-86,0,-3), P(-65,0,-2), P(-18,0,-.6), P(0,0,0) };
+                var b = new[] { Arm(0), Arm(16), Arm(54), Arm(74) };
+                foreach (int d in new[] { -12, 12 })
+                {
+                    var f = Fit(new[] { a, b }, d);
+                    var r = Fit(new[] { new[] { b[3], b[2], b[1], b[0] }, new[] { a[3], a[2], a[1], a[0] } }, -d);
+                    if (f.Length != r.Length) throw new Exception("Click order changed the copy");
+                    for (int i = 0; i < f.Length; ++i)
+                    for (int j = 0; j <= 16; ++j)
+                    {
+                        var p = f[i].Curve.At(j / 16.0);
+                        var q = r[f.Length - i - 1].Curve.At(1 - j / 16.0);
+                        if (!(Abs(p.X - q.X) + Abs(p.Y - q.Y) + Abs(p.Z - q.Z) < 1e-5))
+                            throw new Exception("Reversed corner changed the profile");
+                    }
+                }
+            }
+            LanePose V(int x, int y) => new LanePose(x, y, 0, 1, 0);
+            var curved = new[] { V(0,0), V(28,-6), V(55,0), V(80,0) };
+            var bent = new[] { V(80,0), V(80,16), V(88,49), V(85,70) };
+            Fit(new[] { curved, bent }, 12);
+            Fit(new[] { curved, bent }, -12);
+            var back = new[] { V(80,60), V(50,60), V(30,60), V(0,60) };
+            Fit(new[] { line, turn, back }, 14);
+            if (ParallelFit.TryFit(new[] { line, turn, back }, 34, 4, out _) != ParallelFit.Problem.Fold)
+                throw new Exception("Two trims swallowed the middle span");
+            if (ParallelFit.TryFit(new[] { line, back }, 10, 4, out _) == ParallelFit.Problem.None)
+                throw new Exception("Bridged a disconnected road");
+            Console.WriteLine("Parallel corners pass on both sides, both click orders, graded and curved approaches.");
+        }
+
         internal static void Run()
         {
             double worst = 0, vertical = 0;
@@ -80,9 +147,9 @@ namespace Noodle.Tests
             var nextLine = new[] { Point(80,0), Point(100,0), Point(120,0), Point(140,0) };
             var corner = new[] { Point(80,0), Point(80,20), Point(80,40), Point(80,60) };
             if (ParallelFit.TryFit(new[] { line, nextLine }, 12, 4, out var pair) != ParallelFit.Problem.None ||
-                pair.Length != 2 || pair[0].Curve.A.Y != 12 || pair[1].Source != 1 || pair[1].Curve.D.X != 140 ||
-                ParallelFit.TryFit(new[] { line, corner }, 8, 4, out _) != ParallelFit.Problem.Corner)
-                throw new Exception("Offset joined a sharp corner, changed the sign or lost a straight");
+                pair.Length != 2 || pair[0].Curve.A.Y != 12 || pair[1].Source != 1 || pair[1].Curve.D.X != 140)
+                throw new Exception("Offset changed the sign or lost a straight");
+            CheckCorners(line, corner);
             Console.WriteLine($"Parallel offsets {tested} curves, {pieces} pieces, {samples} normals. Worst gap {worst:F5} m, height {vertical:F5} m.");
         }
     }

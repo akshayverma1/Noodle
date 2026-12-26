@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Colossal.Mathematics;
 using Game.Common;
 using Game.Net;
@@ -17,6 +18,48 @@ namespace Noodle.Mod
     public sealed partial class ConnectTool
     {
         private EntityQuery slopeNodes;
+        private NativeParallelHashSet<Entity> runTargets;
+        private JobHandle targetReader;
+        private HighwayPick targetStart;
+        private WorkMode targetMode;
+
+        private void ReleaseTargets()
+        {
+            targetReader.Complete();
+            if (runTargets.IsCreated) runTargets.Dispose();
+            targetStart = null;
+        }
+
+        private void UpdateTargets()
+        {
+            if (runTargets.IsCreated && targetStart == Design.Pick && targetMode == Design.Mode) return;
+            targetReader.Complete();
+            targetStart = Design.Pick;
+            targetMode = Design.Mode;
+            if (!runTargets.IsCreated) runTargets = new NativeParallelHashSet<Entity>(128, Allocator.Persistent);
+            else runTargets.Clear();
+            if (targetStart == null) return;
+            if (targetMode == WorkMode.Slope)
+            {
+                foreach (var node in Design.Route.Targets(EntityManager))
+                    if (node != targetStart.Node) runTargets.Add(node);
+            }
+            else
+            {
+                var ends = new HashSet<Entity>();
+                RoadRun.Between(EntityManager, targetStart, null, Design.CopyBeside, ends);
+                foreach (var node in ends) runTargets.Add(node);
+            }
+        }
+
+        internal bool CanEndRun(HighwayPick candidate)
+        {
+            if (!Design.EditingRun || Design.Pick == null) return true;
+            if (candidate == null || candidate.Node == Design.Pick.Node ||
+                Design.Mode != WorkMode.Slope && candidate.First.Track != Design.Pick.First.Track) return false;
+            UpdateTargets();
+            return runTargets.Contains(candidate.Node);
+        }
 
         private void CreateSlopeOverlay()
         {
@@ -39,6 +82,7 @@ namespace Noodle.Mod
             public float4x4 Clip;
             public bool Underground;
             public Entity SelectedA, SelectedB, Hover;
+            [ReadOnly] public NativeParallelHashSet<Entity> Targets;
             [ReadOnly] public EntityTypeHandle Entities;
             [ReadOnly] public ComponentTypeHandle<Node> Nodes;
             [ReadOnly] public BufferTypeHandle<ConnectedEdge> Connected;
@@ -80,7 +124,8 @@ namespace Noodle.Mod
                     var point = math.mul(Clip, new float4(position, 1));
                     if (point.w <= 0 || math.cmax(math.abs(point.xy)) > point.w * 1.06f) continue;
                     var node = entities[i];
-                    if (node == SelectedA || node == SelectedB || node == Hover) continue;
+                    if (node == SelectedA || node == SelectedB || node == Hover ||
+                        SelectedA != Entity.Null && !Targets.Contains(node)) continue;
                     var attached = edges[i];
                     float sum = 0;
                     int count = 0;
@@ -105,6 +150,7 @@ namespace Noodle.Mod
         {
             if (!cameras.TryGetViewer(out var viewer)) return deps;
             var camera = viewer.camera;
+            UpdateTargets();
             var draw = new DrawSlopeNodes
             {
                 Output = buffer,
@@ -113,6 +159,7 @@ namespace Noodle.Mod
                 SelectedA = Design.Pick?.Node ?? Entity.Null,
                 SelectedB = Design.EndPick?.Node ?? Entity.Null,
                 Hover = hover?.Node ?? Entity.Null,
+                Targets = runTargets,
                 Entities = GetEntityTypeHandle(),
                 Nodes = GetComponentTypeHandle<Node>(true),
                 Connected = GetBufferTypeHandle<ConnectedEdge>(true),
@@ -126,6 +173,7 @@ namespace Noodle.Mod
                 Owners = GetComponentLookup<Owner>(true),
                 FixedEdges = GetComponentLookup<Fixed>(true)
             }.Schedule(slopeNodes, deps);
+            targetReader = draw;
             overlay.AddBufferWriter(draw);
             return draw;
         }
@@ -134,10 +182,10 @@ namespace Noodle.Mod
         // on an edge extends the selection through that edge to its far node.
         internal HighwayPick SlopeEnd(Entity hit, HighwayPick nearest)
         {
-            if (!Design.AwaitingEnd || !EntityManager.HasComponent<Edge>(hit)) return nearest;
+            if (Design.Pick == null || !EntityManager.HasComponent<Edge>(hit)) return nearest;
             var ends = EntityManager.GetComponentData<Edge>(hit);
             var target = Design.Route.Across(EntityManager, ends, nearest.Node);
-            if (target == Entity.Null) return nearest;
+            if (target == Entity.Null) return null;
             if (target != nearest.Node || nearest.First.Id != hit)
             {
                 var c = EntityManager.GetComponentData<Curve>(hit).m_Bezier;

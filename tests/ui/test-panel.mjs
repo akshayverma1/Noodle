@@ -56,6 +56,7 @@ globalThis.window = {
         useValue([group, name]) {
             assert.equal(group, "noodle");
             if (name === "editKey") return state.editKey || 0;
+            if (name === "shortcut") return state.shortcut ?? "Ctrl + Shift + N";
             if (name === "markers") return JSON.stringify(state.markers || {});
             assert.ok(["preview", "catalog"].includes(name));
             return JSON.stringify(name === "preview" ? state : roadData);
@@ -200,6 +201,11 @@ function typeThenSlide(start, target, draft, x, y, expected, finalValue, acknowl
 }
 assert.equal(render(), null);
 assert.equal(button(bindings.GameTopLeft(), "Noodle").props.title, "Noodle · Ctrl + Shift + N");
+state.shortcut = "Alt + F8";
+assert.equal(button(bindings.GameTopLeft(), "Noodle").props.title, "Noodle · Alt + F8");
+state.shortcut = "";
+assert.equal(button(bindings.GameTopLeft(), "Noodle").props.title, "Noodle");
+delete state.shortcut;
 click(bindings.GameTopLeft(), "Noodle");
 expect("open");
 state = { active: true, toolbarOnly: true };
@@ -909,6 +915,11 @@ state.advanced = false;
 assert.equal(button(render(), "Examples"), undefined);
 click(render(), "Help");
 assert.ok(text(render()).includes("Ctrl + Shift + N"));
+state.shortcut = "Alt + F8";
+assert.ok(text(render()).includes("Alt + F8"));
+state.shortcut = "";
+assert.ok(text(render()).includes("Unassigned") && !text(render()).includes("Ctrl + Shift + N"));
+delete state.shortcut;
 const examples = cls(render(), "noodle-inspector")[0];
 for (const title of ["One-lane ramp", "Balanced ramp", "Lane ends", "Lane begins", "Loop over", "Loop under", "Curved ends", "Bridge", "Off-ramp", "5 → 4 + 1", "Divide", "Move", "Draw", "Road sizes", "Centre", "On-ramp", "Merge parallel", "Merge angled", "Straight entry loop", "Add a lane", "Move together", "Smooth", "Slope up", "Slope down", "Ramp on a bend", "Parallel copy", "Move a group", "Slide road ends"])
     click(examples, title);

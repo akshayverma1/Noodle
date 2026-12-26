@@ -36,6 +36,7 @@ namespace Noodle.Mod
             AssetDatabase.global.LoadSettings("Noodle", Settings, defaults);
             GameManager.instance.localizationManager.AddSource("en-US", new SettingsText(Settings));
             Settings.RegisterInOptionsUI();
+            Settings.RegisterKeyBindings();
             registered = Settings;
             updateSystem.UpdateAt<ConnectTool>(SystemUpdatePhase.ToolUpdate);
             updateSystem.UpdateBefore<VerticalProfileSystem, Game.Tools.GenerateNodesSystem>(SystemUpdatePhase.Modification1);

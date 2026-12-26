@@ -14,7 +14,8 @@ namespace Noodle.Mod
         private static readonly Color Start = new Color(.12f, .78f, 1f);
         private static readonly Color Finish = new Color(1f, .66f, .18f);
         private static readonly Color Route = new Color(.22f, 1f, .63f);
-        private static readonly Color Hover = new Color(1f, 1f, 1f, .75f);
+        private static readonly Color Hover = new Color(1f, 1f, 1f, .92f);
+        private static readonly Color Ink = new Color(.04f, .12f, .18f, 1);
         private static readonly Color Teeth = new Color(1f, .41f, .77f);
         private static readonly Color Tips = new Color(1f, .76f, .9f);
         private static readonly Color Upper = new Color(1f, .8f, .49f);
@@ -97,7 +98,7 @@ namespace Noodle.Mod
                 var dir = Travel(pose) * (join.Outgoing ? -1 : 1);
                 Line(buffer, color, contact + lift, contact + lift + dir * 9, 1.1f);
             }
-            else
+            else if (color != Hover)
             {
                 var lane = road.Curve(number);
                 Highlight(lane);
@@ -117,14 +118,15 @@ namespace Noodle.Mod
                 fill.a = .23f;
                 buffer.DrawCircle(tint, fill, .85f, 0, new float2(0, 1), centre,
                     math.clamp(road.Transition.Wide.Width, 11, 19));
-                if (math.distancesq(centre, World(pose)) > .01f) Line(buffer, tint, centre, World(pose), .65f);
+                if (color != Hover && math.distancesq(centre, World(pose)) > .01f)
+                    Line(buffer, tint, centre, World(pose), .65f);
                 buffer.DrawCircle(tint, color, .65f, 0, new float2(0, 1), World(pose), 8f);
             }
             buffer.DrawCircle(color, World(pose), 6f);
-            Arrow(buffer, pose, Color.white, scale: .76f);
+            Arrow(buffer, pose, color == Hover ? Ink : Color.white, scale: .76f);
         }
 
-        internal static void DrawSlope(Buffer buffer, NetworkDesign display, RoadPlan plan, HighwayPick hover,
+        internal static void DrawSelection(Buffer buffer, NetworkDesign display, RoadPlan plan, HighwayPick hover,
             bool ghost, float comb, float cursor)
         {
             var lift = new float3(0, .5f, 0);
@@ -169,8 +171,11 @@ namespace Noodle.Mod
                         buffer.DrawCurve(branchTint, new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), 1.2f);
                     }
                 }
-                Trace(buffer, display.Path, Route, Scale(comb, display.Path), cursor, default);
+                if (display.Mode == WorkMode.Slope)
+                    Trace(buffer, display.Path, Route, Scale(comb, display.Path), cursor, default);
             }
+            if (hover != null && hover.Node != display.Pick.Node && hover.Node != display.EndPick?.Node)
+                Ring(hover.Position, Color.white, hover.First.Width);
             Ring(start, Start, display.Pick.First.Width);
             if (display.EndPick != null) Ring(end, ghost ? Color.white : Finish, display.EndPick.First.Width);
         }
@@ -230,7 +235,7 @@ namespace Noodle.Mod
         }
 
         internal static void DrawNetwork(Buffer buffer, NetworkDesign design, HighwayPick source,
-            float comb, float cursor, HighwayCatalog catalog, bool native)
+            float comb, float cursor, HighwayCatalog catalog, bool native, bool hovering = false)
         {
             bool split = design.Mode == WorkMode.Split;
             bool merge = design.Mode == WorkMode.Merge;
@@ -246,20 +251,25 @@ namespace Noodle.Mod
             Pavement(buffer, design.Other, other, Finish, native, otherReverse);
             Pavement(buffer, design.Path, main, Route, native, reverse);
             Pavement(buffer, design.Stem, design.First, Route, native);
-            var color = design.Pick == null || design.Mode == WorkMode.Move && source != design.Pick ? Hover : Start;
+            if (design.EditingRun)
+            {
+                Trace(buffer, design.Path, Route, Scale(comb, design.Path), cursor, new PreviewArrows(main, reverse), design);
+                return;
+            }
+            var color = hovering || design.Pick == null || design.Mode == WorkMode.Move && source != design.Pick ? Hover : Start;
             var lift = new float3(0, .4f, 0);
             var origin = source.Position + lift;
             void Highlight(Bezier4x3 c) => buffer.DrawCurve(color,
                 new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), 1.2f);
-            if (split && design.RampGuides?.Count > 0)
+            if (split && !hovering && design.RampGuides?.Count > 0)
             {
                 if (design.Entry) color = Finish;
                 foreach (var guide in design.RampGuides) Highlight(guide);
                 origin = design.RampCentre + lift;
             }
-            else if (design.Chain == null) Highlight(split && source.Interior ? MathUtils.Cut(source.First.Axis,
+            else if (color != Hover && design.Chain == null) Highlight(split && source.Interior ? MathUtils.Cut(source.First.Axis,
                 source.FromEnd ? new float2(0, source.T) : new float2(source.T, 1)) : source.First.Axis);
-            if (source.Second != null && design.Chain == null) Highlight(source.Second.Axis);
+            if (color != Hover && source.Second != null && design.Chain == null) Highlight(source.Second.Axis);
             if (design.EndPick != null)
             {
                 if (merge)
@@ -285,7 +295,7 @@ namespace Noodle.Mod
                 for (int i = 0; i < count; ++i)
                 {
                     var c = originalMove?.Axes[i] ?? design.Chain.Axis(i);
-                    if (design.Mode == WorkMode.Move || design.Mode == WorkMode.Smooth || design.CopyBeside)
+                    if (design.Mode == WorkMode.Move)
                         buffer.DrawDashedCurve(Hover, new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), .6f, 3, 2);
                     else if (!native) Highlight(c);
                     if (i > 0 && i != design.Chain.Pivot && design.Mode != WorkMode.Move) buffer.DrawCircle(Hover, c.a + lift, 3f);
@@ -323,6 +333,9 @@ namespace Noodle.Mod
             }
             if (design.Mode == WorkMode.Move && (source == design.Pick ? design.Sharp : design.Corners.Contains(source.Node)))
                 Square(origin, 3.5f);
+            else if (color == Hover)
+                buffer.DrawCircle(Hover, new Color(1, 1, 1, .45f), .8f, 0, new float2(0, 1), origin,
+                    math.clamp(source.First.Width * .55f, 5, 17));
             else buffer.DrawCircle(color, origin, split ? 6f : 8f);
             if (design.Mode == WorkMode.Move && design.Placed)
             {

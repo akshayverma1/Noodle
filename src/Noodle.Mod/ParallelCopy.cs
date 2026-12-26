@@ -32,36 +32,23 @@ namespace Noodle.Mod
             switch (ParallelFit.TryFit(survey, shift, half, out var spans))
             {
                 case ParallelFit.Problem.Fold: return "The inside edge would fold over. Reduce the gap or switch sides.";
-                case ParallelFit.Problem.Corner: return "This stretch has a sharp corner. Smooth it first or stop at the corner.";
                 case ParallelFit.Problem.Fit: return "Try a shorter stretch or a smaller gap.";
             }
 
-            var axes = new Bezier4x3[spans.Length];
-            for (int i = 0; i < axes.Length; i++)
-            {
-                axes[i] = RoadPlan.Cubic(spans[i].Curve, false);
-                if (i == 0) continue;
-                // Share the exact float coordinates on both sides of the
-                // node, including small differences in native tangents.
-                var p = (axes[i - 1].d + axes[i].a) * .5f;
-                axes[i - 1].c += p - axes[i - 1].d;
-                axes[i].b += p - axes[i].a;
-                axes[i - 1].d = axes[i].a = p;
-            }
             var heights = terrain.GetHeightData(true);
             var limit = em.GetComponentData<NetGeometryData>(type).m_ElevationLimit;
-            var courses = new NetCourse[axes.Length];
-            var curves = new LanePose[axes.Length][];
-            CopyReverse = new bool[axes.Length];
-            for (int i = 0; i < axes.Length; ++i)
+            var courses = new NetCourse[spans.Length];
+            var curves = new LanePose[spans.Length][];
+            CopyReverse = new bool[spans.Length];
+            for (int i = 0; i < spans.Length; ++i)
             {
                 CopyReverse[i] = Chain.Reverse[spans[i].Source] != FlipCopy;
-                var c = axes[i];
+                var c = RoadPlan.Cubic(spans[i].Curve, false);
                 curves[i] = Points(c);
                 courses[i] = RoadPlan.Course(CopyReverse[i] ? MathUtils.Invert(c) : c, Entity.Null, Entity.Null, 0, 1);
                 ElevationProfile.SetOffsets(ref heights, ref courses[i], limit);
             }
-            if (!ConnectPath.TryFromBeziers(curves, out Path)) return "Choose a shorter stretch to copy.";
+            if (!ConnectPath.TrySurvey(curves, out Path)) return "Choose a shorter stretch to copy.";
             plan = new RoadPlan(type, courses) { Design = this };
             string problem = ElevationProfile.Check(em, terrain, plan, out plan.Separation, Anarchy);
             if (problem != null) { plan = null; return problem; }

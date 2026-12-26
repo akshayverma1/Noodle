@@ -45,6 +45,14 @@ namespace Noodle.Mod
             return true;
         }
 
+        // Once per A, complete the same search used to find B. Reuse the
+        // parent links for every hover and subsequent change of endpoint.
+        internal IEnumerable<Entity> Targets(EntityManager em)
+        {
+            Reach(em, Entity.Null);
+            return path.Keys;
+        }
+
         // A node hit takes the shortest path. An edge hit includes that
         // particular edge, including on grids where two routes can tie.
         internal Entity Across(EntityManager em, Edge edge, Entity nearest)

@@ -155,20 +155,25 @@ namespace Noodle.Mod
             return run;
         }
 
-        internal static RoadRun Between(EntityManager em, HighwayPick start, HighwayPick finish, bool allowSingle = false)
+        // Enumerating targets and resolving a click must stop at exactly the
+        // same places, including a junction that can be an end but not a bend.
+        internal static RoadRun Between(EntityManager em, HighwayPick start, HighwayPick finish, bool allowSingle = false,
+            HashSet<Entity> targets = null)
         {
-            if (start.Node == finish.Node || HighwaySection.Degree(em, start.Node) < 1) return null;
+            if (start.Node == finish?.Node || HighwaySection.Degree(em, start.Node) < 1) return null;
             var adjacent = em.GetBuffer<ConnectedEdge>(start.Node, true);
             RoadRun best = null;
             for (int i = 0; i < adjacent.Length; ++i)
             {
                 var run = new RoadRun();
                 Entity at = start.Node;
-                var edge = HighwaySection.Read(em, adjacent[i].m_Edge, allowSingle || start.First.Rail);
+                var edge = HighwaySection.ReadStretch(em, adjacent[i].m_Edge, allowSingle, start.First.Track);
                 while (edge != null && run.Extend(edge, edge.Ends.m_End == at, false))
                 {
                     at = run.End;
-                    if (at == finish.Node)
+                    if (HighwaySection.Degree(em, at) < 1) break;
+                    if (allowSingle || run.Count >= 2) targets?.Add(at);
+                    if (at == finish?.Node)
                     {
                         if (allowSingle || run.Count >= 2)
                         {

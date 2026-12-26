@@ -39,7 +39,7 @@ You can actually see this in Noodle. Turn on the **curvature comb**. On a straig
 
 ## Trying the beta
 
-I’d love to see the interchanges you build with Noodle. I’d be just as interested in seeing the ones you _couldn’t_ quite get right. If something still feels fiddly, send me a screenshot and tell me what you were trying to do.
+I’d love to see the interchanges you build with Noodle. I’d be just as interested in seeing the ones you _couldn’t_ quite get right. If something still feels fiddly, [report a bug or share an idea on GitHub Issues](https://github.com/akshayverma1/Noodle/issues). A screenshot and a few steps to reproduce the problem help me see what went wrong. You can also find the [tool guide on the wiki](https://github.com/akshayverma1/Noodle/wiki).
 
 ## Thanks
 

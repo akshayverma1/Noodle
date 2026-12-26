@@ -6,7 +6,7 @@
 
 Draw smooth roads freehand, build flowing interchanges and reshape roads and tracks in Cities: Skylines II.
 
-[Try the beta](#trying-the-beta) · [Tool guide](docs/guide.md) · [Practice map](docs/practice.md) · [How it works](#how-it-works) · [Build from source](#build-from-source)
+[Try the beta](#trying-the-beta) · [Tool guide](https://github.com/akshayverma1/Noodle/wiki) · [Practice map](docs/practice.md) · [How it works](#how-it-works) · [Build from source](#build-from-source)
 
 I started modding _Cities: Skylines II_ to try out some ideas I had for a better urban design tool. One of the things I’ve always wanted to do in the game is build really smooth, flowing interchanges. And while it’s certainly possible, the process is incredibly fiddly.
 
@@ -64,6 +64,8 @@ You can actually see this in Noodle. Turn on the **curvature comb** and look at 
 ## Trying the beta
 
 [Noodle 0.9.0](docs/releases/0.9.0/notes.md) has been tested on the Windows Steam build of Cities: Skylines II 1.7.0f1. It works with the base game. Anarchy is optional.
+
+Click the bowl or press **Ctrl + Shift + N** to open the toolbar. You can change the shortcut in **Options → Noodle**. The [wiki](https://github.com/akshayverma1/Noodle/wiki) walks you through each tool. There’s also an [offline guide](docs/guide.md) in the source folder.
 
 Start with the [practice map](docs/practice.md) for examples, or try Noodle in your own city. Save a copy of your city before trying a large edit.
 
