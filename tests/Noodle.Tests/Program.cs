@@ -751,7 +751,7 @@ namespace Noodle.Tests
                 foreach (var s in expected.GetProperty(key).EnumerateArray())
                 {
                     double d = s.Number("d");
-                    var p = curve.At(d);
+                    var p = name == "through" ? curve.At(d) : PrototypeFork.Sample(curve, d);
                     string label = name + " " + key + " at " + d.ToString("F2");
                     Near(label + " x", p.X, s.Number("x"));
                     Near(label + " y", p.Y, s.Number("y"));

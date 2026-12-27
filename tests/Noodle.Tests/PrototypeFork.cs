@@ -10,6 +10,22 @@ namespace Noodle.Tests
     // The game's ParallelFork has a straight run and a level junction instead.
     internal static class PrototypeFork
     {
+        // Only the curved-parent prototype splices raw offsets between fitted
+        // pieces. Its reference data estimates curvature from nearby tangents.
+        internal static LanePose Sample(ConnectPath path, double d)
+        {
+            d = Min(d, path.Length);
+            var p = path.At(d);
+            foreach (var c in path.Pieces)
+                if (d >= path.StationAt(c.First) && d <= path.StationAt(c.Last)) return p;
+            double step = Min(1.9, path.Length / 5);
+            double centre = Max(step, Min(path.Length - step, d));
+            var a = path.At(centre - step);
+            var b = path.At(centre + step);
+            double turn = Atan2(a.Tx * b.Ty - a.Ty * b.Tx, a.Tx * b.Tx + a.Ty * b.Ty);
+            return new LanePose(p.X, p.Y, path.Height(d), p.Tx, p.Ty, turn / (2 * step));
+        }
+
         internal static LanePose Along(ConnectPath parent, double station)
         {
             double d = Max(0, Min(parent.Length, station));

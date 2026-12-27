@@ -68,7 +68,6 @@ namespace Noodle.Core
     {
         private readonly double[] stations;
         private readonly double z0, z1;
-        private readonly bool[] sampled;
         internal bool IsCorner { get; }
         private readonly NativeSegment[] surveyCurves;
         private readonly int[] lastSamples;
@@ -207,8 +206,6 @@ namespace Noodle.Core
             }
 
             Length = stations[stations.Length - 1];
-            sampled = new bool[plan.Count];
-            for (int i = 0; i < sampled.Length; ++i) sampled[i] = true;
             Points = plan.AsReadOnly();
             Pieces = pieces.AsReadOnly();
             if (measured) return;
@@ -219,10 +216,11 @@ namespace Noodle.Core
                 {
                     var p = plan[i];
                     plan[i] = new LanePose(p.X, p.Y, Height(stations[i]), p.Tx, p.Ty, p.Curvature, p.CurvatureRate);
-                    sampled[i] = false;
                 }
                 return;
             }
+            // Designed roads have a curvature law for every span. Surveys
+            // and displaced corners already supplied their own samples above.
             foreach (var piece in pieces)
             {
                 Eased |= piece.Eased;
@@ -230,37 +228,11 @@ namespace Noodle.Core
                 for (int i = piece.First; i <= piece.Last; i++)
                 {
                     var p = plan[i];
-                    sampled[i] = false;
                     double t = (stations[i] - start) / span;
                     plan[i] = new LanePose(p.X, p.Y, Height(stations[i]), p.Tx, p.Ty,
                         piece.CurvatureAt(t), piece.RateAt(t));
                 }
             }
-            for (int i = 0; i < plan.Count; ++i)
-            {
-                if (!sampled[i]) continue;
-                var p = plan[i];
-                plan[i] = new LanePose(p.X, p.Y, Height(stations[i]), p.Tx, p.Ty, SampleCurvature(stations[i]));
-            }
-        }
-
-        private void Direction(double d, out double x, out double y)
-        {
-            int i = Array.BinarySearch(stations, d);
-            if (i >= 0) { x = Points[i].Tx; y = Points[i].Ty; return; }
-            i = Math.Min(stations.Length - 1, Math.Max(1, ~i));
-            var a = Points[i - 1]; var b = Points[i];
-            double u = (d - stations[i - 1]) / (stations[i] - stations[i - 1]);
-            x = a.Tx + u * (b.Tx - a.Tx); y = a.Ty + u * (b.Ty - a.Ty);
-        }
-
-        private double SampleCurvature(double d)
-        {
-            double step = Math.Min(1.9, Length / 5);
-            double centre = Math.Max(step, Math.Min(Length - step, d));
-            Direction(centre - step, out double ax, out double ay);
-            Direction(centre + step, out double bx, out double by);
-            return Math.Atan2(ax * by - ay * bx, ax * bx + ay * by) / (2 * step);
         }
 
         // The central 16% linearly blends entry and exit grade. Elevation is
@@ -272,7 +244,7 @@ namespace Noodle.Core
             return u > halfBlend ? .5 - u : .5 - halfBlend / 2 - u * u / (2 * halfBlend);
         }
 
-        private double Height(double d)
+        internal double Height(double d)
         {
             if (Vertical != null) return Vertical.Height(d);
             if (Crossing != null) return Crossing.Height(d);
@@ -420,8 +392,7 @@ namespace Noodle.Core
             double ty = a.Ty + (b.Ty - a.Ty) * t;
             double norm = Math.Sqrt(tx * tx + ty * ty);
             double k = a.Curvature + (b.Curvature - a.Curvature) * t, rate = a.CurvatureRate;
-            if (!measured && (sampled[i] || sampled[i - 1])) k = SampleCurvature(d);
-            else if (bend != null)
+            if (bend != null)
             {
                 rate += t * (b.CurvatureRate - rate);
                 if (Eased)
