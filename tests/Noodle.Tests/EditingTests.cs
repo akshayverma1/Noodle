@@ -33,28 +33,31 @@ namespace Noodle.Tests
             foreach (int side in new[] { -1, 1 })
             {
                 var nodes = new LanePose[n + 1];
+                var stations = new double[n + 1];
                 for (int i = 0; i <= n; ++i)
                 {
                     double t = (double)i / n;
                     nodes[i] = new LanePose(1000 + 240 * t, -1000 + side * (45 * t + 2 * Sin(6 * PI * t)), 440 + t * 5,
                         1, 0);
+                    if (i > 0) stations[i] = stations[i - 1] + nodes[i].DistanceTo(nodes[i - 1]);
                 }
                 foreach (var start in new double?[] { null, 0, 3 })
                 foreach (var end in new double?[] { null, -1 })
                 {
                     int pivot = n / 2;
                     var target = new LanePose(1123, nodes[pivot].Y + side * 16, 446, 1, 0);
-                    Require(ThroughSolver.TryMoveChain(nodes, pivot, target, start, end, out var segments), "Drag failed");
-                    Require(segments.Length == n && segments[0].At(0).DistanceTo(nodes[0]) < 1e-7 &&
-                        segments[n - 1].At(1).DistanceTo(nodes[n]) < 1e-7 &&
-                        segments[pivot].At(0).DistanceTo(target) < 1e-7 && Abs(segments[pivot].A.Z - target.Z) < 1e-7,
-                        "Drag moved a boundary or missed the target");
-                    double prior = 0;
-                    for (int i = 1; i <= pivot; i++)
+                    Require(ThroughSolver.TryElastic(nodes, stations, pivot, target, 45, false, null,
+                        start, end, out var segments), "Drag failed");
+                    Require(segments.Length == n && segments[pivot].At(0).DistanceTo(target) < 1e-7 &&
+                        Abs(segments[pivot].A.Z - target.Z) < 1e-7, "Drag missed the target");
+                    // Move holds attached junctions in place. A free end follows the pull.
+                    double Movement(int i) => (i == n ? segments[n - 1].At(1) : segments[i].At(0)).DistanceTo(nodes[i]);
+                    Require((Movement(0) < 1e-7) == start.HasValue && (Movement(n) < 1e-7) == end.HasValue,
+                        "Drag did not respect the boundary connections");
+                    for (int i = 1; i <= n; i++)
                     {
-                        double movement = segments[i].At(0).DistanceTo(nodes[i]);
-                        Require(movement > prior, "Non-monotone drag influence");
-                        prior = movement;
+                        Require(i <= pivot ? Movement(i) > Movement(i - 1) : Movement(i) < Movement(i - 1),
+                            "Non-monotone drag influence");
                     }
                     Joins(segments);
                     moves++;

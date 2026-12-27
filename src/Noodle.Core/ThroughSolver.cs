@@ -214,30 +214,6 @@ namespace Noodle.Core
             return true;
         }
 
-        /// <summary>
-        /// Refit two existing cubics through a moved node. A supplied grade
-        /// (percent) fixes both the heading and grade at that connected end.
-        /// Free ends use natural curvature. No display samples are needed.
-        /// </summary>
-        public static bool TryMove(LanePose a, LanePose middle, LanePose b, double? startGrade, double? endGrade,
-            out NativeSegment first, out NativeSegment second)
-        {
-            first = second = default;
-            if (!LanePose.Finite(startGrade ?? 0) || !LanePose.Finite(endGrade ?? 0) ||
-                !TryAngles(new[] { a, middle, b }, false, startGrade.HasValue, endGrade.HasValue,
-                    out var headings, out var spans)) return false;
-            LanePose At(LanePose p, int i, double k) =>
-                new LanePose(p.X, p.Y, p.Z, Cos(headings[i]), Sin(headings[i]), k);
-            var from = At(a, 0, spans[0].First);
-            var to = At(b, 2, spans[1].Last);
-            var join = At(middle, 1, spans[0].Last);
-            double l = spans[0].Length, r = spans[1].Length;
-            double rise = 100 * (b.Z - a.Z) / (l + r);
-            first = new NativeSegment(from, join, l, startGrade ?? 100 * (middle.Z - a.Z) / l, rise);
-            second = new NativeSegment(join, to, r, rise, endGrade ?? 100 * (b.Z - middle.Z) / r);
-            return true;
-        }
-
         public static bool TrySolve(IReadOnlyList<LanePose> knots, out ConnectPath result, bool eased = false,
             double spacing = 1.2, double grade = 0, bool lockStart = false, bool lockEnd = false, bool closed = false)
         {

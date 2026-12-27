@@ -240,8 +240,10 @@ namespace Noodle.Tests
                 var m = Point(115, 25 * side, 102);
                 var b = Point(246, 0, 103);
                 bool start = (mask & 1) != 0, end = (mask & 2) != 0;
-                Check(ThroughSolver.TryMove(a, m, b, start ? .5 : (double?)null, end ? -1 : (double?)null,
-                    out var left, out var right), "Move refit failed");
+                Check(ThroughSolver.TryElastic(new[] { a, Point(115, 0, 102), b }, new[] { 0d, 115, 246 },
+                    1, m, 45, true, null, start ? .5 : (double?)null, end ? -1 : (double?)null,
+                    out var parts) && parts.Length == 2, "Move refit failed");
+                var left = parts[0]; var right = parts[1];
                 var i = left.At(1); var j = right.At(0);
                 Check(i.X == m.X && i.Y == m.Y && i.Z == m.Z && j.X == i.X && j.Y == i.Y && j.Z == i.Z &&
                     i.Tx*j.Tx + i.Ty*j.Ty > 1 - 1e-12, "Discontinuous moved join");
@@ -254,7 +256,8 @@ namespace Noodle.Tests
                 ++cases;
             }
             var at = new LanePose(10, 1, 0, 1, 0);
-            Check(!ThroughSolver.TryMove(at, at, at, null, null, out _, out _), "Zero move spans");
+            Check(!ThroughSolver.TryElastic(new[] { at, at, at }, new[] { 0d, 1, 2 },
+                1, at, 45, true, null, null, null, out _), "Zero move spans");
             Console.WriteLine($"{cases} moved nodes with free or fixed endpoint directions and grades passed.");
         }
 
@@ -716,7 +719,7 @@ namespace Noodle.Tests
                 foreach (int offset in new[] { 17, 19, 21, 23 })
                 foreach (bool level in new[] { true, false })
                 {
-                    Check(ForkSolver.TrySplit(Axis, 0, offset * side, 148, 9, 108, 89, side * 4, level,
+                    Check(PrototypeFork.TrySplit(Axis, 0, offset * side, 148, 9, 108, 89, side * 4, level,
                         out var ramp, out var mark, throat: 48), "Split with a native junction");
                     var parallel = ramp.At(mark - 22);
                     Near("Parallel clearance", parallel.Y, side * offset);
@@ -765,7 +768,7 @@ namespace Noodle.Tests
                 var settings = roads.Single(r => r.Number("id") == project.RootElement.Number("sel"));
                 var parent = path;
                 double start = parent.Length * settings.Number("t");
-                LanePose Axis(double d) => ForkSolver.Along(parent, start + d);
+                LanePose Axis(double d) => PrototypeFork.Along(parent, start + d);
                 double run = settings.Number("run"), gap = settings.Number("gap"), grade = settings.Number("grade");
                 const double laneWidth = 4.1, verge = 1.1, median = 3;
                 double half = source.Number("lanes") * laneWidth + 2 * verge + median / 2;
@@ -774,7 +777,7 @@ namespace Noodle.Tests
                     double first = (half - median / 2) / 2 + median / 2;
                     foreach (int side in new[] { -1, 1 })
                     {
-                        Check(ForkSolver.TryCarriageway(Axis, side, first, first + gap / 2, run, parent.Length - start,
+                        Check(PrototypeFork.TryCarriageway(Axis, side, first, first + gap / 2, run, parent.Length - start,
                             grade, out path), name + " " + side);
                         if (side == -1) Samples(path, "leftSamples");
                     }
@@ -782,7 +785,7 @@ namespace Noodle.Tests
                 else
                 {
                     double first = half - verge - laneWidth / 2;
-                    Check(ForkSolver.TrySplit(Axis, first, first + gap + 2 * verge, run, gap, settings.Number("forward"),
+                    Check(PrototypeFork.TrySplit(Axis, first, first + gap + 2 * verge, run, gap, settings.Number("forward"),
                         settings.Number("out"), grade, settings.GetProperty("level").GetBoolean(), out path, out var mark), name);
                     Near(name + " parallel run", mark, expected.Number("mark"));
                     Near(name + " level exit", path.GradeAt(path.Length), 0);

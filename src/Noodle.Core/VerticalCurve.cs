@@ -16,7 +16,7 @@ namespace Noodle.Core
         public double FlatEnd { get; private set; }
         public IReadOnlyList<double> Knots { get; }
 
-        private VerticalCurve(double z, double[] distances, double[] slopes)
+        internal VerticalCurve(double z, double[] distances, double[] slopes)
         {
             station = distances;
             Knots = Array.AsReadOnly(station);

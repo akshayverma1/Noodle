@@ -30,9 +30,6 @@ namespace Noodle.Core
         public readonly NativePoint A, B, C, D;
         public readonly double Start, End;
 
-        public NativeSegment(ConnectPath path, double start, double end)
-            : this(path, start, end, false) { }
-
         internal NativeSegment(ConnectPath path, double start, double end, bool blendRun)
         {
             if (path == null || !(start >= 0 && end > start && end <= path.Length))
@@ -334,12 +331,7 @@ namespace Noodle.Core
                 foreach (double change in path.Crossing.GradeChanges()) Cut(change, minPiece);
             if (path.Vertical != null && !path.Vertical.TerrainProfile)
                 foreach (double change in path.Vertical.Knots) Cut(change, minPiece);
-            if (path.LevelAt > 0)
-            {
-                Cut(path.LevelAt - path.LevelBlend, minPiece);
-                Cut(path.LevelAt + path.LevelBlend, minPiece);
-            }
-            else if (path.Vertical == null && path.Crossing == null && Abs(path.EntryGrade - path.ExitGrade) > 1e-8)
+            if (path.Vertical == null && path.Crossing == null && Abs(path.EntryGrade - path.ExitGrade) > 1e-8)
             {
                 // These vertical cuts are optional. On the final corner fit
                 // leave room to subdivide both sides of a short spiral.

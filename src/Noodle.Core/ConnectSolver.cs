@@ -88,7 +88,7 @@ namespace Noodle.Core
             return true;
         }
 
-        private static bool AppendFit(LanePose a, LanePose b, List<LanePose> points, List<Clothoid> pieces,
+        internal static bool AppendFit(LanePose a, LanePose b, List<LanePose> points, List<Clothoid> pieces,
             bool eased, double transition)
         {
             double chord = a.DistanceTo(b);

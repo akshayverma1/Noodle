@@ -1,54 +1,10 @@
 using System;
 using System.Collections.Generic;
-using static System.Math;
 
 namespace Noodle.Core
 {
     public static partial class ThroughSolver
     {
-        // Move a whole run while preserving every node, its order and both
-        // boundary positions. The influence is measured in metres along the
-        // road, so a group of very short edges follows the dragged point.
-        public static bool TryMoveChain(IReadOnlyList<LanePose> original, int pivot, LanePose target,
-            double? startGrade, double? endGrade, out NativeSegment[] segments)
-        {
-            segments = null;
-            if (!Valid(original) || pivot < 1 || pivot >= original.Count - 1 || !target.IsValid ||
-                !LanePose.Finite(startGrade ?? 0) || !LanePose.Finite(endGrade ?? 0)) return false;
-            int last = original.Count - 1;
-            var distance = new double[last + 1];
-            for (int i = 1; i <= last; i++)
-                distance[i] = distance[i - 1] + original[i].DistanceTo(original[i - 1]);
-            var shifted = new LanePose[last + 1];
-            var centre = original[pivot];
-            double dx = target.X - centre.X, dy = target.Y - centre.Y, dz = target.Z - centre.Z;
-            for (int i = 0; i <= last; ++i)
-            {
-                if (i == pivot) { shifted[i] = target; continue; }
-                var p = original[i];
-                if (i == 0 || i == last) { shifted[i] = p; continue; }
-                double u = i < pivot ? distance[i] / distance[pivot] :
-                    (distance[last] - distance[i]) / (distance[last] - distance[pivot]);
-                // Quintic smoothstep. Both the slope and its derivative fade
-                // to zero where the selected region meets untouched road.
-                double weight = u * u * u * (10 + u * (-15 + 6 * u));
-                shifted[i] = new LanePose(p.X + weight * dx, p.Y + weight * dy,
-                    p.Z + weight * dz, p.Tx, p.Ty);
-            }
-            if (!TryAngles(shifted, false, startGrade.HasValue, endGrade.HasValue,
-                out var headings, out var spans)) return false;
-            var distances = new double[last];
-            for (int i = 0; i <= last; ++i)
-            {
-                var p = shifted[i];
-                shifted[i] = new LanePose(p.X, p.Y, p.Z, Cos(headings[i]), Sin(headings[i]),
-                    i == last ? spans[i - 1].Last : spans[i].First);
-                if (i < last) distances[i] = spans[i].Length;
-            }
-            segments = Cubics(shifted, distances, startGrade, endGrade);
-            return true;
-        }
-
         // Retain the whole route, including the interior observations.
         // A zero smoothing length interpolates each old node exactly.
         public static bool TrySmooth(IReadOnlyList<LanePose> original, double bend, bool eased, bool evenGrade,

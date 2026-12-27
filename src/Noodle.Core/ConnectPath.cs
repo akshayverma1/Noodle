@@ -75,8 +75,6 @@ namespace Noodle.Core
         private bool measured => surveyCurves != null;
         public IReadOnlyList<double> CornerStations { get; private set; } = Array.Empty<double>();
         public VerticalCurve Vertical { get; }
-        public double LevelAt { get; }
-        public double LevelBlend { get; }
         internal const double BlendStart = .42, BlendEnd = .58;
         internal double StationAt(int index) => stations[index];
         public double EndStation(int piece) => StationAt(Pieces[piece].Last);
@@ -178,10 +176,10 @@ namespace Noodle.Core
         // Independent of the final limit on the actual network.
         internal double FitGradeLimit { get; }
         public double ExitGrade => Vertical != null ? Vertical.Grade(Length) : Crossing != null ? Crossing.Grade(Length) :
-            measured ? GradeAt(Length) : LevelAt > 0 ? 0 : 200 * (z1 - z0) / Length - EntryGrade;
+            measured ? GradeAt(Length) : 200 * (z1 - z0) / Length - EntryGrade;
 
         internal ConnectPath(List<LanePose> plan, List<Clothoid> pieces, double z0, double z1, double grade,
-            bool isLoop = false, double levelAt = 0, LoopCrossing crossing = null,
+            bool isLoop = false, LoopCrossing crossing = null,
             VerticalCurve vertical = null, NativeSegment[] surveyCurves = null, int[] lastSamples = null,
             double fitGradeLimit = double.PositiveInfinity, bool corner = false, CornerBend bend = null)
         {
@@ -209,8 +207,6 @@ namespace Noodle.Core
             }
 
             Length = stations[stations.Length - 1];
-            LevelAt = levelAt;
-            LevelBlend = Math.Min(18, Math.Min(levelAt * .12, (Length - levelAt) * .65));
             sampled = new bool[plan.Count];
             for (int i = 0; i < sampled.Length; ++i) sampled[i] = true;
             Points = plan.AsReadOnly();
@@ -280,26 +276,8 @@ namespace Noodle.Core
         {
             if (Vertical != null) return Vertical.Height(d);
             if (Crossing != null) return Crossing.Height(d);
-            if (LevelAt > 0)
-            {
-                double tail = LevelAt + LevelBlend - d;
-                double run = d <= LevelAt - LevelBlend ? d : d >= LevelAt + LevelBlend ? LevelAt :
-                    LevelAt - tail * tail / (4 * LevelBlend);
-                return z0 + run * EntryGrade / 100;
-            }
             double delta = z1 - z0;
             return z0 + delta * d / Length + (Length * EntryGrade / 100 - delta) * Crest(d / Length);
-        }
-
-        // Reuse the solved plan when the editor holds a height instead of a
-        // percentage. Rebuild the sampled heights as well as the profile.
-        public ConnectPath WithGrade(double grade, double? endHeight = null)
-        {
-            if (measured || !LanePose.Finite(grade) || !LanePose.Finite(endHeight ?? z1))
-                throw new ArgumentException("A design profile requires finite heights and grade.");
-            return new ConnectPath(new List<LanePose>(Points), new List<Clothoid>(Pieces),
-                z0, endHeight ?? z1, grade, IsLoop, LevelAt, crossing: Crossing?.WithGrade(grade, endHeight ?? z1),
-                corner: IsCorner, bend: bend);
         }
 
         public ConnectPath WithVertical(VerticalCurve vertical)
@@ -331,7 +309,6 @@ namespace Noodle.Core
                 double fraction = (d - stations[i - 1]) / (stations[i] - stations[i - 1]);
                 return surveyCurves[curve].GradeAt((i - 1 - start + fraction) / (lastSamples[curve] - start));
             }
-            if (LevelAt > 0) return EntryGrade * Math.Max(0, Math.Min(1, (LevelAt + LevelBlend - d) / (2 * LevelBlend)));
             double u = (d / Length - BlendStart) / (BlendEnd - BlendStart);
             return EntryGrade + (ExitGrade - EntryGrade) * Math.Max(0, Math.Min(1, u));
         }
@@ -417,8 +394,7 @@ namespace Noodle.Core
                 Insert(lowAt, low, lowOutgoing);
                 Insert(highAt, high, highOutgoing);
             }
-            // For the basic crest and the level run the extreme grades
-            // are already at the endpoints.
+            // The basic crest already has its extreme grades at the endpoints.
             return (distances.ToArray(), grades.ToArray());
         }
 

@@ -126,8 +126,5 @@ namespace Noodle.Core
             }
             return contacts == 1 && separation > 0;
         }
-
-        internal LoopCrossing WithGrade(double lowerGrade, double endHeight) =>
-            new LoopCrossing(start, endHeight, length, First, Second, Over, Right, CrossingAngle, Clearance, lowerGrade, null, DeckHalf, Radius, Alignment, FlatStart, FlatEnd, contactA, contactB);
     }
 }
