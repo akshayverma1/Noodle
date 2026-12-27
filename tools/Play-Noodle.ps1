@@ -20,18 +20,20 @@ if ($Loop -and $Branch) { $Slide = $true }
 if (!$Through) { $Ramp = $true }
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $build = Join-Path $root 'src\Noodle.Mod\bin\Smoke\net48'
-$icons = Get-ChildItem -LiteralPath (Join-Path $root 'src\Noodle.Mod\Icons') -File |
-    Where-Object { $_.Extension -in '.svg','.txt' }
-$required = @('Noodle.dll','Noodle.Core.dll','Noodle_win_x86_64.dll','Noodle.css','Noodle.mjs','NOTICE.txt')
-$required += $icons | ForEach-Object { Join-Path 'Icons' $_.Name }
+. (Join-Path $PSScriptRoot 'NoodleFiles.ps1')
+$required = @(Get-NoodleFiles)
 $missing = $required |
     Where-Object { !(Test-Path -LiteralPath (Join-Path $build $_) -PathType Leaf) }
 $source = foreach ($dir in 'src\Noodle.Mod', 'src\Noodle.Core', 'tests\game') {
-    $extensions = '.cs','.csproj','.css','.mjs'
+    $extensions = '.cs','.csproj'
     Get-ChildItem -LiteralPath (Join-Path $root $dir) -File |
         Where-Object { $_.Extension -in $extensions }
 }
-if ($missing -or (($source + $icons) | Where-Object LastWriteTimeUtc -gt (Get-Item -LiteralPath (Join-Path $build 'Noodle.dll')).LastWriteTimeUtc)) {
+$source += Get-Item -LiteralPath (Join-Path $root 'src\Directory.Build.props')
+$source += foreach ($name in $required) {
+    if (!$name.EndsWith('.dll')) { Get-Item -LiteralPath (Join-Path $root "src\Noodle.Mod\$name") }
+}
+if ($missing -or ($source | Where-Object LastWriteTimeUtc -gt (Get-Item -LiteralPath (Join-Path $build 'Noodle.dll')).LastWriteTimeUtc)) {
     Write-Host 'Compiling the practice build with the installed Cities II mod tools...'
     dotnet build (Join-Path $root 'src\Noodle.Mod') -c Smoke -v:quiet
     if ($LASTEXITCODE -ne 0) { throw 'Noodle could not be compiled.' }

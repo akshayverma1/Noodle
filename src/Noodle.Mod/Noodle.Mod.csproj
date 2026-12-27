@@ -4,7 +4,6 @@
     <ToolPath Condition="'$(ToolPath)' == ''">$([System.Environment]::GetEnvironmentVariable('CSII_TOOLPATH', 'EnvironmentVariableTarget.User'))</ToolPath>
     <IsPublishable>false</IsPublishable>
     <NuGetAudit>false</NuGetAudit>
-    <Version>0.9.0</Version>
     <AssemblyName>Noodle</AssemblyName>
     <RootNamespace>Noodle.Mod</RootNamespace>
     <AssemblyName Condition="'$(Configuration)' == 'SaveCheck'">RoadCheck</AssemblyName>

@@ -14,9 +14,8 @@ $archive = "$base.zip"
 if ((Test-Path -LiteralPath $base) -or (Test-Path -LiteralPath $archive)) {
     throw "This version already exists in artifacts. Preserve the prior build or bump the version first."
 }
-$files = @('Noodle.dll', 'Noodle.Core.dll', 'Noodle_win_x86_64.dll', 'Noodle.mjs', 'Noodle.css', 'NOTICE.txt')
-$files += Get-ChildItem -LiteralPath (Join-Path $root 'src\Noodle.Mod\Icons') -File |
-    Where-Object Extension -In '.svg', '.txt' | ForEach-Object { "Icons/$($_.Name)" }
+. (Join-Path $PSScriptRoot 'NoodleFiles.ps1')
+$files = @(Get-NoodleFiles)
 foreach ($name in $files) {
     $path = Join-Path $release $name
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing $name" }
@@ -41,10 +40,7 @@ if ($core.Name -ne 'Noodle.Core' -or $core.Version -ne $assembly.Version) {
     throw 'Build the mod and its matching core together in Release configuration.'
 }
 $null = New-Item -ItemType Directory -Path $folder
-$null = New-Item -ItemType Directory -Path (Join-Path $folder 'Icons')
-foreach ($name in $files) {
-    Copy-Item -LiteralPath (Join-Path $release $name) -Destination (Join-Path $folder $name)
-}
+Copy-NoodleFiles $release $folder $files
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($base, $archive)
 $zip = [IO.Compression.ZipFile]::OpenRead($archive)

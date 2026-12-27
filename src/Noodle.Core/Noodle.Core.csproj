@@ -2,7 +2,6 @@
   <PropertyGroup>
     <TargetFrameworks>net48;netstandard2.1</TargetFrameworks>
     <LangVersion>9.0</LangVersion>
-    <Version>0.9.0</Version>
     <AssemblyName>Noodle.Core</AssemblyName>
     <RootNamespace>Noodle.Core</RootNamespace>
     <!-- Use a stable source root for the PDB link in the distributed DLL. -->

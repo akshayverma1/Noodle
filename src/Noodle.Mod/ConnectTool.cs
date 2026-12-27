@@ -161,6 +161,21 @@ namespace Noodle.Mod
             m_ToolSystem.activeTool = this;
         }
 
+        // Only recognised tool commands can activate the editor from the toolbar.
+        private static WorkMode? ToolMode(string command) => command switch
+        {
+            "connect" => WorkMode.Connect,
+            "split" => WorkMode.Split,
+            "divide" => WorkMode.Divide,
+            "move" => WorkMode.Move,
+            "draw" => WorkMode.Draw,
+            "smooth" => WorkMode.Smooth,
+            "merge" => WorkMode.Merge,
+            "slope" => WorkMode.Slope,
+            "parallel" => WorkMode.Parallel,
+            _ => null
+        };
+
         internal void Command(string command)
         {
             if (m_ToolSystem.actionMode != GameMode.Game) return;
@@ -169,10 +184,8 @@ namespace Noodle.Mod
                 if (!Active) ToolbarOnly = true;
                 return;
             }
-            bool switchTool = command == "connect" || command == "split" || command == "divide" ||
-                command == "move" || command == "draw" || command == "parallel" || command == "smooth" ||
-                command == "merge" || command == "slope";
-            if (ToolbarOnly && switchTool) ActivateEditor();
+            var nextMode = ToolMode(command);
+            if (ToolbarOnly && nextMode.HasValue) ActivateEditor();
             if (command == "cancel") ToolbarOnly = false;
             if (!Active || cancelRequested) return;
             if (command == "collapse")
@@ -204,7 +217,7 @@ namespace Noodle.Mod
             if (Drawing && !PreparingTestMap && (command == "finish" || command == "extend" || command == "back"))
                 Mod.Log.Info($"Draw input {command}, {Draft.Count} points");
 #endif
-            if (command == "back" || command == "cancel" || command == "reset" || switchTool || command.StartsWith("visit-"))
+            if (command == "back" || command == "cancel" || command == "reset" || nextMode.HasValue || command.StartsWith("visit-"))
             {
                 dragging = default;
                 drawGrip = -1;
@@ -257,12 +270,8 @@ namespace Noodle.Mod
                 Session.Balance(0);
                 Invalidate();
             }
-            else if (switchTool)
+            else if (nextMode is WorkMode mode)
             {
-                WorkMode mode = command == "parallel" ? WorkMode.Parallel :
-                    command == "draw" ? WorkMode.Draw : command == "connect" ? WorkMode.Connect : command == "split" ? WorkMode.Split :
-                    command == "divide" ? WorkMode.Divide : command == "merge" ? WorkMode.Merge :
-                    command == "smooth" ? WorkMode.Smooth : command == "slope" ? WorkMode.Slope : WorkMode.Move;
                 if (Design.Mode == mode) return;
                 retuneLast = false;
                 hoverMove = null;

@@ -48,17 +48,9 @@ $userData = (Resolve-Path -LiteralPath $env:CSII_USERDATAPATH).Path
 $mods = (Resolve-Path -LiteralPath (Join-Path $userData 'Mods')).Path
 $gameFolder = (Resolve-Path -LiteralPath $env:CSII_INSTALLATIONPATH).Path
 $build = Join-Path $root 'src\Noodle.Mod\bin\Smoke\net48'
-$files = @('Noodle.dll', 'Noodle.Core.dll', 'Noodle_win_x86_64.dll', 'Noodle.mjs', 'Noodle.css', 'NOTICE.txt')
-$releaseFiles = $files
-function Copy-NoodleIcons([string]$from, [string]$to) {
-    $icons = Join-Path $to 'Icons'
-    $null = New-Item -ItemType Directory -Path $icons
-    foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $root 'src\Noodle.Mod\Icons') -File)) {
-        if ($file.Extension -in '.svg', '.txt') {
-            Copy-Item -LiteralPath (Join-Path $from "Icons\$($file.Name)") -Destination $icons
-        }
-    }
-}
+. (Join-Path $PSScriptRoot 'NoodleFiles.ps1')
+$releaseFiles = @(Get-NoodleFiles)
+$files = $releaseFiles
 $once = Join-Path $userData 'runOnce.txt'
 $id = 'NoodleSmoke-' + [guid]::NewGuid().ToString('N')
 $stage = Join-Path $mods $id
@@ -110,16 +102,12 @@ $null = New-Item -ItemType Directory -Path $stage
 $previousAppId = $env:SteamAppId
 $previousCopy = $env:NOODLE_TEST_COPY
 try {
-    foreach ($name in $files) { Copy-Item -LiteralPath (Join-Path $build $name) -Destination $stage }
-    if (!$CheckCopy) { Copy-NoodleIcons $build $stage }
+    Copy-NoodleFiles $build $stage $files
     if ($WithRelease) {
         $releaseBuild = Join-Path $root 'src\Noodle.Mod\bin\Release\net48'
         $releaseStage = Join-Path $stage 'Noodle'
         $null = New-Item -ItemType Directory -Path $releaseStage
-        Copy-NoodleIcons $releaseBuild $releaseStage
-        foreach ($name in $releaseFiles) {
-            Copy-Item -LiteralPath (Join-Path $releaseBuild $name) -Destination $releaseStage
-        }
+        Copy-NoodleFiles $releaseBuild $releaseStage $releaseFiles
     }
     if ($Development) {
         $loadout | Select-Object Folder,Name,Version,Assemblies | ConvertTo-Json -Depth 4 |
