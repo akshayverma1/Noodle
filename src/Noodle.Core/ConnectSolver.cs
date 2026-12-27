@@ -113,8 +113,8 @@ namespace Noodle.Core
             }
             if (best == null) return false;
 
-            double x = a.X, y = a.Y, theta = start + heading;
-            if (points.Count == 0) points.Add(new LanePose(x, y, 0, Cos(theta), Sin(theta)));
+            double theta = start + heading;
+            if (points.Count == 0) points.Add(new LanePose(a.X, a.Y, 0, Cos(theta), Sin(theta)));
             for (int i = 0; i < 3; i++)
             {
                 double k0 = best.K[i] / best.Length, k1 = best.K[i + 1] / best.Length;
@@ -123,17 +123,10 @@ namespace Noodle.Core
                 double n = eased && i == 2 ? b.CurvatureRate : 0;
                 double steps = Max(6, Max(Ceiling(length / SampleSpacing), Ceiling(Max(Abs(k0), Abs(k1)) * length / .018)));
                 if (!(steps <= MaxSamples - points.Count)) return false;
-                int count = (int)steps;
                 int first = points.Count - 1;
-                double origin = theta;
-                for (int j = 0; j < count; j++)
-                {
-                    double lo = (double)j / count, hi = (double)(j + 1) / count;
-                    Integrate(origin, k0, k1, length, lo, hi, ref x, ref y, eased, m, n);
-                    theta = origin + TurnAt(hi, k0, k1, length, eased, m, n);
-                    points.Add(new LanePose(x, y, 0, Cos(theta), Sin(theta)));
-                }
-                pieces.Add(new Clothoid(k0, k1, length, first, first + count, eased, m, n));
+                var piece = new Clothoid(k0, k1, length, first, first + (int)steps, eased, m, n);
+                theta = piece.AppendSamples(points, theta);
+                pieces.Add(piece);
             }
             int last = points.Count - 1;
             if (!(points[last].DistanceTo(b) <= .001)) return false;

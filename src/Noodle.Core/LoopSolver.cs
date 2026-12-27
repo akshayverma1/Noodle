@@ -124,8 +124,8 @@ namespace Noodle.Core
             double runB = layout.RunB + radius * layout.Factor;
             if (Min(runA, runB) < -1e-6) return false;
 
-            double x = a.X, y = a.Y, theta = Atan2(a.Ty, a.Tx);
-            var plan = new List<LanePose> { new LanePose(x, y, 0, Cos(theta), Sin(theta)) };
+            double theta = Atan2(a.Ty, a.Tx);
+            var plan = new List<LanePose> { new LanePose(a.X, a.Y, 0, Cos(theta), Sin(theta)) };
             var pieces = new List<Clothoid>();
             bool Section(double length, double k0, double k1, double m = 0, double n = 0)
             {
@@ -139,17 +139,10 @@ namespace Noodle.Core
                 else if (layout.CrossingAngle > 0 && k0 != k1 && length < 12)
                     steps = Max(32, Ceiling(steps / 8) * 8);
                 if (!(steps <= ConnectSolver.MaxSamples - plan.Count)) return false;
-                int count = (int)steps;
                 int first = plan.Count - 1;
-                double origin = theta;
-                for (int j = 1; j <= count; j++)
-                {
-                    double t = (double)j / count;
-                    ConnectSolver.Integrate(origin, k0, k1, length, (double)(j - 1) / count, t, ref x, ref y, eased, m, n);
-                    theta = origin + ConnectSolver.TurnAt(t, k0, k1, length, eased, m, n);
-                    plan.Add(new LanePose(x, y, 0, Cos(theta), Sin(theta)));
-                }
-                if (!screenFirst) pieces.Add(new Clothoid(k0, k1, length, first, first + count, eased, m, n));
+                var piece = new Clothoid(k0, k1, length, first, first + (int)steps, eased, m, n);
+                theta = piece.AppendSamples(plan, theta);
+                if (!screenFirst) pieces.Add(piece);
                 return true;
             }
 

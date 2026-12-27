@@ -62,6 +62,23 @@ namespace Noodle.Core
         public double RateAt(double t) => !Eased ? (End - Start) / Length :
             6 * t * (1 - t) * (End - Start) / Length +
             StartRate * (1 - t) * (1 - 3 * t) + EndRate * t * (3 * t - 2);
+
+        // Each solver chooses the subdivisions. Advance from the previous
+        // endpoint, keeping the unwrapped heading for the next piece.
+        internal double AppendSamples(List<LanePose> plan, double origin)
+        {
+            double x = plan[First].X, y = plan[First].Y, heading = origin;
+            int count = Last - First;
+            for (int j = 1; j <= count; ++j)
+            {
+                double t = (double)j / count;
+                ConnectSolver.Integrate(origin, Start, End, Length, (double)(j - 1) / count, t,
+                    ref x, ref y, Eased, StartRate, EndRate);
+                heading = origin + ConnectSolver.TurnAt(t, Start, End, Length, Eased, StartRate, EndRate);
+                plan.Add(new LanePose(x, y, 0, Math.Cos(heading), Math.Sin(heading)));
+            }
+            return heading;
+        }
     }
 
     public sealed partial class ConnectPath
@@ -177,7 +194,7 @@ namespace Noodle.Core
         public double ExitGrade => Vertical != null ? Vertical.Grade(Length) : Crossing != null ? Crossing.Grade(Length) :
             measured ? GradeAt(Length) : 200 * (z1 - z0) / Length - EntryGrade;
 
-        internal ConnectPath(List<LanePose> plan, List<Clothoid> pieces, double z0, double z1, double grade,
+        internal ConnectPath(List<LanePose> plan, List<Clothoid> pieces, double z0, double? z1, double grade,
             bool isLoop = false, LoopCrossing crossing = null,
             VerticalCurve vertical = null, NativeSegment[] surveyCurves = null, int[] lastSamples = null,
             double fitGradeLimit = double.PositiveInfinity, bool corner = false, CornerBend bend = null)
@@ -187,7 +204,6 @@ namespace Noodle.Core
             IsCorner = corner;
             FitGradeLimit = fitGradeLimit;
             this.z0 = z0;
-            this.z1 = z1;
             this.surveyCurves = surveyCurves;
             this.lastSamples = lastSamples;
             Crossing = crossing;
@@ -206,6 +222,8 @@ namespace Noodle.Core
             }
 
             Length = stations[stations.Length - 1];
+            // A free end follows the requested grade over the measured length.
+            this.z1 = z1 ?? z0 + grade * Length / 100;
             Points = plan.AsReadOnly();
             Pieces = pieces.AsReadOnly();
             if (measured) return;

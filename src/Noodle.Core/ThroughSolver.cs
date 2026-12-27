@@ -229,7 +229,6 @@ namespace Noodle.Core
             int count = knots.Count;
             var plan = new List<LanePose> { new LanePose(knots[0].X, knots[0].Y, 0, Cos(theta[0]), Sin(theta[0])) };
             var pieces = new List<Clothoid>();
-            double length = 0;
             for (int i = 0; i < count - 1; ++i)
             {
                 var arc = spans[i];
@@ -237,20 +236,13 @@ namespace Noodle.Core
                     Ceiling(arc.Length * Max(Abs(arc.First), Abs(arc.Last)) / .05)));
                 if (!(n <= ConnectSolver.MaxSamples - plan.Count)) return false;
                 int start = plan.Count - 1;
-                double x = knots[i].X, y = knots[i].Y;
-                for (int j = 1; j <= (int)n; ++j)
-                {
-                    double t = j / n;
-                    ConnectSolver.Integrate(theta[i], arc.First, arc.Last, arc.Length, (j - 1) / n, t, ref x, ref y, eased);
-                    double heading = theta[i] + ConnectSolver.TurnAt(t, arc.First, arc.Last, arc.Length, eased);
-                    if (j == (int)n) { x = knots[i + 1].X; y = knots[i + 1].Y; }
-                    var p = new LanePose(x, y, 0, Cos(heading), Sin(heading));
-                    length += p.DistanceTo(plan[plan.Count - 1]);
-                    plan.Add(p);
-                }
-                pieces.Add(new Clothoid(arc.First, arc.Last, arc.Length, start, plan.Count - 1, eased));
+                var piece = new Clothoid(arc.First, arc.Last, arc.Length, start, start + (int)n, eased);
+                piece.AppendSamples(plan, theta[i]);
+                var end = plan[piece.Last];
+                plan[piece.Last] = new LanePose(knots[i + 1].X, knots[i + 1].Y, 0, end.Tx, end.Ty);
+                pieces.Add(piece);
             }
-            result = new ConnectPath(plan, pieces, knots[0].Z, knots[0].Z + grade * length / 100, grade);
+            result = new ConnectPath(plan, pieces, knots[0].Z, null, grade);
             return true;
         }
     }

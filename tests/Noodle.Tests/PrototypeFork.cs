@@ -91,8 +91,7 @@ namespace Noodle.Tests
             double blend = Min(18, Min(mark * .12, (total - mark) * .65));
             var profile = level ? new VerticalCurve(start.Z, new[] { 0d, mark - blend, mark + blend, total },
                 new[] { grade, grade, 0, 0 }) : null;
-            ramp = new ConnectPath(points, pieces, start.Z, profile?.End ?? start.Z + grade * total / 100,
-                grade, vertical: profile);
+            ramp = new ConnectPath(points, pieces, start.Z, profile?.End, grade, vertical: profile);
             return true;
         }
 
@@ -107,7 +106,7 @@ namespace Noodle.Tests
             var pieces = new List<Clothoid>();
             if (!ConnectSolver.AppendFit(start, end, points, pieces, false, .24)) return false;
             Parallel(points, parent, change, total - change, side * endOffset);
-            path = new ConnectPath(points, pieces, start.Z, start.Z + grade * Length(points) / 100, grade);
+            path = new ConnectPath(points, pieces, start.Z, null, grade);
             return true;
         }
     }
