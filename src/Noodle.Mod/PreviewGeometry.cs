@@ -13,18 +13,19 @@ namespace Noodle.Mod
     // preserves all control points and shares every intervening node.
     internal sealed class PreviewGeometry
     {
-        private const int Capacity = 192;
+        private const int InitialCapacity = 32;
         private struct Section
         {
             internal int Part;
             internal float From, To;
             internal Edge Ends;
         }
-        private Section[] parts = new Section[Capacity];
-        private readonly Entity[] nodes = new Entity[Capacity * 2];
-        internal Entity[] Roads = new Entity[Capacity];
+        private Section[] parts = new Section[InitialCapacity];
+        private Entity[] nodes = new Entity[InitialCapacity * 2];
+        internal Entity[] Roads = new Entity[InitialCapacity];
         internal int Count { get; private set; }
         internal string Problem { get; private set; }
+        internal float3? Requested, Actual;
         internal int First(int part)
         {
             for (int i = 0; i < Count; ++i) if (parts[i].Part == part) return i;
@@ -35,22 +36,21 @@ namespace Noodle.Mod
         internal void Reset()
         {
             Count = nodeCount = 0;
-            Problem = "Another road would change. Move the connection away from it.";
+            Requested = Actual = null;
+            Problem = "The preview doesn’t follow the route. Adjust the nearest point.";
         }
-        internal bool NoteNode(Entity e)
+        internal void NoteNode(Entity e)
         {
-            if (nodeCount == nodes.Length) return false;
+            if (nodeCount == nodes.Length) System.Array.Resize(ref nodes, nodeCount * 2);
             nodes[nodeCount++] = e;
-            return true;
         }
 
         internal bool Add(EntityManager em, RoadPlan plan, Entity road, Entity original)
         {
             if (Count == parts.Length)
             {
-                if (plan.Design?.Mode != WorkMode.Slope || Count >= plan.Courses.Length) return false;
-                System.Array.Resize(ref parts, plan.Courses.Length);
-                System.Array.Resize(ref Roads, plan.Courses.Length);
+                System.Array.Resize(ref parts, Count * 2);
+                System.Array.Resize(ref Roads, Count * 2);
             }
             var type = em.GetComponentData<PrefabRef>(road).m_Prefab;
             var curve = em.GetComponentData<Curve>(road).m_Bezier;
@@ -75,10 +75,18 @@ namespace Noodle.Mod
                     first = span.x;
                     last = span.y;
                 }
-                if (!JoinPoint.EndsAt(em, ends.m_Start, first <= .0001f ? course.m_StartPosition.m_Entity : Entity.Null) ||
-                    !JoinPoint.EndsAt(em, ends.m_End, last >= .9999f ? course.m_EndPosition.m_Entity : Entity.Null))
+                var start = first <= .0001f ? course.m_StartPosition.m_Entity : Entity.Null;
+                var end = last >= .9999f ? course.m_EndPosition.m_Entity : Entity.Null;
+                bool wrongStart = !JoinPoint.EndsAt(em, ends.m_Start, start);
+                if (wrongStart || !JoinPoint.EndsAt(em, ends.m_End, end))
                 {
-                    Problem = "This section would join a different road. Move the end away from the junction.";
+                    var wanted = wrongStart ? start : end;
+                    var actual = wrongStart ? ends.m_Start : ends.m_End;
+                    Requested = em.HasComponent<Node>(wanted) ? em.GetComponentData<Node>(wanted).m_Position :
+                        wrongStart ? curve.a : curve.d;
+                    Actual = em.HasComponent<Node>(actual) ? em.GetComponentData<Node>(actual).m_Position :
+                        wrongStart ? curve.a : curve.d;
+                    Problem = "The game would connect to red instead of blue. Move the end away from that junction.";
                     return false;
                 }
                 if (plan.Heights?.Matches(em, road, ends, original, course) == false)
@@ -118,8 +126,6 @@ namespace Noodle.Mod
         private RoadPlan reported;
 #endif
 
-        // A stray elevated span on an approach does not prove that the
-        // lower road is open. Check the two crossing sections themselves.
         internal static bool OpenBridge(EntityManager em, Entity road)
         {
             if (!em.HasComponent<Composition>(road)) return false;
@@ -128,24 +134,6 @@ namespace Noodle.Mod
             var flags = em.GetComponentData<NetCompositionData>(data).m_Flags;
             return (flags.m_General & CompositionFlags.General.Elevated) != 0 &&
                 ((flags.m_Left | flags.m_Right) & CompositionFlags.Side.Raised) == 0;
-        }
-
-        internal bool HasOpenCrossing(EntityManager em, RoadPlan plan)
-        {
-            int upper = plan.Upper, lower = plan.Lower;
-            if (Count != plan.Courses.Length)
-            {
-                // A portal or bridge boundary can subdivide a submitted
-                // cubic. Only the pieces at the crossing need be open.
-                var segments = new Core.CrossingCurve[Count];
-                for (int i = 0; i < Count; ++i)
-                    segments[i] = ElevationProfile.Centreline(em.GetComponentData<Curve>(Roads[i]).m_Bezier);
-                if (!Core.LoopCrossing.Measure(segments, plan.Reference.Crossing.Over != plan.BuildType.Reverse,
-                    out double height, out upper, out lower) ||
-                    height + ElevationProfile.MeasurementTolerance < plan.Reference.Crossing.Clearance) return false;
-            }
-            if (upper >= 0 && upper < Count && OpenBridge(em, Roads[upper])) return true;
-            return lower >= 0 && lower < Count && Tunnel(em, Roads[lower]);
         }
 
         internal static bool Tunnel(EntityManager em, Entity edge)

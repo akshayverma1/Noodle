@@ -138,12 +138,12 @@ namespace Noodle.AdapterTests
             var clearance = new ConnectSession();
             clearance.Edit("loop");
             clearance.MatchDeck(4, 7);
-            Check(Near(clearance.MinClearance, 8) && Near(clearance.Clearance, 8.75),
+            Check(Near(clearance.MinClearance, .01) && Near(clearance.Clearance, 8.75),
                 "Stock highway uses first 1.25 m grid level that yields a bridge");
             clearance.MatchDeck(5, 7);
-            Check(Near(clearance.Clearance, 10), "Custom bridge minimum follows its road definition");
+            Check(Near(clearance.Clearance, 10), "Custom bridge suggestion follows its road definition");
             clearance.MatchDeck(3, 7.1);
-            Check(Near(clearance.Clearance, 7.5), "Collision envelope sets a floor for low-profile decks");
+            Check(Near(clearance.Clearance, 7.5), "Use the envelope to suggest a low-profile deck");
             clearance.Edit("set-clearance:11.25");
             clearance.MatchDeck(4, 7);
             Check(Near(clearance.Clearance, 11.25), "Manual clearance survives a road change");
@@ -405,6 +405,42 @@ namespace Noodle.AdapterTests
             Check(s.AngleA == 2.5 && s.AngleB == 2.5, "Anarchy toggle leaves the manual angle alone");
             s.Edit("angleAuto");
             Check(s.AngleA == 6 && s.AngleB == 6, "Switching back to Auto restores both normal forks");
+
+            s.Edit("curve");
+            Check(!s.TryWiderBranch() && s.TrySpaceSupports() && s.Angle == 8 &&
+                s.TrySpaceSupports() && s.Angle == 10 && s.TrySpaceSupports() && s.Angle == 12 &&
+                !s.TrySpaceSupports(), "Only a rejected support unlocks the bounded deck fork retry");
+            s.Edit("set-angle:6");
+            Check(!s.TrySpaceSupports() && s.Angle == 6, "A bridge keeps a manually entered fork angle");
+            s.Edit("angleAuto");
+            s.Edit("set-bend:3");
+            Check(!s.TrySpaceSupports() && s.Angle == 6, "A manual bend stays where the player put it");
+            s.Edit("set-bend:0");
+            s.Edit("straight");
+            Check(!s.TrySpaceSupports(), "A straight connection cannot become a curve during a retry");
+            s.Edit("loop");
+            s.Edit("set-clearance:10");
+            var start = new LanePose(0, 0, 12.5, 1, 0);
+            var end = new LanePose(105, -40, 12.5, 1, 0);
+            s.Edit("slide");
+            s.FitLoop(start, end, 56, 56);
+            var radius = s.Radius;
+            var shift = s.ShiftA;
+            for (int attempt = 0; attempt < 3; ++attempt)
+            {
+                Check(s.TrySpaceSupports(), "An automatic radius can move overlapping supports apart");
+                s.FitLoop(start, end, 56, 56);
+                Check(s.Path != null && s.AutoRadius && s.Radius > radius && s.Clearance == 10 &&
+                    s.ShiftA == shift && s.ShiftB > 0, "A refit keeps the selected height and both approaches");
+                radius = s.Radius;
+            }
+            Check(!s.TrySpaceSupports(), "The loop retry stops after three attempts");
+            s.SetRadius(55);
+            Check(!s.TrySpaceSupports() && !s.AutoRadius && s.Radius == 55, "A manual radius stays fixed");
+            s.Edit("autoRadius");
+            s.FitLoop(start, end, 56, 56);
+            Check(s.AutoRadius && s.Radius < radius && s.TrySpaceSupports(),
+                "Requesting Auto starts again at the suggested radius");
         }
 
         private static void CheckStockLandings()
@@ -479,10 +515,10 @@ namespace Noodle.AdapterTests
             var near = DesignValue.ParallelGap(5, width, true, true);
             var over = DesignValue.ParallelGap(-1, width, near.right, true);
             var back = DesignValue.ParallelGap(.5, width, over.right, true);
-            Check(near == (true, 0) && over == (false, 0) && back == (true, 0),
+            Check(near == (true, -7.5) && over == (false, -11.5) && back == (true, -12),
                 "Parallel flips at the centreline, never at the first shoulder");
-            Check(DesignValue.ParallelGap(0, width, true, false) == (true, 0) &&
-                DesignValue.ParallelGap(.001, width, false, true) == (false, 0),
+            Check(DesignValue.ParallelGap(0, width, true, false) == (true, -width) &&
+                DesignValue.ParallelGap(.001, width, false, true) == (false, -width),
                 "The parallel grip keeps its side at the centreline");
             Check(DesignValue.ParallelGap(-width - 3.73, width, true, false) == (false, 3.73) &&
                 DesignValue.ParallelGap(width + 3.73, width, false, true) == (true, 3.5) &&
@@ -490,8 +526,44 @@ namespace Noodle.AdapterTests
                 "Parallel measures and snaps the edge gap independently of direction and road width");
         }
 
+        private static void CheckGeometryEdits()
+        {
+            var s = new ConnectSession();
+            s.Edit("loop");
+            s.Edit("spiral+");
+            s.Edit("set-angle:89.5");
+            s.Edit("angle+");
+            Check(s.Spiral == 40 && s.Angle == 89.99, "Spiral 39 to 40 and angle 89.5 to 89.99");
+            s.Edit("angle+");
+            s.Edit("spiral-");
+            Check(s.Spiral == 35 && s.Angle == 89.99, "Spiral steps down to 35 and angle stays at its upper stop");
+            s.Edit("angle-");
+            s.Edit("set-spiral:39");
+            s.Edit("spiral-");
+            s.Edit("transition+");
+            Check(s.Spiral == 35 && s.Angle == 89.5 && s.Transition == 27, "Step down from off-grid settings");
+            s.Edit("curve");
+            for (int percent = 10; percent <= 125; ++percent)
+            {
+                s.Edit("set-spiral:" + percent);
+                if (s.Spiral != percent) throw new Exception("Inexact spiral input " + percent);
+                s.Edit("spiral+");
+                if (s.Spiral != Math.Min(125, (percent / 5 + 1) * 5)) throw new Exception("Wrong step above " + percent);
+                s.Edit("set-spiral:" + percent);
+                s.Edit("spiral-");
+                if (s.Spiral != Math.Max(10, (percent - 1) / 5 * 5)) throw new Exception("Wrong step below " + percent);
+            }
+            Check(DesignValue.StepReach(135, true) == 140 && DesignValue.StepReach(135, false) == 130 &&
+                DesignValue.StepReach(0, false) == 0, "Move reach steps to the next ten metres from 135");
+            s.Edit("set-angle:90");
+            s.Edit("set-transition:9");
+            s.Edit("set-spiral:126");
+            Check(s.Angle == 89.99 && s.Transition == 10 && s.Spiral == 125, "Typed settings respect the shared limits");
+        }
+
         internal static void Run()
         {
+            CheckGeometryEdits();
             CheckParallelGap();
             CheckConnectorChoices();
             CheckArrows();
@@ -530,6 +602,13 @@ namespace Noodle.AdapterTests
             s.Edit("loop");
             Check(s.A == a && s.B == opposite && s.Path?.Crossing != null && s.Over && Joins(s),
                 "Switching to a crossing loop keeps both picks");
+            s.Edit("set-spiral:53");
+            Check(s.Spiral == 53 && MeasureRoad.CheckSpiral(s.Path, 53) > 0, "Exact off-grid spiral reaches both loop transitions");
+            bool rejected = false;
+            try { MeasureRoad.CheckSpiral(s.Path, 54); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "The geometry check detects a one-point discrepancy independently of session state");
+            s.Edit("set-spiral:39");
             s.StepBack();
             s.Edit("curve");
             s.Pick(b);
@@ -863,7 +942,8 @@ namespace Noodle.AdapterTests
             Check(s.Angle == .5 && !s.TryWiderBranch(), "A tangent join is editable");
             s.Edit("angleAuto");
             s.SetAnarchy(false);
-            Check(s.Angle == 6 && s.Path == null && s.A == a && s.B == opposite, "Normal clearance returns without losing the picks");
+            Check(s.Angle == 6 && s.Path?.Crossing != null && Near(s.Clearance, .5) && s.A == a && s.B == opposite,
+                "Let the game check the same low crossing when Anarchy changes");
             s.Edit("set-clearance:12");
             Check(s.TryWiderBranch() && s.Angle == 8 && s.TryWiderBranch() && s.Angle == 10 &&
                 !s.TryWiderBranch() && s.A == a && s.B == opposite && !s.JoinAngle.HasValue,

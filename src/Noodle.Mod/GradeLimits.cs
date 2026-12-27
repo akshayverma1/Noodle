@@ -40,7 +40,9 @@ namespace Noodle.Mod
             var s = Mod.Settings;
             if (s == null) return;
             lastGeometry = Geometry(s);
-            Session.ApplySettings(s.Bloss, s.AutoAngle ? (double?)null : math.clamp(s.RampAngle, 0, 89.99f),
+            // Restore the exact upper stop after float storage in Cities II.
+            double angle = s.RampAngle >= (float)DesignValue.MaxAngle ? DesignValue.MaxAngle : Math.Max(0, s.RampAngle);
+            Session.ApplySettings(s.Bloss, s.AutoAngle ? (double?)null : angle,
                 math.clamp(s.EndTransitions, 10, 45), math.clamp(s.SpiralLength, 10, 125));
             Draft.Eased = Design.Eased = s.Bloss;
             Design.Reach = math.max(0, s.MoveReach);
@@ -75,22 +77,20 @@ namespace Noodle.Mod
 #endif
             var s = Mod.Settings;
             if (s == null) return false;
-            bool set = DesignValue.Read(command, out var field, out var number);
-            double Value(double old, double step) => set ? number : DesignValue.Step(old, command.EndsWith("+"), step);
             if (command == "settingsDefaults") s.ResetGeometry();
             else if (command == "g2" || command == "g3") s.Bloss = command == "g3";
             else if (command == "angleAuto") s.AutoAngle = true;
-            else if (set && field == "angle" || command == "angle+" || command == "angle-")
+            else if (DesignValue.GeometryEdit(command, Session.Angle, s.EndTransitions, s.SpiralLength,
+                out var field, out var number))
             {
-                s.RampAngle = (float)math.clamp(Value(Session.Angle, .5), 0, 89.99);
-                s.AutoAngle = false;
+                if (field == "angle") { s.RampAngle = (float)number; s.AutoAngle = false; }
+                else if (field == "spiral") s.SpiralLength = (int)number;
+                else s.EndTransitions = (int)number;
             }
-            else if (set && field == "transition" || command == "transition+" || command == "transition-")
-                s.EndTransitions = DesignValue.Whole(Value(s.EndTransitions, 1), 10, 45);
-            else if (set && field == "spiral" || command == "spiral+" || command == "spiral-")
-                s.SpiralLength = DesignValue.Whole(Value(s.SpiralLength, 5), 10, 125);
-            else if (set && field == "reach" || command == "reach+" || command == "reach-")
-                s.MoveReach = (float)Math.Max(0, Value(s.MoveReach, 10));
+            else if (command == "reach+" || command == "reach-")
+                s.MoveReach = (float)DesignValue.StepReach(s.MoveReach, command == "reach+");
+            else if (DesignValue.Read(command, out field, out number) && field == "reach")
+                s.MoveReach = (float)Math.Max(0, number);
             else return false;
             saveSettingsAt = UnityEngine.Time.realtimeSinceStartup + .65f;
             CheckSettings();

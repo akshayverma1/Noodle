@@ -272,28 +272,16 @@ namespace Noodle.Mod
             // Relocate each original with its own prefab and node centres.
             float3 Position(Entity node) => positions.TryGetValue(node, out var pos)
                 ? pos : em.GetComponentData<Node>(node).m_Position;
-            bool Add(HighwaySection road, Bezier4x3 c)
+            void Add(HighwaySection road, Bezier4x3 c)
             {
                 var course = RoadPlan.Course(c, road.Ends.m_Start, road.Ends.m_End, 0, 1);
                 course.m_StartPosition.m_Position = Position(road.Ends.m_Start);
                 course.m_EndPosition.m_Position = Position(road.Ends.m_End);
                 float limit = em.GetComponentData<NetGeometryData>(road.Type).m_ElevationLimit;
                 ElevationProfile.SetOffsets(ref data, ref course, limit);
-                if (!Anarchy && em.HasComponent<PlaceableNetData>(road.Type))
-                {
-                    var range = em.GetComponentData<PlaceableNetData>(road.Type).m_ElevationRange;
-                    int steps = math.max(16, (int)math.ceil(2 * course.m_Length));
-                    for (int j = 0; j <= steps; ++j)
-                    {
-                        float3 point = MathUtils.Position(c, j / (float)steps);
-                        float above = point.y - TerrainUtils.SampleHeight(ref data, point);
-                        if (above < range.min - .05f || above > range.max + .05f) return false;
-                    }
-                }
                 courses.Add(course);
                 types.Add(road.Type);
                 originals.Add(road.Id);
-                return true;
             }
 
             for (int i = 0; i < n; ++i)
@@ -309,8 +297,7 @@ namespace Noodle.Mod
                 if (distances[i] != Stations[i]) positions[Chain.NodeAt(i)] = c.a;
                 if (distances[i + 1] != Stations[i + 1]) positions[Chain.NodeAt(i + 1)] = c.d;
                 curves[i] = Points(c);
-                if (!Add(old, Chain.Reverse[i] ? MathUtils.Invert(c) : c))
-                    return "The height is outside the range of this road or track. Reduce the rise or dip.";
+                Add(old, Chain.Reverse[i] ? MathUtils.Invert(c) : c);
             }
             if (!ConnectPath.TrySurveyConnected(curves, out Path))
                 return "The grade profile couldn’t be measured along this route.";
@@ -338,13 +325,13 @@ namespace Noodle.Mod
                     c.b.y += da;
                     c.c.y += db;
                     c.d.y += db;
-                    if (!Add(arm, c)) return "A side road would exceed its height range. Reduce the rise or dip.";
+                    Add(arm, c);
                     (Chain.Branches ??= new List<HighwaySection>()).Add(arm);
                 }
             }
             plan = new RoadPlan(types[0], courses.ToArray(), types: types.ToArray(), originals: originals.ToArray()) { Design = this };
-            string problem = ElevationProfile.Check(em, terrain, plan, out plan.Separation, Anarchy);
-            if (problem != null) { plan = null; return problem; }
+            plan.Heights = HeightEdits.For(em, terrain, plan);
+            if (plan.Heights != null) ElevationProfile.SpaceSupports(em, terrain, plan);
             return "Checking slope…";
         }
     }

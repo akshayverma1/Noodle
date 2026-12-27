@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using Colossal.Mathematics;
 using Game.Common;
-using ConnectedBuilding = Game.Buildings.ConnectedBuilding;
 using Game.Net;
 using Game.Prefabs;
 using Game.Simulation;
@@ -155,8 +154,8 @@ namespace Noodle.Mod
                     pos = source.LoopMouth(axis, lane, road.DrivingOffsets, out var contact);
                     point.Contact = contact;
                 }
-                if (HighwayLanes.Straight(axis) && !em.HasComponent<Elevation>(free) &&
-                    !em.HasComponent<Elevation>(edge) && !em.HasComponent<Fixed>(free))
+                if (HighwayLanes.Straight(axis) && !ElevationProfile.BelowGround(em, free) &&
+                    !ElevationProfile.BelowGround(em, edge) && !em.HasComponent<Fixed>(free))
                     point.Room = math.max(0, math.distance(axis.a.xz, axis.d.xz) - point.nodeClearance);
             }
             var tangent = sign * math.normalize(MathUtils.Tangent(axis.xz, point.T));
@@ -275,8 +274,8 @@ namespace Noodle.Mod
                 var change = Source.Transition;
                 ThroughShift = change.Correction(RightSide);
                 if (ThroughShift == 0) return null;
-                if (!CanReplace(em, change.Narrow.Id) || !em.HasComponent<Node>(change.Far))
-                    return $"The narrow road at {id} has attachments. Turn off Align at {id} to keep it in place.";
+                if (!em.HasComponent<Node>(change.Far))
+                    return $"The narrower road at {id} changed. Pick that end again.";
                 holdFar = HighwaySection.Degree(em, change.Far) != 1;
                 adjusted = change.Aligned((float)ThroughShift, holdFar, em.GetComponentData<Node>(change.Far).m_Position);
                 return null;
@@ -299,8 +298,6 @@ namespace Noodle.Mod
                 return null;
             }
             if (Source.Count + delta < 1) return $"Keep at least one through lane after {id}.";
-            if (!CanReplace(em, Source.Edge))
-                return $"Keep the lanes at {id} to preserve its upgrades or attachments.";
             After = catalog.Variant(Prefab, Source.Count + delta, Source.Opposite, choice);
             if (After == null || !HighwayCatalog.Available(em, After.Prefab))
                 return $"Choose a compatible road with {Source.Count + delta} through lanes after {id}.";
@@ -332,19 +329,18 @@ namespace Noodle.Mod
                     em.GetComponentData<NetGeometryData>(Source.Transition.Narrow.Type).m_ElevationLimit);
                 return;
             }
+            if (Moved && !Interior)
+            {
+                adjusted = RoadPlan.Course(trimmed, parents.m_Start, parents.m_End, 0, 1);
+                ElevationProfile.SetOffsets(ref terrain, ref adjusted, em.GetComponentData<NetGeometryData>(Prefab).m_ElevationLimit);
+                return;
+            }
             if (After == null) return;
             RoadPlan.Cut(Centre, parents, T, Position, Source.Reversed, After.Reverse, out beforeCut, out afterCut);
             OffsetThrough(em, ref afterCut, After.Reverse, ThroughShift);
             ElevationProfile.SetOffsets(ref terrain, ref beforeCut, em.GetComponentData<NetGeometryData>(Prefab).m_ElevationLimit);
             ElevationProfile.SetOffsets(ref terrain, ref afterCut, em.GetComponentData<NetGeometryData>(After.Prefab).m_ElevationLimit);
         }
-
-        internal static bool CanReplace(EntityManager em, Entity edge, bool track = false) =>
-            !em.HasComponent<Upgraded>(edge) &&
-            (!em.HasComponent<Elevation>(edge) || track && PreviewGeometry.Tunnel(em, edge)) &&
-            !em.HasBuffer<SubReplacement>(edge) &&
-            (!em.HasBuffer<ConnectedNode>(edge) || em.GetBuffer<ConnectedNode>(edge, true).Length == 0) &&
-            (!em.HasBuffer<ConnectedBuilding>(edge) || em.GetBuffer<ConnectedBuilding>(edge, true).Length == 0);
 
         // CoursePos is the logical junction. Non-strict road prefabs permit
         // the physical curve to meet it off-centre, preserving the outer edge
@@ -362,7 +358,10 @@ namespace Noodle.Mod
                 outgoing.m_EndPosition.m_Position = c.d;
         }
 
-        internal void SubmitTrim(EntityCommandBuffer output)
+        internal bool ReversedCut(EntityManager em, bool before) =>
+            RoadAttachments.Reversed(em, Source.Edge, before ? beforeCut : afterCut);
+
+        internal void SubmitTrim(EntityManager em, EntityCommandBuffer output)
         {
             if (Realigned)
             {
@@ -374,13 +373,12 @@ namespace Noodle.Mod
             {
                 RoadPlan.Define(output, RoadPlan.Course(Centre, parents.m_Start, parents.m_End, 0, 1),
                     Entity.Null, Source.Edge, CreationFlags.Delete);
-                RoadPlan.Define(output, beforeCut, Prefab);
-                RoadPlan.Define(output, afterCut, After.Prefab);
+                RoadAttachments.Copy(em, output, RoadPlan.Define(output, beforeCut, Prefab), Source.Edge, Prefab, beforeCut);
+                RoadAttachments.Copy(em, output, RoadPlan.Define(output, afterCut, After.Prefab), Source.Edge, After.Prefab, afterCut);
                 return;
             }
             if (!Moved || Interior) return;
-            var course = RoadPlan.Course(trimmed, parents.m_Start, parents.m_End, 0, 1);
-            RoadPlan.Define(output, course, Prefab, Source.Edge, CreationFlags.Relocate);
+            RoadPlan.Define(output, adjusted, Prefab, Source.Edge, CreationFlags.Relocate);
         }
 
         internal void Attach(ref CoursePos position)
@@ -405,7 +403,7 @@ namespace Noodle.Mod
             if (After == null || removed || temp.m_Original != Source.Edge ||
                 (temp.m_Flags & (TempFlags.Delete | TempFlags.Combine | TempFlags.Cancel)) != TempFlags.Delete ||
                 !em.HasComponent<Road>(entity) || !em.HasComponent<Edge>(entity) ||
-                !CanReplace(em, Source.Edge) || !HighwayCatalog.Available(em, After.Prefab) ||
+                !HighwayCatalog.Available(em, After.Prefab) ||
                 em.GetComponentData<PrefabRef>(entity).m_Prefab != Prefab ||
                 !em.GetComponentData<Edge>(Source.Edge).Equals(parents) ||
                 !em.GetComponentData<Curve>(Source.Edge).m_Bezier.Equals(Centre)) return false;
@@ -500,8 +498,7 @@ namespace Noodle.Mod
                 var saved = wide ? change.Wide : change.Narrow;
                 if (temp.m_Original != saved.Id || em.GetComponentData<PrefabRef>(road).m_Prefab != saved.Type ||
                     !Same(em.GetComponentData<Curve>(road).m_Bezier, wide ? saved.Axis : NarrowCurve)) return false;
-                if (!wide && Realigned && (!CanReplace(em, saved.Id) ||
-                    holdFar != (HighwaySection.Degree(em, change.Far) != 1))) return false;
+                if (!wide && Realigned && holdFar != (HighwaySection.Degree(em, change.Far) != 1)) return false;
                 var actualEnds = em.GetComponentData<Edge>(road);
                 if (!EndsAt(em, actualEnds.m_Start, saved.Ends.m_Start) ||
                     !EndsAt(em, actualEnds.m_End, saved.Ends.m_End)) return false;

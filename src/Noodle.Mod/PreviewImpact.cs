@@ -1,0 +1,126 @@
+using System.Collections.Generic;
+using Game.Common;
+using Game.Net;
+using Game.Tools;
+using Unity.Entities;
+using Unity.Mathematics;
+using UnityEngine;
+using Buffer = Game.Rendering.OverlayRenderSystem.Buffer;
+
+namespace Noodle.Mod
+{
+    // Only changes to real, unselected assets need a deliberate confirmation.
+    // Track the originals and the action, so an old button cannot consent to
+    // a different demolition on a later frame.
+    internal sealed class PreviewImpact
+    {
+        internal enum Change { RemoveBuilding, RemoveSection, ChangeSection, MergeNode }
+        private HashSet<(Entity Id, Change Kind)> current = new HashSet<(Entity, Change)>();
+        private HashSet<(Entity Id, Change Kind)> previous = new HashSet<(Entity, Change)>();
+        internal int Revision { get; private set; }
+        internal bool RequiresConsent => current.Count > 0;
+        internal string UpgradeNote;
+        internal bool Access;
+        internal bool Upgrades => UpgradeNote != null;
+
+        internal void Begin()
+        {
+            (previous, current) = (current, previous);
+            current.Clear();
+            Access = false;
+            UpgradeNote = null;
+        }
+
+        internal void Note(Entity id, Change kind)
+        {
+            if (id != Entity.Null) current.Add((id, kind));
+        }
+
+        internal void Finish()
+        {
+            if (!previous.SetEquals(current)) ++Revision;
+        }
+
+        internal bool Inspect(EntityManager em, RoadPlan plan, PreviewGeometry geometry)
+        {
+            bool Check(Entity source, Entity first, Entity last, bool reverseA, bool reverseB)
+            {
+                Access |= RoadAttachments.HasAccess(em, source);
+                UpgradeNote ??= RoadAttachments.UpgradeWarning(em, source, first, reverseA);
+                if (last != first) UpgradeNote ??= RoadAttachments.UpgradeWarning(em, source, last, reverseB);
+                return RoadAttachments.KeepsBranches(em, source, first, last);
+            }
+            bool End(JoinPoint join) => join == null || !join.Interior || !join.Complete ||
+                Check(join.Source.Edge, join.Entering, join.Leaving, join.After != null && join.ReversedCut(em, true),
+                    join.After != null && join.ReversedCut(em, false));
+            if (!End(plan.Start) || !End(plan.End)) return false;
+            if (plan.Drawing != null)
+                foreach (var join in plan.Drawing.Junctions)
+                    if (!End(join)) return false;
+            if (plan.Replaced != null || plan.Move?.Removed > 0)
+            {
+                int start = plan.Replaced != null ? 0 : plan.Move.Cut;
+                int next = plan.Replaced != null ? plan.Design.SecondPart : start + plan.Move.Added;
+                var first = geometry.Roads[geometry.First(start)];
+                var last = geometry.Roads[(next == plan.Courses.Length ? geometry.Count : geometry.First(next)) - 1];
+                int count = plan.Replaced != null ? 1 : plan.Move.Removed;
+                for (int i = 0; i < count; ++i)
+                {
+                    var source = plan.Replaced?.Id ?? plan.Move.Run.Sections[start + i].Id;
+                    if (!Check(source, first, last, RoadAttachments.Reversed(em, source, plan.Courses[start]),
+                        RoadAttachments.Reversed(em, source, plan.Courses[next - 1]))) return false;
+                }
+            }
+            return true;
+        }
+
+        internal void InspectEdit(EntityManager em, Entity source, Entity preview, bool inverted)
+        {
+            if (source == Entity.Null || !em.HasComponent<Edge>(source)) return;
+            Access |= RoadAttachments.HasAccess(em, source);
+            UpgradeNote ??= RoadAttachments.UpgradeWarning(em, source, preview, inverted);
+        }
+
+        internal string Message()
+        {
+            int buildings = 0, roads = 0, removals = 0, nodes = 0;
+            foreach (var item in current)
+            {
+                switch (item.Kind)
+                {
+                    case Change.RemoveBuilding: ++buildings; break;
+                    case Change.RemoveSection: ++removals; break;
+                    case Change.ChangeSection: ++roads; break;
+                    case Change.MergeNode: ++nodes; break;
+                }
+            }
+            string note = "";
+            if (buildings > 0) note += buildings == 1 ? "Removes 1 building. " : $"Removes {buildings} buildings. ";
+            if (removals > 0) note += removals == 1 ? "Removes 1 extra section. " : $"Removes {removals} extra sections. ";
+            if (roads > 0) note += roads == 1 ? "Changes 1 extra section. " : $"Changes {roads} extra sections. ";
+            if (nodes > 0) note += nodes == 1 ? "Merges 1 extra node. " : $"Merges {nodes} extra nodes. ";
+            if (Upgrades) note += UpgradeNote + " ";
+            if (Access) note += "Nearby buildings may need a new road connection. ";
+            return note.TrimEnd();
+        }
+
+        internal void Highlight(EntityManager em, Buffer buffer)
+        {
+            var color = new Color(1f, .36f, .12f, .9f);
+            var lift = new float3(0, .65f, 0);
+            foreach (var item in current)
+            {
+                var id = item.Id;
+                if (!em.Exists(id)) continue;
+                if (em.HasComponent<Curve>(id))
+                {
+                    var c = em.GetComponentData<Curve>(id).m_Bezier;
+                    buffer.DrawCurve(color, new Colossal.Mathematics.Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), 2.8f);
+                }
+                else if (em.HasComponent<Node>(id)) buffer.DrawCircle(color, em.GetComponentData<Node>(id).m_Position + lift, 6);
+                else if (em.HasComponent<Game.Objects.Transform>(id))
+                    buffer.DrawCircle(color, em.GetComponentData<Game.Objects.Transform>(id).m_Position + lift, 12);
+            }
+        }
+    }
+}

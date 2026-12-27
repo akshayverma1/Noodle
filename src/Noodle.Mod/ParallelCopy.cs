@@ -50,8 +50,6 @@ namespace Noodle.Mod
             }
             if (!ConnectPath.TrySurvey(curves, out Path)) return "Choose a shorter stretch to copy.";
             plan = new RoadPlan(type, courses) { Design = this };
-            string problem = ElevationProfile.Check(em, terrain, plan, out plan.Separation, Anarchy);
-            if (problem != null) { plan = null; return problem; }
             return "Checking parallel copy…";
         }
     }

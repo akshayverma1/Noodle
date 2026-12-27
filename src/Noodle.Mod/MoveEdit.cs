@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using Colossal.Mathematics;
 using Game.Common;
-using ConnectedBuilding = Game.Buildings.ConnectedBuilding;
 using Game.Net;
 using Game.Prefabs;
 using Game.Simulation;
@@ -177,7 +176,7 @@ namespace Noodle.Mod
                 var old = Run.Sections[Cut + j];
                 if (temp.m_Original == old.Id && (found & (1 << j)) == 0 && old.Current(em) &&
                     em.HasComponent<Edge>(entity) && em.HasComponent<PrefabRef>(entity) &&
-                    em.GetComponentData<PrefabRef>(entity).m_Prefab == old.Type && CanCut(em, old.Id))
+                    em.GetComponentData<PrefabRef>(entity).m_Prefab == old.Type)
                 {
                     found |= 1 << j;
                     return true;
@@ -185,11 +184,6 @@ namespace Noodle.Mod
             }
             return false;
         }
-
-        private static bool CanCut(EntityManager em, Entity edge) =>
-            !em.HasComponent<Upgraded>(edge) && !em.HasBuffer<SubReplacement>(edge) &&
-            (!em.HasBuffer<ConnectedNode>(edge) || em.GetBuffer<ConnectedNode>(edge, true).Length == 0) &&
-            (!em.HasBuffer<ConnectedBuilding>(edge) || em.GetBuffer<ConnectedBuilding>(edge, true).Length == 0);
 
         internal void Submit(EntityCommandBuffer output)
         {
@@ -207,32 +201,26 @@ namespace Noodle.Mod
             plan = null;
             int count = 0;
             foreach (var edit in edits) count += edit.Target.Count;
-            if (count > NativeFit.MaxSegments)
-                return "Select fewer nodes or shorten Move reach. A move can change up to 128 sections.";
             var courses = new NetCourse[count];
             var originals = new Entity[count];
             var types = new Entity[count];
             int start = 0;
             foreach (var edit in edits)
             {
-                string issue = edit.Append(em, terrain, design, start, courses, originals, types);
+                string issue = edit.Append(em, terrain, start, courses, originals, types);
                 if (issue != null) return issue;
                 start += edit.Target.Count;
             }
             design.MovePreview = edits;
             design.Path = edits[0].Path;
             plan = new RoadPlan(types[0], courses, types: types, originals: originals) { Design = design, Moves = edits };
-            string problem = ElevationProfile.Check(em, terrain, plan, out plan.Separation, design.Anarchy);
-            if (problem != null) { plan = null; return problem; }
+            plan.Heights = HeightEdits.For(em, terrain, plan);
             return "Checking the move…";
         }
 
-        private string Append(EntityManager em, TerrainSystem terrain, NetworkDesign design, int start,
+        private string Append(EntityManager em, TerrainSystem terrain, int start,
             NetCourse[] courses, Entity[] originals, Entity[] types)
         {
-            for (int j = 0; j < Removed; ++j)
-                if (!CanCut(em, Run.Sections[Cut + j].Id))
-                    return "This section has attachments. Drag one of its nodes instead.";
             var curves = new LanePose[Target.Count][];
             float threshold = em.GetComponentData<NetGeometryData>(Target.Type).m_ElevationLimit;
             var heights = terrain.GetHeightData(true);
@@ -257,16 +245,10 @@ namespace Noodle.Mod
                 ElevationProfile.SetOffsets(ref heights, ref courses[index], threshold);
             }
             if (!ConnectPath.TrySurvey(curves, out Path)) return "The road would fold back on itself. Shorten the drag.";
-            var range = em.GetComponentData<PlaceableNetData>(Target.Type).m_ElevationRange;
             foreach (var p in Path.Points)
             {
                 if (Math.Abs(p.Curvature) * Run.Sections[0].Width * .5 >= 1)
                     return "This bend is tighter than the road. Reduce stiffness or shorten the drag.";
-                if (design.Anarchy) continue;
-                var pos = new float3((float)p.X, (float)p.Z, -(float)p.Y);
-                float h = pos.y - TerrainUtils.SampleHeight(ref heights, pos);
-                if (h < range.min - .05f || h > range.max + .05f)
-                    return "This puts part of the road outside its height range. Reduce the height change.";
             }
             return null;
         }

@@ -42,7 +42,7 @@ namespace Noodle.Mod
         private struct PanelState
         {
             public bool active, toolbarOnly, leftHandTraffic, straight, loop, right, comb, canBuild, snap, snapAxis, intersections;
-            public bool slide, holdingPicks, centreMoved, eased, advanced, anarchy, hasAnarchy, autoAngle;
+            public bool slide, holdingPicks, centreMoved, eased, advanced, autoAngle;
             public double angle, angleA, angleB, reach, bearing, smoothing;
             public bool copyBeside, flipCopy, spread, evenGrade, whole, corner, canMark, adjusting, canRetune, interiorMove;
             public double stiffness;
@@ -51,7 +51,7 @@ namespace Noodle.Mod
             public bool gradeLimits, limitRoads, limitRail, exceedsGrade;
             public double maxRoad, maxRail, steepest, gradeStation;
             public string moveNote;
-            public bool underground, freeA, freeB, fromEnd, autoEase, rail, railCrossing;
+            public bool underground, freeA, freeB, fromEnd, autoEase, rail;
             public int trackKind;
             public bool slideNodes, limitHeight, limited, tangentRamp;
             public double gapFloor, tangentGap;
@@ -68,10 +68,10 @@ namespace Noodle.Mod
             public int drawRoad, drawChoice, pointCount;
             public bool review, reverse, autoGrade, tiedStart, tiedEnd, closed, canClose;
             public double elevationStep;
-            public double run, gap, taper, rise, along, across, height, separation;
+            public double run, gap, taper, rise, along, across, height;
             public int transition, spiral;
             public bool over;
-            public double clearance, minimumClearance, clearanceWarning, firstPass, secondPass;
+            public double clearance, minimumClearance, firstPass, secondPass;
             public double shiftA, shiftB, roomA, roomB, slideSpan, slideTarget;
             public int a, b, countA, countB, cost, road, mergeLane, connectorLanes;
             public int existingA, existingB, suggestedRoad;
@@ -84,7 +84,7 @@ namespace Noodle.Mod
             public double approachA, approachB, minApproach;
             public bool editedA, editedB;
             public string hint, error, status, routingNote;
-            public int profileRevision;
+            public int profileRevision, reviewRevision;
             public double[] curvature, elevation, grades, distances, corners;
         }
 
@@ -309,7 +309,7 @@ namespace Noodle.Mod
                 canRetune = tool.CanRetune, stiffness = d.Stiffness,
                 selectedNodes = d.Selection.Length,
                 affectedNodes = d.Chain == null ? d.Mode == WorkMode.Move && d.Placed ? 1 : 0 : d.Chain.Count - 1,
-                underground = tool.Underground, railCrossing = tool.RailCrossing,
+                underground = tool.Underground,
                 canUndo = tool.CanUndo, canRedo = tool.CanRedo, moveBusy = tool.MoveBusy, moveNote = tool.MoveNote,
                 gradeLimits = Mod.Settings.UseGradeLimits,
                 limitRoads = Mod.Settings.LimitRoads, maxRoad = Mod.Settings.RoadGrade,
@@ -340,7 +340,6 @@ namespace Noodle.Mod
                 run = d.Run, gap = d.Gap, taper = d.Taper, rise = drawing ? draft.Rise : d.Active ? d.Rise : s.Rise,
                 byHeight = drawing ? draft.ByHeight : d.Active ? d.ByHeight : s.ByHeight, autoRadius = s.AutoRadius,
                 along = d.Along, across = d.Across, height = drawing ? draft.Height : d.Height,
-                separation = float.IsInfinity(tool.Separation) ? -1 : tool.Separation,
                 road = choice, sourceA = a?.Index ?? 0, sourceB = b?.Index ?? 0,
                 alongA = s.A?.Along ?? false, alongB = s.B?.Along ?? false,
                 backA = s.A?.Opposite ?? 0, backB = s.B?.Opposite ?? 0,
@@ -361,16 +360,14 @@ namespace Noodle.Mod
                 minApproach = s.Path?.Crossing?.BendMinimum ?? 0,
                 loop = s.Loop, right = d.Active ? d.Right : s.Right, radius = s.Radius, minimumRadius = s.MinimumRadius,
                 slide = s.Slide, holdingPicks = s.HoldingPicks, centreMoved = s.CentreMoved, eased = drawing ? draft.Eased : d.Active ? d.Eased : s.Eased, advanced = tool.Advanced,
-                hasAnarchy = tool.Anarchy.Available, anarchy = tool.Anarchy.Enabled,
                 angle = s.Angle, angleA = s.AngleA, angleB = s.AngleB, autoAngle = !s.JoinAngle.HasValue,
                 shiftA = s.ShiftA, shiftB = s.ShiftB, roomA = s.RoomA, roomB = s.RoomB,
                 slideSpan = s.SlideSpan, slideTarget = s.SlideTarget,
                 over = s.Over, clearance = s.Clearance, minimumClearance = s.MinClearance,
-                clearanceWarning = tool.WarningHeight,
                 firstPass = sampledPath?.Crossing?.First ?? 0, secondPass = sampledPath?.Crossing?.Second ?? 0,
                 spiral = s.Spiral, transition = s.Transition,
                 bend = d.Active ? d.Bend : s.Bend, grade = drawing ? draft.Grade : d.Active ? d.Grade : s.Grade, length = sampledPath?.Length ?? 0,
-                routingNote = tool.RoutingNote, needsReview = tool.NeedsReview,
+                routingNote = tool.RoutingNote, needsReview = tool.NeedsReview, reviewRevision = tool.ReviewRevision,
                 mid = midpoint, curvature = curvature, elevation = elevation, grades = grades,
                 distances = distances, corners = corners, profileRevision = profileRevision,
                 canBuild = tool.CanBuild && !tool.Dragging, cost = tool.BuildCost, status = tool.BuildStatus

@@ -11,6 +11,30 @@ namespace Noodle.Mod
 {
     internal static class MeasureRoad
     {
+        // Measure the two built-in transitions between the crossing stations.
+        // The approach bends outside these stations have their own ratio.
+        internal static double CheckSpiral(ConnectPath path, int percent)
+        {
+            var loop = path?.Crossing ?? throw new InvalidOperationException("Expected a loop for the spiral check.");
+            // The loop solver shortens the transitions at shallow crossings.
+            double expected = Math.Min(percent / 100.0, .82 * loop.CrossingAngle) * loop.Radius;
+            int count = 0;
+            double length = 0;
+            for (int i = 0; i < path.Pieces.Count; ++i)
+            {
+                var piece = path.Pieces[i];
+                if (piece.Start == piece.End) continue;
+                double middle = path.EndStation(i) - piece.Length * .5;
+                if (middle <= loop.First || middle >= loop.Second) continue;
+                length = piece.Length;
+                if (Math.Abs(length - expected) > 1e-6)
+                    throw new InvalidOperationException($"Requested {percent}% spiral. Expected {expected:F4} m, got {length:F4} m.");
+                ++count;
+            }
+            if (count != 2) throw new InvalidOperationException($"Expected two loop spirals, found {count}.");
+            return length;
+        }
+
 #if NOODLE_SMOKE
         internal static string Compare(EntityManager em, Entity approach, Entity departure, RoadPlan plan)
         {

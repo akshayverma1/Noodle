@@ -14,28 +14,29 @@ namespace Noodle.Mod
     {
         internal readonly float3 At;
         internal readonly HighwaySection Road;
-        internal readonly bool AtEnd;
+        internal readonly bool AtEnd, LostSnap;
         internal readonly double Offset;
         internal double Elevation => At.y + Offset;
         internal readonly float? Station;
         internal bool Junction => Station.HasValue;
-        internal DrawPoint Raised(double value) => new DrawPoint(At, Road, AtEnd, value, Station);
+        internal DrawPoint Raised(double value) => new DrawPoint(At, Road, AtEnd, value, Station, LostSnap);
         internal bool Attached => Road != null;
         internal bool Extension => Attached && !Junction;
         internal Entity Node => !Attached || Station > 0 && Station < 1 ? Entity.Null :
             AtEnd ? Road.Ends.m_End : Road.Ends.m_Start;
 
-        internal DrawPoint(float3 at, HighwaySection road = null, bool atEnd = false, double offset = 0, float? station = null)
+        internal DrawPoint(float3 at, HighwaySection road = null, bool atEnd = false, double offset = 0, float? station = null, bool lostSnap = false)
         {
             At = at;
             Road = road;
             AtEnd = atEnd;
             Offset = road == null ? offset : 0;
             Station = station;
+            LostSnap = lostSnap;
         }
 
         // Allow a small terrain sampling discrepancy, but leave deliberate
-        // elevation steps, grazing touches and overlaps to the clearance check.
+        // elevation steps, grazing touches and overlaps as independent roads.
         internal static bool CrossesAtGrade(Bezier4x3 drawn, Bezier4x3 host, out float2 hit)
         {
             if (!MathUtils.Intersect(drawn.xz, host.xz, out hit, 8)) return false;
@@ -72,7 +73,7 @@ namespace Noodle.Mod
         internal bool Allows(bool first, bool reverse) =>
             !Extension || (AtEnd == first != reverse ? Road.Forward : Road.Backward) > 0;
 
-        internal bool Same(DrawPoint other) => other.Node == Node && math.distancesq(other.At, At) < .0001f;
+        internal bool Same(DrawPoint other) => other.Node == Node && other.Road?.Id == Road?.Id && math.distancesq(other.At, At) < .0001f;
     }
 
     internal sealed class DrawSession
@@ -100,10 +101,11 @@ namespace Noodle.Mod
             Message = message;
         }
 
-        internal void Defaults()
+        internal void Defaults(bool keepIntersections = false)
         {
             Eased = Reverse = ByHeight = manualDirection = false;
-            AutoGrade = Intersections = true;
+            AutoGrade = true;
+            if (!keepIntersections) Intersections = true;
             Height = Rise = Grade = 0;
             for (int i = 0; i < Count; ++i) points[i] = points[i].Raised(0);
             Orient();
@@ -198,7 +200,7 @@ namespace Noodle.Mod
             return copy.Add(p) ? copy : null;
         }
 
-        internal void Edit(string command)
+        internal void Edit(string command, Func<float3, float> terrainHeight = null)
         {
             if (DesignValue.Read(command, out var key, out double value))
             {
@@ -217,7 +219,10 @@ namespace Noodle.Mod
                 case "intersections-off":
                     Intersections = false;
                     for (int i = 0; i < Count; ++i)
-                        if (points[i].Junction) points[i] = new DrawPoint(points[i].At);
+                    {
+                        if (!points[i].Junction) continue;
+                        Detach(i, terrainHeight);
+                    }
                     break;
                 case "finish": if (Count >= 2) Review = true; break;
                 case "closeRoad": Close(); break;
@@ -244,6 +249,24 @@ namespace Noodle.Mod
         }
 
         internal bool Current(EntityManager em) => First.Current(em) && Last.Current(em);
+
+        // A free point stores terrain plus an offset. Keep its world position
+        // even if a deck or tunnel the player snapped to has changed.
+        private void Detach(int index, Func<float3, float> terrainHeight, bool lostSnap = false)
+        {
+            var p = points[index].At;
+            float y = p.y;
+            p.y = terrainHeight?.Invoke(p) ?? p.y;
+            points[index] = new DrawPoint(p, offset: y - p.y, lostSnap: lostSnap);
+        }
+
+        internal void ReleaseChangedEnds(EntityManager em, Func<float3, float> terrainHeight)
+        {
+            if (!First.Current(em)) Detach(0, terrainHeight, true);
+            if (!Last.Current(em)) Detach(Count - 1, terrainHeight, true);
+            Orient();
+            Path = null;
+        }
 
         // A short sideways capture distance prevents a distant line from
         // dragging the cursor around. Use a snapped heading, the previous

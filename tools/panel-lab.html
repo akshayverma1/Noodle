@@ -36,15 +36,15 @@ const controls = {}, mounted = {Game: ReactDOM.createRoot(document.querySelector
 const render = () => { for (const key of Object.keys(controls)) mounted[key].render(React.createElement(controls[key])); };
 function show() {
     const name = location.hash.slice(1) || "toolbar", loop = name === "loop", mode = Math.max(0,modes.indexOf(name));
-    state = { active:true, mode, practice:true, loop, hasAnarchy:true, anarchy:true, snap:true, profiles:false, advanced:false, autoRadius:true,
-        toolbarOnly:name==="toolbar", autoAngle:true, angle:6, gradeLimits:false, copyBeside:mode===8,
+    state = { active:true, mode, practice:true, loop, snap:true, profiles:false, advanced:false, autoRadius:true,
+        toolbarOnly:name==="toolbar", autoAngle:true, angle:6, gradeLimits:false, intersections:true, copyBeside:mode===8,
         limitRoads:true,maxRoad:6,limitRail:true,maxRail:1.5,stiffness:45,canMark:true,smoothing:160,canUndo:true,
         heightLimit:8.75,outboundGrade:4.86,returnGrade:-4.86,levelStart:240,slideNodes:true,
         a:loop?2:3, b:loop?2:1, countA:loop?2:3,countB:loop?2:3,backA:0,backB:0,sourceA:loop?2:3,sourceB:loop?2:3,
         road:loop?2:1, alongA:!loop, alongB:!loop, changeA:-1,changeB:1, afterA:2,afterB:4,mergeLane:4,balanced:!loop,
         picked:true, canBuild:true, cost:loop?5340:1364, grade:0, rise:0, byHeight:false, length:loop?601.54:148,
         curvature:samples(t=>Math.sin(t*Math.PI*2)/100),elevation:samples(t=>460+Math.sin(Math.PI*t)*12), right:true,
-        separation:loop?8.75:-1, clearance:8.75, minimumRadius:7.25, radius:53, over:true, firstPass:87,secondPass:474,spiral:39,bend:0,transition:26,
+        clearance:8.75, minimumRadius:7.25, radius:53, over:true, firstPass:87,secondPass:474,spiral:39,bend:0,transition:26,
         splitLanes:1,outbound:mode===1?5:2,inbound:mode===1?0:2,firstRoad:mode===1?4:2,secondRoad:mode===1?1:2,
         gap:4,taper:72,run:76, spread:true, reach:160, height:0,along:0,across:0,nodes:5, mergeRoad:9, heading:0, offset:0,
         drawRoad:2,drawChoice:0,pointCount:4,review:false,placing:mode===4,autoGrade:true,terrain:true,step:1.25, elevationStep:1.25,
@@ -93,7 +93,8 @@ window["cs2/api"] = {
             state.commonLanes=state.outbound+(state.laneAction>0?1:0);
             state.firstRoad=state.laneAction>0?state.commonLanes:state.throughLanes;
         }
-        else if(["snap","snapAxis","comb","profiles","advanced","anarchy","underground","gradeLimits","limitRoads","limitRail","corner"].includes(action)) state[action]=!state[action];
+        else if(action==="intersections-on"||action==="intersections-off")state.intersections=action==="intersections-on";
+        else if(["snap","snapAxis","comb","profiles","advanced","underground","gradeLimits","limitRoads","limitRail","corner"].includes(action)) state[action]=!state[action];
         else if(action.startsWith("set-")){const [k,v]=action.slice(4).split(":");state[({step:"elevationStep",limit:"heightLimit"})[k]||k]=+v;
             if(k==="drawRoad")Object.assign(state,{drawChoice:+v,drawRoad:+v||2,rail:roadData.groups[v]===3});
             if(k==="stiffness"&&state.canRetune)Object.assign(state,{placing:false,adjusting:true});

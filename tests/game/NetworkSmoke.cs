@@ -182,9 +182,29 @@ namespace Noodle.Mod
             if (!exercises.Exists(x => x.Failed)) Mod.Log.Info("PASS all network exercises after reload");
         }
 
+        // Measure the specific crossing under test, outside the player tool.
+        private static float GapBetween(RoadPlan plan, Bezier4x3 other)
+        {
+            float gap = float.PositiveInfinity;
+            foreach (var course in plan.Courses)
+                gap = math.min(gap, (float)ElevationProfile.Centreline(course.m_Curve).Separation(ElevationProfile.Centreline(other)));
+            return gap;
+        }
+
+        private static float SelfGap(RoadPlan plan)
+        {
+            float gap = float.PositiveInfinity;
+            var courses = plan.Courses;
+            for (int i = 2; i < courses.Length; ++i)
+            for (int j = 0; j < i - 1; ++j)
+                gap = math.min(gap, (float)ElevationProfile.Centreline(courses[i].m_Curve)
+                    .Separation(ElevationProfile.Centreline(courses[j].m_Curve)));
+            return gap;
+        }
+
         private void VerifyCrossing(RoadPlan plan, Entity first, Entity last, bool over, bool externalOverlap = false)
         {
-            if (plan.Reference?.Crossing?.Over != over || !externalOverlap && ElevationProfile.Low(plan.Separation))
+            if (plan.Reference?.Crossing?.Over != over || !externalOverlap && ElevationProfile.Low(SelfGap(plan)))
                 throw new Exception("Wrong crossing order or insufficient height");
             var chain = RouteProbe.Chain(EntityManager, first, last);
             var found = new List<CrossingCurve>();
@@ -353,9 +373,9 @@ namespace Noodle.Mod
                 Mod.Log.Info(test.Name + " " + MeasureRoad.Compare(EntityManager, first, last, test.Plan));
                 if (index == 8)
                 {
-                    if (math.abs(test.Plan.Separation - 14) > .05f)
-                        throw new Exception("Bridge clearance mismatch");
                     var lowerRoad = AtEnd(PadAt(0, 365), true);
+                    if (math.abs(GapBetween(test.Plan, EntityManager.GetComponentData<Curve>(lowerRoad).m_Bezier) - 14) > .05f)
+                        throw new Exception("Bridge clearance mismatch");
                     if (lowerRoad != AtEnd(PadAt(0, 515), false))
                         throw new Exception("Bridge cut the highway below");
                 }

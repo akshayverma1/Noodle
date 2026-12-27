@@ -11,6 +11,31 @@ export async function checkPicker(catalog, state, render) {
     function fits(el) { check(el.scrollWidth <= el.clientWidth + 1, el.innerText + " overflows its box"); }
     async function click(el) { el.click(); await tick(); }
     const change = name => click(one('[aria-label="Change ' + name + '"]'));
+    const spacing = new Set();
+    function checkControlEdges() {
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        function edge(actual, target, name) {
+            if (Math.abs(actual - target) > .25) spacing.add(name + " by " + ((actual - target) / rem).toFixed(1) + " rem");
+        }
+        const switches = one(".noodle-switches");
+        edge(rect(switches.firstElementChild).left, rect(switches).left, "First quick button");
+        edge(rect(switches).right, rect(switches.lastElementChild).right, "Last quick button");
+        const content = rect(one(".noodle-editor .noodle-content"));
+        edge(rect(switches).left - content.left, 14 * rem, "Left panel padding");
+        for (const el of all(".noodle-editor .noodle-shape-row, .noodle-editor .noodle-ramp-direction, .noodle-editor .noodle-policy")) {
+            edge(rect(el).left, rect(switches).left, "Left edge in tool " + state.mode);
+            edge(rect(el).right, rect(switches).right, "Right edge in tool " + state.mode);
+        }
+        for (const group of all(".noodle-toggle")) {
+            const box = rect(group), row = group.parentElement;
+            edge(rect(group.firstElementChild).left - box.left, 2 * rem, "First segment " + group.firstElementChild.textContent);
+            edge(box.right - rect(group.lastElementChild).right, 2 * rem, "Last segment " + group.lastElementChild.textContent);
+            if (row.matches(".noodle-shape-row, .noodle-policy, .noodle-ramp-direction, .noodle-choice")) {
+                edge(rect(row.firstElementChild).left, rect(row).left, "Left edge " + row.firstElementChild.textContent);
+                edge(rect(row).right, rect(row.lastElementChild).right, "Right edge " + row.lastElementChild.textContent);
+            }
+        }
+    }
 
     Object.assign(state, { road: 0, sourceA: 6, sourceB: 9, suggestedRoad: 6, alongA: false, alongB: false,
         backA: 2, backB: 2, changeA: 0, changeB: 0, balanced: false, connectorLanes: 2 });
@@ -26,10 +51,15 @@ export async function checkPicker(catalog, state, render) {
     render();
     await tick();
     await document.fonts.ready;
+    checkControlEdges();
+    await click(one('[aria-label="Elevation step"]'));
+    checkControlEdges();
+    await click(one('[aria-label="Elevation step"]'));
     const control = rect(one(".noodle-road-link"));
     check(rect(one(".noodle-road-link .noodle-caption")).top >= control.top &&
         rect(one(".noodle-road-line .noodle-road-name")).bottom <= control.bottom + 1, "Auto caption clipped");
     await change("Connector road");
+    checkControlEdges();
     const picker = one(".noodle-picker"), box = rect(picker), rows = buttons();
     check(box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1 &&
         box.left >= rect(one(".noodle-editor")).right, "Picker outside the viewport or covering the editor");
@@ -78,6 +108,34 @@ export async function checkPicker(catalog, state, render) {
     Object.assign(state, { mode: 4, rail: false, placing: true });
     render();
     await tick();
+    async function checkMark(label) {
+        const control = () => one('[role="checkbox"][aria-label="' + label + '"]');
+        const box = () => rect(control().querySelector(".noodle-check"));
+        const bounds = box(), row = rect(control());
+        const mark = control().querySelector(".noodle-icon-check");
+        check(mark && getComputedStyle(mark).backgroundImage.includes("/check.svg"), label + " has no check icon");
+        const image = new Image();
+        image.src = getComputedStyle(mark).backgroundImage.slice(5, -2);
+        await image.decode();
+        const center = (a, b) => Math.abs((a.left + a.right - b.left - b.right) / 2) < .25 &&
+            Math.abs((a.top + a.bottom - b.top - b.bottom) / 2) < .25;
+        check(center(bounds, rect(mark)), label + " tick is off centre");
+        await click(control());
+        check(control().getAttribute("aria-checked") === "false" && !control().querySelector(".noodle-icon-check"),
+            label + " shows an unchecked tick");
+        check(center(bounds, box()) && Math.abs(row.width - rect(control()).width) < .25, label + " moved on toggle");
+        await click(control());
+        check(center(bounds, rect(control().querySelector(".noodle-icon-check"))), label + " moved on recheck");
+    }
+    await checkMark("Create intersections");
+    Object.assign(state, { advanced: true, gradeLimits: true });
+    render();
+    await tick();
+    checkControlEdges();
+    await checkMark("Enable grade limits");
+    Object.assign(state, { advanced: false, gradeLimits: false });
+    render();
+    await tick();
     await change("Road or track");
     for (const name of ["All", "Highways", "Streets", "Tracks"]) fits(button(name));
     await click(button("Tracks"));
@@ -103,6 +161,7 @@ export async function checkPicker(catalog, state, render) {
             rampChange: 2, splitLanes: 1, outbound: 2, inbound: 1, firstRoad: 6, secondRoad: 1 });
         render();
         await tick();
+        checkControlEdges();
         const row = rect(one(".noodle-ramp-direction"));
         const groups = all(".noodle-ramp-direction .noodle-toggle").map(rect);
         check(groups.length === (picked ? 2 : 1) && Math.abs(groups[0].left - row.left) < 1 &&
@@ -111,10 +170,18 @@ export async function checkPicker(catalog, state, render) {
         choices.forEach(fits);
         check(Math.abs(rect(choices[0]).width - rect(choices[1]).width) < 1, "Ramp direction widths");
     }
+    for (const mode of [2, 3, 5, 6, 7, 8]) {
+        Object.assign(state, { mode, rail: false, picked: true, placing: mode === 3, slopeMode: 1, freeA: true, freeB: true });
+        render();
+        await tick();
+        checkControlEdges();
+    }
+    state.placing = false;
     for (const [balanced, countA] of [[false, 3], [true, 3], [false, 1]]) {
         Object.assign(state, { mode: 0, alongA: true, balanced, countA, connectorLanes: 1, loop: false });
         render();
         await tick();
+        checkControlEdges();
         const content = one(".noodle-balance .noodle-named");
         check(content && getComputedStyle(content.querySelector("span")).color === "rgb(255, 255, 255)" &&
             getComputedStyle(content.querySelector(".noodle-icon")).opacity === "1", "Balance icon and label differ");
@@ -128,6 +195,7 @@ export async function checkPicker(catalog, state, render) {
         distances: [0, 15, 105, 190, 200], grades: [0, 7.3, 0, -10.32, 0] });
     render();
     await tick();
+    checkControlEdges();
     const profile = one(".noodle-profiles"), limits = all(".noodle-extreme");
     check(profile && rect(profile).bottom <= innerHeight && rect(profile).right <= innerWidth, "Profile clipped");
     check(limits[0].textContent === "Min -10.32%" && limits[1].textContent === "Max +7.3%", "Loop grade range");
@@ -155,5 +223,6 @@ export async function checkPicker(catalog, state, render) {
     render();
     await tick();
     check(!one(".noodle-probe"), "Probe retained across different paths");
-    return innerWidth + " x " + innerHeight + " with 120 roads, 8 tracks and loop grade markers";
+    check(!spacing.size, Array.from(spacing).join(", "));
+    return innerWidth + " x " + innerHeight + " with centred checkboxes, aligned controls, 120 roads, 8 tracks and loop grade markers";
 }

@@ -75,7 +75,8 @@ namespace Noodle.Mod
             Run = divide ? 62 : 76;
             Taper = divide ? 128 : 72;
             TangentRamp = false;
-            GapFloor = TangentGap = 0;
+            TangentGap = 0;
+            GapFloor = CopyBeside && Pick != null ? -Pick.First.Width : 0;
             Gap = divide ? 18 : CopyBeside ? 4 : 9;
             FlipCopy = false;
             Grade = Rise = 0;
@@ -135,6 +136,13 @@ namespace Noodle.Mod
             {
                 GapFloor = source.First.Rail ? 0 : -.5 * source.First.Width;
                 if (source.First.Rail) TangentRamp = false;
+            }
+            if (CopyBeside)
+            {
+                // At -width the centrelines coincide. Beyond it the copy
+                // changes sides, which the map grip handles separately.
+                GapFloor = -source.First.Width;
+                Gap = Math.Max(GapFloor, Gap);
             }
             Sharp = CanMark && Corners.Contains(source.Node);
             Entry = source.Entry;
@@ -202,7 +210,7 @@ namespace Noodle.Mod
                 {
                     case "bearing": Bearing = number; break;
                     case "stiffness" when number >= 0 && number <= 100: Stiffness = number; break;
-                    case "reach" when number >= 0: Reach = number; Spread = true; Whole = false; break;
+                    case "reach": Reach = Math.Max(0, number); Spread = true; Whole = false; break;
                     case "bend": Bend = number; break;
                     case "smoothing" when number >= 0: Smoothing = number; break;
                     case "run" when number >= 0: Run = number; break;
@@ -240,8 +248,7 @@ namespace Noodle.Mod
                 case "stiffness-": Stiffness = Math.Max(0, Stiffness - 5); break;
                 case "stiffness+": Stiffness = Math.Min(100, Stiffness + 5); break;
                 case "corner" when CanMark: Sharp = !Sharp; Placed = true; break;
-                case "reach-": Reach = Math.Max(0, Reach - 10); break;
-                case "reach+": Reach += 10; break;
+                case "reach-": case "reach+": Reach = DesignValue.StepReach(Reach, command == "reach+"); break;
                 case "smoothing-": Smoothing = Math.Max(0, Smoothing - 10); break;
                 case "smoothing+": Smoothing += 10; break;
                 case "bend-": Bend -= 2; break;
@@ -337,8 +344,7 @@ namespace Noodle.Mod
             {
                 int automatic = Pick.Out > SplitLanes &&
                     catalog.Variant(Pick.First.Type, Pick.Out - SplitLanes, Pick.In) != null ? -1 :
-                    catalog.Variant(Pick.First.Type, Pick.Out + SplitLanes, Pick.In) != null &&
-                        JoinPoint.CanReplace(em, Pick.First.Id) ? 1 : 0;
+                    catalog.Variant(Pick.First.Type, Pick.Out + SplitLanes, Pick.In) != null ? 1 : 0;
                 LaneAction = RampChange ?? automatic;
                 if (ThroughCount < 1 || CommonCount < SplitLanes)
                     return "The main road needs at least one lane. Add lanes, keep the current count or choose a narrower ramp.";
@@ -376,10 +382,6 @@ namespace Noodle.Mod
             float3 logical = atJoin ? em.GetComponentData<Node>(Pick.Node).m_Position : p;
             var d = Pick.Direction;
             var source = Pick.First;
-            if ((Pick.Interior || Wider != null) && !JoinPoint.CanReplace(em, source.Id, track) ||
-                atJoin && !JoinPoint.CanReplace(em, Pick.Second.Id, track))
-                return track ? "Pick plain track away from a station, bridge or crossing." :
-                    "Choose a section without upgrades or attached buildings.";
             var origin = new LanePose(p.x, -p.z, p.y, d.x, -d.y);
 
             var courses = new List<NetCourse>();
@@ -397,15 +399,10 @@ namespace Noodle.Mod
 
             string Trace(ParallelFork fork, HighwayCatalog.Entry type, bool inward)
             {
-                var range = em.GetComponentData<PlaceableNetData>(type.Prefab).m_ElevationRange;
                 foreach (var pose in fork.Path.Points)
                 {
                     if (Math.Abs(pose.Curvature) * type.Width * .5 >= 1)
                         return "The inside edge folds over. Lengthen the taper or reduce the gap.";
-                    var point = new float3((float)pose.X, (float)pose.Z, -(float)pose.Y);
-                    float y = point.y - TerrainUtils.SampleHeight(ref data, point);
-                    if (!Anarchy && (y < range.min - .05f || y > range.max + .05f))
-                        return $"Keep this section between {range.min:F0} and {range.max:F0} m from the ground.";
                 }
                 bool flip = type.Reverse != inward;
                 int n = fork.Segments.Count;
@@ -573,8 +570,6 @@ namespace Noodle.Mod
             if (problem != null) return problem;
             plan = new RoadPlan(first.Prefab, courses.ToArray(), types: types.ToArray(), originals: originals.ToArray())
                 { Design = this, Replaced = Pick.Interior ? source : null, BuildType = first, SecondType = second };
-            problem = ElevationProfile.Check(em, terrain, plan, out plan.Separation, Anarchy);
-            if (problem != null) { plan = null; return problem; }
             return "Checking junction…";
         }
 

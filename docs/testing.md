@@ -50,7 +50,7 @@ npm install --prefix artifacts/panel-lab --no-save --ignore-scripts react@18.3.1
 node tools/panel-lab.mjs --check-layout
 ```
 
-The [layout check](../tests/ui/test-layout.mjs) uses a temporary browser profile and the real panel with sample data. It scrolls a list of 120 roads, checks that Recommended stays visible and tries the track pickers at three sizes. On a loop with unevenly spaced grade samples, it hovers over Min and Max and checks all three graphs against the distance sent to the map. Review the in-game controls separately.
+The [layout check](../tests/ui/test-layout.mjs) uses a temporary browser profile and the real panel with sample data. At 720p, 1080p and 1440p, it checks both checkbox marks, the outer edges of the quick buttons and the padding inside segmented controls. It scrolls a list of 120 roads, checks that Recommended stays visible and tries the track pickers. On a loop with unevenly spaced grade samples, it hovers over Min and Max and checks all three graphs against the distance sent to the map. Review the in-game controls separately.
 
 ## Checks in Cities II
 
@@ -58,6 +58,7 @@ Start Steam, close Cities II and leave the local Mods folder empty. The launcher
 
 ```powershell
 dotnet build src/Noodle.Mod -c Smoke
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Loop -Spiral 53
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Interactions
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Interactions -Left
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Asymmetric
@@ -68,11 +69,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -TrackForks -Left
 ```
 
-To check Move, Connect, Ramp, Parallel, Slope and Draw in a single load, run **Interactions** once. Add `-Development` to use the isolated development mods and exercise Anarchy’s low-clearance warning.
+**Spiral** takes a whole percentage from 10 to 125. The test sets the requested value directly, checks it against the session, then measures both transition lengths between the crossing points. For a 100 m radius, 53% gives two 53 m spirals unless the crossing angle requires shorter transitions.
+
+To check Move, Connect, Ramp, Parallel, Slope and Draw in a single load, run **Interactions** once. Add `-Development` to test the global Anarchy setting and build two overlapping streets before raising one with Slope.
 
 The interaction suite queues short left and right Shift and Alt clicks with Unity input devices. It supplies known map picks, moves nodes on two roads, undoes and redoes a separate stiffness edit, moves an offset join, checks a ramp with a fixed far junction and builds a loop from a specific lane. It also tests the shortcut, road selection across highways and streets, and dragging a Parallel handle across the original in both directions. It rebinds the toolbar in memory, checks that the old shortcut no longer fires and restores the original binding. These are controlled input and geometry tests. Use [the practice launcher](practice.md) to review pointer targeting, scale and tooltips by hand.
 
-For Draw, the suite builds both kinds of T-junction and a four-way intersection. It queries the game’s pathfinding graph for through traffic and turns. Slope checks include picking in either direction across an existing grade change. Move checks include an elastic drag on a loop that crosses itself and an undo.
+For Draw, the suite previews a T-junction in a tunnel and builds four-way intersections at street, bridge and tunnel level. It queries the game’s pathfinding graph for through traffic and turns. It also checks that disabling intersection creation leaves crossing roads independent. Ramp checks include a curved two-lane highway with lighting, removing the exit, restoring the road and building the exit again. Slope checks include picking in either direction across an existing grade change. Move checks include an elastic drag on a loop that crosses itself and an undo.
 
 For Slope, Smooth and Parallel, it checks that disconnected nodes disappear from the available endpoints after A, then moves B further along the road and back without losing the tool settings. Parallel builds on both sides of a 90° corner and checks the routes along the copies.
 
@@ -114,6 +117,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 
 
 This reads a copy in memory, drives test cars, requests train paths in both directions and checks loop previews, cancellation, grade limits and an underpass. The reader can also run without Noodle. Use `-CheckCopy $copy.FullName -Development` alone for the same Development export. For a stock export, select its `TestCity.bin` and omit `-Development`. The reader refuses ordinary city saves.
 
+### Crossing checks in the current source
+
+On the Plains test map, a 2.5 m overlap in Parallel and a same-height Draw crossing with **Create intersections** off followed the game’s decision. Both were blocked in the base game and allowed with Anarchy enabled. After building the Draw crossing, the test raised one street by 12.5 m with Slope and checked routes in both directions. The other street kept its original geometry and stayed separate.
+
+With Anarchy off, a straight highway crossing first produced an elevated span at 7.5 m on the 1.25 m test grid. This held for one, three and five lanes over a three-lane highway. Cities II rejected a separate 8.5 m crossing over rail with Anarchy off and accepted it with Anarchy on. Span type and clearance depend on the network and the shape of the approaches.
+
+The release build allowed all 31 loop previews on the reloaded city. On the same 53 m radius loop, the game filled the crossing at 7.5 m and left it open at 8.75 m. Cancelling left the city’s roads and budget unchanged. The independent reader also checked 155 saved routes, followed 46 simulated cars to their destinations and found paths both ways on six rail alignments.
+
 ## What we checked in 0.9.0
 
 [Read the 0.9.0 beta notes](releases/0.9.0/notes.md) for the changes you can try in this build.
@@ -138,7 +149,7 @@ These results are from disposable Plains cities on the Windows Steam build of Ci
 | Straight forks | Shared lanes measured 6° in Connect and 5° in Ramp with Anarchy off and on. Dedicated lanes used the same angles in the base game and 0° with Anarchy on. |
 | Fork angle | On the 101 m loop with Keep, Auto reached 8° at both ends with Anarchy off and on. All 34 recorded preview node positions and lane counts matched. A simulated car drove from lane 3 to lane 3 across 31 road edges in both runs. With a lane drop and gain, the Anarchy preview used 0° at both ends. |
 | Save and reload | 46 cars completed their routes. The game found train paths in both directions on six rail alignments. |
-| Loop clearance | 30 of 31 previews could be built. The 7.5 m crossing was blocked because the game filled the opening. Cancelling preserved the road geometry and budget. The 53 m radius underpass then built with 8.75 m of separation. |
+| Loop clearance | 30 of 31 previews could be built. In 0.9.0 Noodle blocked the 7.5 m loop because the game filled the opening. Cancelling preserved the road geometry and budget. The 53 m radius underpass then built with 8.75 m of separation. |
 
 The tests cover specific road types, junctions and mod versions. They cannot guarantee the same outcome with every custom road or playset.
 

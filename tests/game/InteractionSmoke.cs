@@ -226,7 +226,7 @@ namespace Noodle.Mod
                 Straight(P(-440, 210), P(-580, 210), 1);
                 Straight(P(-435, 530), P(-245, 530), 1, street: true, back: 1);
                 // Independent streets for automatic crossings, terminal
-                // branches, node reuse and the no-junction warning.
+                // branches, node reuse and independent crossings.
                 Straight(P(480, 310), P(615, 310), 1, street: true, back: 1);
                 Straight(P(70, 520), P(240, 520), 1, street: true, back: 1);
                 Straight(P(290, 520), P(455, 520), 1, street: true, back: 1);
@@ -240,6 +240,9 @@ namespace Noodle.Mod
                 bool east = PracticeStreet(2, 1).Reverse;
                 Mod.Log.Info($"Test street pair {PracticeStreet(2, 2).Name} to {PracticeStreet(2, 1).Name}");
                 Straight(east ? narrowStart : far, east ? far : narrowStart, 2, street: true, back: 1);
+                retryBend = new Bezier4x3(P(8, -460), P(65, -460), P(115, -442), P(148, -403));
+                courses.Add(RoadPlan.Course(retryBend, Entity.Null, Entity.Null, 0, 1));
+                types.Add(tool.Highways.Stock(2).Prefab);
                 tool.TestPlan = new RoadPlan(types[0], courses.ToArray(), types: types.ToArray());
             }
             if (step == 12) Apply("Seed interaction cases");
@@ -517,6 +520,7 @@ namespace Noodle.Mod
             if (step == 291)
             {
                 Need(tool.ToolbarOnly && !tool.Active && tool.Pending == null, "Closing a panel left a map tool");
+                if (globalAnarchy != null) Need(globalAnarchy.Enabled, "Closing a panel switched Anarchy off");
                 tool.Command("parallel");
             }
             if (step == 297)
@@ -547,7 +551,15 @@ namespace Noodle.Mod
             if (step == 310) { CheckParallel(true, 4); tool.TestParallelDrag(-7.5, true); }
             if (step == 323) { CheckParallel(false, 7.5); tool.TestParallelDrag(5); }
             if (step == 336) { CheckParallel(true, 5); tool.TestParallelDrag(-4); }
-            if (step == 349) { CheckParallel(false, 4); tool.TestParallelDrag(8, true); }
+            if (step == 349) { CheckParallel(false, 4); tool.Command("set-gap:-2.5"); }
+            if (step == 355)
+            {
+                Need(d.Gap == -2.5 && !d.Right && d.FlipCopy && tool.Pending != null && !tool.NeedsReview &&
+                    tool.CanBuild == tool.NativeAllowed, "Parallel rejected a requested overlap");
+                if (tool.Anarchy.Enabled) CheckParallel(false, -2.5);
+                Mod.Log.Info($"PASS Parallel overlap -2.5 m, Anarchy {tool.Anarchy.Enabled}, game {tool.NativeAllowed}");
+                tool.TestParallelDrag(8, true);
+            }
             if (step == 362)
             {
                 CheckParallel(true, 8);

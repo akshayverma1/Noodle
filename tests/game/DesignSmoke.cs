@@ -90,9 +90,9 @@ namespace Noodle.Mod
                             throw new Exception("Expected a straight run, spiral, arc, spiral and straight run");
                         if (Has("Anarchy"))
                         {
-                            if (math.abs(tool.Separation - .5f) > .05f || !tool.NeedsReview)
-                                throw new Exception("Expected visible 0.5 m warning");
-                            tool.Command("anarchy");
+                            if (!tool.CanBuild || !tool.NativeAllowed || tool.NeedsReview)
+                                throw new Exception("Anarchy crossing was interrupted. " + tool.BuildStatus);
+                            SetTestAnarchy(false);
                         }
                     }
                 }
@@ -120,9 +120,9 @@ namespace Noodle.Mod
                     {
                         if (Has("Anarchy"))
                         {
-                            if (tool.CanBuild || !tool.BuildStatus.Contains("vertically") || tool.Session.Radius != autoSize)
-                                throw new Exception("The low crossing was not blocked with Anarchy off");
-                            tool.Command("anarchy");
+                            if (tool.CanBuild != tool.NativeAllowed || tool.NeedsReview || tool.Session.Radius != autoSize)
+                                throw new Exception("Noodle overrode the native crossing result. " + tool.BuildStatus);
+                            SetTestAnarchy(true);
                         }
                         tool.Command("set-radius:0.01");
                     }
@@ -191,7 +191,7 @@ namespace Noodle.Mod
             catch (Exception ex)
             {
                 test.Failed = true;
-                if (Has("Anarchy") && !tool.Anarchy.Enabled) tool.Command("anarchy");
+                SetTestAnarchy(true);
                 Mod.Log.Warn("Design exercise failed " + name + " " + ex);
             }
         }

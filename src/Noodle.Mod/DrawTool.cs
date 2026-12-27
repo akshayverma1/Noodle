@@ -136,22 +136,21 @@ namespace Noodle.Mod
         internal bool TryDrawJunction(Entity target, float3 hit, out DrawPoint point)
         {
             point = default;
-            if (!Draft.Intersections || Underground || Draft.Closed || DrawRoad?.Rail == true) return false;
+            if (!Draft.Intersections || Draft.Closed || DrawRoad?.Rail == true) return false;
             if (HighwaySection.Degree(EntityManager, target) == 2)
                 target = EntityManager.GetBuffer<ConnectedEdge>(target, true)[0].m_Edge;
             var best = float.PositiveInfinity;
             var result = default(DrawPoint);
+            var heights = terrain.GetHeightData(true);
             void Inspect(Entity edge)
             {
                 if (!EntityManager.HasComponent<Road>(edge) || EntityManager.HasComponent<Temp>(edge) ||
-                    EntityManager.HasComponent<Deleted>(edge) || EntityManager.HasComponent<Elevation>(edge) ||
-                    PreviewGeometry.Tunnel(EntityManager, edge)) return;
+                    EntityManager.HasComponent<Deleted>(edge)) return;
                 var road = HighwaySection.Read(EntityManager, edge);
                 if (road == null) return;
                 float distance = MathUtils.Distance(road.Axis.xz, hit.xz, out float t);
                 if (distance > math.max(3, road.Width * .5f) || distance >= best) return;
                 var at = MathUtils.Position(road.Axis, t);
-                if (math.abs(at.y - hit.y - Draft.Height) > 1) return;
                 // Reuse a nearby through node instead of leaving a tiny stub.
                 bool end = t > .5f;
                 if (math.distance(at.xz, (end ? road.Axis.d : road.Axis.a).xz) <= HighwayLanes.SnapMetres)
@@ -161,6 +160,13 @@ namespace Noodle.Mod
                     at = EntityManager.GetComponentData<Node>(node).m_Position;
                     t = end ? 1 : 0;
                 }
+                // A ray can land on the deck itself. Draw height is measured
+                // from terrain, so adding it to the ray hit counts it twice.
+                // A direct first click can start on the deck. Subsequent points
+                // must match the chosen level, even when the cursor crosses it.
+                bool startHere = Draft.Count == 0 && edge == target && Draft.Height == 0 &&
+                    math.abs(at.y - hit.y) <= 1;
+                if (!startHere && math.abs(at.y - TerrainUtils.SampleHeight(ref heights, at) - Draft.Height) > 1) return;
                 best = distance;
                 result = new DrawPoint(at, road, t == 1, station: t);
             }
@@ -246,9 +252,12 @@ namespace Noodle.Mod
             Hint = "";
             if (!Draft.Current(EntityManager))
             {
-                Draft.Clear("A snapped end changed. Pick it again.");
+                var heights = terrain.GetHeightData(true);
+                Draft.ReleaseChangedEnds(EntityManager, p => TerrainUtils.SampleHeight(ref heights, p));
+                drawMagnet = default;
                 drawGrip = -1;
                 RefreshDesign();
+                Hint = "A snapped road changed. Drag the loose end to reconnect it.";
             }
             bool over = OverMap && !Editing;
             int hot = over && drawGrip < 0 ? HoverDrawPoint() : -1;
@@ -344,6 +353,7 @@ namespace Noodle.Mod
             if (visible.Count == 0 && !cursor.HasValue) return deps;
             var buffer = overlay.GetBuffer(out var writers);
             writers.Complete();
+            DrawWarnings(buffer);
             PreviewOverlay.DrawSketch(buffer, visible, DrawType(visible), CombHeight(visible.Path), CursorFraction,
                 drawAim == null ? plan != null && frames >= 2 : hoverSubmitted && stillFrames >= 4);
             var drawn = plan?.Drawing ?? hoverPlan?.Drawing;

@@ -37,6 +37,17 @@ namespace Noodle.Mod
         private readonly RouteArchive archive = new RouteArchive();
         private float3 origin;
         private bool interactive, loop;
+        private int? requestedSpiral;
+        private TestAnarchy globalAnarchy;
+
+        private void SetTestAnarchy(bool enabled)
+        {
+            if (globalAnarchy == null) return;
+            globalAnarchy.Set(enabled);
+            tool.RefreshAnarchy();
+            if (tool.Anarchy.Enabled != enabled || tool.Session.Anarchy != enabled || tool.Design.Anarchy != enabled)
+                throw new Exception("Noodle missed a change to global Anarchy.");
+        }
         private bool Crossing => Has("Flyover") || Has("Underpass");
         private bool roundTrip, loadingTestCopy;
         private ILocalAssetDatabase scratch;
@@ -121,6 +132,11 @@ namespace Noodle.Mod
             if (UnityEngine.Time.realtimeSinceStartup > quitAt)
             {
                 running = false;
+                if (globalAnarchy != null)
+                {
+                    globalAnarchy.Restore();
+                    Mod.Log.Info($"Test driver restored global Anarchy to {globalAnarchy.Enabled}.");
+                }
                 GameManager.QuitGame();
                 return;
             }
@@ -129,6 +145,16 @@ namespace Noodle.Mod
                 // Hands-on practice has no frame limit. Once the initial
                 // preview is ready, never dispatch another scripted action.
                 if (frame == 500) return;
+                if (frame == 64 && globalAnarchy != null)
+                {
+                    if (!tool.Anarchy.Available || globalAnarchy.Initial != globalAnarchy.Enabled ||
+                        tool.Session.Anarchy != globalAnarchy.Enabled)
+                        throw new Exception("Opening Noodle changed or ignored global Anarchy.");
+                    SetTestAnarchy(!globalAnarchy.Initial);
+                    SetTestAnarchy(globalAnarchy.Initial);
+                    SetTestAnarchy(true);
+                    Mod.Log.Info($"PASS Noodle observed global Anarchy on and off. Initial state {globalAnarchy.Initial}.");
+                }
                 if (frame == 65 && Has("Interactions")) { RunInteractions(); return; }
                 if (frame == 65 && Has("Asymmetric")) { RunAsymmetric(); return; }
                 if (frame == 65 && Has("Tracks")) { RunTracks(); return; }
@@ -150,6 +176,7 @@ namespace Noodle.Mod
                         if (Has("Flat")) origin = PracticeGround.Level(World, roads);
                         break;
                     case 40:
+                        if (!interactive && Has("Anarchy")) globalAnarchy = new TestAnarchy(World);
                         PreparePad();
                         tool.Command("open");
                         break;
@@ -161,16 +188,6 @@ namespace Noodle.Mod
                         break;
                     case 65:
                         if (!tool.Active) throw new Exception("Tool activation failed");
-                        if (Has("Anarchy") && (!tool.Anarchy.Available || !tool.Session.Anarchy))
-                            throw new Exception("Anarchy was requested but did not activate");
-                        if (tool.Anarchy.Available)
-                        {
-                            tool.Command("anarchy");
-                            if (tool.Anarchy.Enabled || tool.Session.Anarchy) throw new Exception("Could not turn Anarchy off");
-                            tool.Command("anarchy");
-                            if (!tool.Anarchy.Enabled || !tool.Session.Anarchy) throw new Exception("Could not turn Anarchy on");
-                            Mod.Log.Info("PASS Anarchy enabled on open, off and back on");
-                        }
                         Mod.Log.Info($"Available construction types {tool.Highways.Names.Length - 1} roads");
                         foreach (var entry in tool.Highways.Entries)
                             Mod.Log.Info($"Road {entry.Index} {entry.Name} {entry.Lanes}+{entry.Back} {entry.Width}m highway " +
@@ -219,7 +236,7 @@ namespace Noodle.Mod
                         tool.Command("back");
                         break;
                     case 240:
-                        if (tool.Active || tool.Session.Path != null || count != roads.CalculateEntityCount() ||
+                        if (tool.Active || !tool.ToolbarOnly || tool.Session.Path != null || count != roads.CalculateEntityCount() ||
                             !a.IsCurrent(EntityManager) || !b.IsCurrent(EntityManager) || Cash != money)
                             throw new Exception("Cancellation or road snapshot check failed");
                         using (var temp = EntityManager.CreateEntityQuery(ComponentType.ReadOnly<Temp>(),
@@ -228,12 +245,11 @@ namespace Noodle.Mod
                             ComponentType.ReadOnly<CreationDefinition>()))
                             if (!temp.IsEmptyIgnoreFilter || !defs.IsEmptyIgnoreFilter)
                                 throw new Exception("Road preview remained after Cancel");
-                        Mod.Log.Info($"PASS cancel, {count} road edges, cash and both lane snapshots unchanged");
-                        tool.Command("open");
+                        Mod.Log.Info($"PASS back to toolbar, {count} road edges, cash and both lane snapshots unchanged");
                         tool.Command("connect");
                         break;
                     case 255:
-                        if (Has("Anarchy") && !tool.Anarchy.Enabled) throw new Exception("Anarchy missing on reopening");
+                        if (globalAnarchy != null && (!globalAnarchy.Enabled || !tool.Anarchy.Enabled)) throw new Exception("Reopening changed Anarchy");
                         SetShape();
                         if (loop && interactive && !Has("Ramp"))
                             tool.Command("road-" + tool.Highways.Standard[2]);
@@ -249,15 +265,15 @@ namespace Noodle.Mod
                         }
                         if (Has("Eased")) tool.Command("g3");
                         if (Has("Slide")) tool.Command("slide");
-                        foreach (string option in Environment.GetCommandLineArgs())
-                            if (option.StartsWith("--noodleSpiral=") && int.TryParse(option.Substring(option.IndexOf('=') + 1),
-                                out int length) && length >= 10 && length <= 125)
-                            {
-                                int delta = length - tool.Session.Spiral;
-                                for (int i = 0; i < math.abs(delta); i += 5) tool.Command(delta > 0 ? "spiral+" : "spiral-");
-                            }
                         foreach (string arg in Environment.GetCommandLineArgs())
                         {
+                            if (arg.StartsWith("--noodleSpiral="))
+                            {
+                                if (!loop || !int.TryParse(arg.Substring(arg.IndexOf('=') + 1), out int percent) ||
+                                    percent < 10 || percent > 125) throw new Exception("Loop spiral must be 10–125%.");
+                                requestedSpiral = percent;
+                                tool.Command("set-spiral:" + percent);
+                            }
                             if (arg.StartsWith("--noodleRadius="))
                                 tool.Command("set-radius:" + arg.Substring(arg.IndexOf('=') + 1));
                             if (arg.StartsWith("--noodleAngle="))
@@ -305,9 +321,9 @@ namespace Noodle.Mod
                     case 267:
                         if (Crossing)
                         {
-                            if (tool.CanBuild || !tool.BuildStatus.Contains("vertically"))
-                                throw new Exception("At-grade crossing not blocked. " + tool.BuildStatus);
-                            Mod.Log.Info("PASS at-grade rejection. " + tool.BuildStatus);
+                            if (tool.Pending == null || tool.NeedsReview || tool.CanBuild != tool.NativeAllowed)
+                                throw new Exception("At-grade crossing disagreed with Cities II. " + tool.BuildStatus);
+                            Mod.Log.Info($"PASS at-grade crossing, game {tool.NativeAllowed}, {tool.BuildStatus}");
                             for (int i = 0; i < 16; i++) tool.Command(Has("Flyover") ? "grade+" : "grade-");
                         }
                         break;
@@ -337,6 +353,14 @@ namespace Noodle.Mod
                         if (Has("Scan") && tool.Session.Radius != scanRadius)
                             throw new Exception("Loop radius changed during preview");
                         if (Has("Scan")) Mod.Log.Info("PASS loop radius stop");
+                        if (requestedSpiral is int requested)
+                        {
+                            if (tool.Session.Spiral != requested)
+                                throw new Exception($"Requested {requested}% spiral, got {tool.Session.Spiral}%.");
+                            var path = tool.Pending?.Reference;
+                            double length = MeasureRoad.CheckSpiral(path, requested);
+                            Mod.Log.Info($"PASS exact {requested}% spiral, both transitions {length:F4} m at radius {path.Crossing.Radius:F2} m");
+                        }
                         if (Has("Branch") || Has("Ramp") || loop || Crossing) TracePreview();
                         if (!inspected && Has("Inspect")) { InspectPanel(); break; }
                         if (interactive)
@@ -852,9 +876,10 @@ namespace Noodle.Mod
                     var wanted = Has("Flyover") ? CompositionFlags.General.Elevated : CompositionFlags.General.Tunnel;
                     if ((flags & wanted) != 0) ++structures;
                 }
-                if (structures < 1 || !math.isfinite(connector.Separation) || ElevationProfile.Low(connector.Separation))
+                float separation = GapBetween(connector, cross);
+                if (structures < 1 || !math.isfinite(separation) || ElevationProfile.Low(separation))
                     throw new Exception("No native bridge or tunnel at crossing");
-                Mod.Log.Info($"PASS {structures} native structure sections, {connector.Separation:F2} m separation, unchanged cross road");
+                Mod.Log.Info($"PASS {structures} native structure sections, {separation:F2} m separation, unchanged cross road");
             }
             if (loop && !Has("Branch")) VerifyCrossing(connector, a.Edge, b.Edge, !Has("LoopUnder"));
             Mod.Log.Info(MeasureRoad.Compare(EntityManager, a.Edge, b.Edge, connector));

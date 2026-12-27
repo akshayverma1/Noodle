@@ -242,19 +242,13 @@ namespace Noodle.Mod
                 ElevationProfile.SetOffsets(ref heights, ref courses[i], limit);
             }
             if (!ConnectPath.TryFromBeziers(curves, out Path)) return "Choose a shorter stretch to edit.";
-            var range = em.GetComponentData<PlaceableNetData>(type).m_ElevationRange;
             foreach (var p in Path.Points)
             {
                 if (Math.Abs(p.Curvature) * Chain.Sections[0].Width * .5 >= 1)
                     return "This turn folds back on itself. Reduce the bend or choose a longer stretch.";
-                float3 point = new float3((float)p.X, (float)p.Z, -(float)p.Y);
-                float above = point.y - TerrainUtils.SampleHeight(ref heights, point);
-                if (!Anarchy && (above < range.min - .05f || above > range.max + .05f))
-                    return "Part of the route is too far above or below the ground. Adjust the height.";
             }
             plan = new RoadPlan(type, courses, originals: originals) { Design = this };
-            string problem = ElevationProfile.Check(em, terrain, plan, out plan.Separation, Anarchy);
-            if (problem != null) { plan = null; return problem; }
+            plan.Heights = HeightEdits.For(em, terrain, plan);
             return Chain.Sections[0].Rail ? "Checking track…" : "Checking road…";
         }
     }

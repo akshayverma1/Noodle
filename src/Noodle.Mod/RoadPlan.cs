@@ -30,9 +30,6 @@ namespace Noodle.Mod
         internal readonly Entity[] Types;
         internal readonly Entity[] Originals;
         internal HeightEdits Heights;
-        internal float Separation = float.PositiveInfinity;
-        internal float RailSeparation = float.PositiveInfinity;
-        internal int Upper = -1, Lower = -1;
         internal int NativeCount;
         internal Entity TypeAt(int i) => Types == null ? Prefab : Types[i];
         internal Entity OriginalAt(int i) => Originals == null ? Entity.Null : Originals[i];
@@ -47,11 +44,19 @@ namespace Noodle.Mod
             Originals = originals;
         }
 
-        internal void Submit(EntityCommandBuffer output)
+        internal Entity SplitSource(int index)
+        {
+            if (Replaced != null && index < Design.SecondPart) return Replaced.Id;
+            if (Move != null && index >= Move.Cut && index < Move.Cut + Move.Added)
+                return Move.Run.Sections[Move.Cut].Id;
+            return Entity.Null;
+        }
+
+        internal void Submit(EntityManager em, EntityCommandBuffer output)
         {
             Move?.Submit(output);
-            Start?.SubmitTrim(output);
-            End?.SubmitTrim(output);
+            Start?.SubmitTrim(em, output);
+            End?.SubmitTrim(em, output);
             // An interior lane drop replaces one straight edge atomically.
             // Let the native tool account for both original and proposed costs.
             if (Replaced != null)
@@ -76,11 +81,13 @@ namespace Noodle.Mod
                     if (section != null && section.Id == original && course.m_StartPosition.m_Entity == section.Ends.m_End)
                         flags |= CreationFlags.Invert;
                 }
-                Define(output, course, TypeAt(i), original, flags);
+                var definition = Define(output, course, TypeAt(i), original, flags);
+                var source = SplitSource(i);
+                if (source != Entity.Null) RoadAttachments.Copy(em, output, definition, source, TypeAt(i), course);
             }
         }
 
-        internal static void Define(EntityCommandBuffer output, NetCourse course, Entity prefab,
+        internal static Entity Define(EntityCommandBuffer output, NetCourse course, Entity prefab,
             Entity original = default, CreationFlags flags = 0)
         {
             var definition = output.CreateEntity();
@@ -93,6 +100,7 @@ namespace Noodle.Mod
             output.AddComponent(definition, course);
             output.AddComponent(definition, new PlannedCurve { Curve = course.m_Curve });
             output.AddComponent(definition, new Updated());
+            return definition;
         }
 
         private static float3 World(NativePoint p) => new float3((float)p.X, (float)p.Z, -(float)p.Y);
@@ -133,7 +141,7 @@ namespace Noodle.Mod
             {
                 bool CanChange(HighwayLanes source, int lanes)
                 {
-                    if (!source.Along || source.Transition != null || lanes < 1 || !JoinPoint.CanReplace(em, source.Edge))
+                    if (!source.Along || source.Transition != null || lanes < 1)
                         return false;
                     var prefab = em.GetComponentData<PrefabRef>(source.Edge).m_Prefab;
                     var variant = highways.Variant(prefab, lanes, source.Opposite);
@@ -243,7 +251,6 @@ namespace Noodle.Mod
             var end = to.Pose;
             var data = terrain.GetHeightData(true);
             var geometry = em.GetComponentData<NetGeometryData>(prefab);
-            var range = em.GetComponentData<PlaceableNetData>(prefab).m_ElevationRange;
             var width = geometry.m_DefaultWidth;
             double dx = end.X - start.X, dy = end.Y - start.Y;
             bool mustAdvance = !s.Loop && !ConnectSolver.Opposing(start, end);
@@ -253,10 +260,6 @@ namespace Noodle.Mod
                     return "Bend doubles back. Reduce the offset.";
                 if (Math.Abs(p.Curvature) * width * .5 >= 1)
                     return "The inside edge folds over. Widen the turn.";
-                var point = new float3((float)p.X, (float)p.Z, -(float)p.Y);
-                float above = point.y - TerrainUtils.SampleHeight(ref data, point);
-                if (!s.Anarchy && (above < range.min - .05f || above > range.max + .05f))
-                    return $"Keep the route between {range.min:F0} and {range.max:F0} m from the ground.";
             }
 
             // The first pass keeps nodes clear of both original footprints.
@@ -275,7 +278,7 @@ namespace Noodle.Mod
             (build.Reverse ? to : from).Attach(ref courses[0].m_StartPosition);
             (build.Reverse ? from : to).Attach(ref courses[courses.Length - 1].m_EndPosition);
             plan = new RoadPlan(prefab, courses, path) { Start = from, End = to, BuildType = build };
-            var problem = ElevationProfile.Check(em, terrain, plan, out plan.Separation, s.Anarchy);
+            var problem = ElevationProfile.PrepareLoop(em, terrain, plan);
             if (problem != null) { plan = null; return problem; }
             return build.Rail ? "Checking track…" : "Checking road…";
         }

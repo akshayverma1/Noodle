@@ -25,9 +25,10 @@ namespace Noodle.Mod
         private readonly List<(Lane Path, Entity Entity)> movements = new List<(Lane, Entity)>(16);
         private readonly HashSet<PathNode> reachable = new HashSet<PathNode>();
         private EntityManager em;
-        internal int Unsafe { get; private set; }
-        internal int Alternatives { get; private set; }
-        internal bool NeedsUnsafe { get; private set; }
+        private int unsafeCount;
+        private Entity lastUnsafe;
+        internal Entity FlaggedJunction { get; private set; }
+        internal bool NeedsUnsafe => FlaggedJunction != Entity.Null;
         private bool safeOnly;
 
         private bool Usable(Entity e)
@@ -86,7 +87,8 @@ namespace Noodle.Mod
                     (NodeLaneFlags.StartBicycleOnly | NodeLaneFlags.EndBicycleOnly)) != 0) continue;
                 if ((em.GetComponentData<CarLane>(lane).m_Flags & CarLaneFlags.Unsafe) != 0)
                 {
-                    ++Unsafe;
+                    ++unsafeCount;
+                    lastUnsafe = node;
                     if (safeOnly) continue;
                 }
                 movements.Add((em.GetComponentData<Lane>(lane), lane));
@@ -146,65 +148,17 @@ namespace Noodle.Mod
             }
         }
 
-        // An existing taper can add lanes after an exit or remove lanes
-        // before an entrance. Traffic can fan out or merge on either side.
-        // Require every incoming and outgoing lane to stay connected.
-        private bool TaperLanes()
-        {
-            uint reached = 0;
-            for (int i = 0; i < from.Count; ++i)
-            {
-                uint targets = Follow(1u << i);
-                if (targets == 0) return false;
-                reached |= targets;
-            }
-            return to.Count > 0 && reached == (uint.MaxValue >> (32 - to.Count));
-        }
+        // Vehicles can continue through a lane change even if the game
+        // assigns turns to different lane numbers on either side.
+        private bool Pass(Entity entering, Entity node, Entity leaving, int required = 1) =>
+            required == 0 || ReadPorts(entering, node, true, from) && ReadPorts(leaving, node, false, to) && Follow(uint.MaxValue) != 0;
 
         private bool Through(JoinPoint p)
         {
             if (!p.Interior && !p.Existing) return true;
-            var taper = p.Source.Transition;
-            if (taper?.ReturnChanges == true)
-            {
-                int entering = p.Outgoing ? taper.ReturnThrough : p.Source.Opposite;
-                int leaving = p.Outgoing ? p.Source.Opposite : taper.ReturnThrough;
-                if (!ReadPorts(p.Leaving, p.Junction, true, from) || !ReadPorts(p.Entering, p.Junction, false, to) ||
-                    from.Count != entering || to.Count != leaving || !TaperLanes()) return false;
-            }
-            else if (!SameLanes(p.Leaving, p.Junction, p.Entering, p.Source.Opposite)) return false;
-            if (!ReadPorts(p.Entering, p.Junction, true, from) || !ReadPorts(p.Leaving, p.Junction, false, to) ||
-                from.Count != p.EntryCount || to.Count != p.ExitCount) return false;
-            if (taper?.Shared == true && from.Count != to.Count) return TaperLanes();
-            if (p.After != null || p.Existing)
-            {
-                // Match from the unaltered edge, even when two or more lanes
-                // split off. A path into an arbitrary lane is insufficient.
-                int common = Math.Min(from.Count, to.Count);
-                int src = p.RightSide ? 0 : from.Count - common;
-                int dst = p.RightSide ? 0 : to.Count - common;
-                for (int i = 0; i < common; ++i)
-                    if ((Follow(1u << (src + i)) & (1u << (dst + i))) == 0) return false;
-                if (!p.Outgoing)
-                    for (int i = 0; i < from.Count; ++i)
-                        if (Follow(1u << i) == 0) return false;
-                if (p.Outgoing || from.Count >= to.Count)
-                    return Follow(uint.MaxValue) == (uint.MaxValue >> (32 - to.Count));
-                return true;
-            }
-            for (int i = 0; i < from.Count; ++i)
-                if ((Follow(1u << i) & (1u << i)) == 0) return false;
-            return true;
-        }
-
-        private bool SameLanes(Entity entering, Entity node, Entity leaving, int count)
-        {
-            if (count == 0) return true;
-            if (!ReadPorts(entering, node, true, from) || !ReadPorts(leaving, node, false, to) ||
-                from.Count != count || to.Count != count) return false;
-            for (int i = 0; i < count; ++i)
-                if ((Follow(1u << i) & (1u << i)) == 0) return false;
-            return true;
+            if (!Pass(p.Entering, p.Junction, p.Leaving)) return false;
+            return p.Source.Opposite == 0 || p.Source.Transition?.ReturnThrough == 0 ||
+                Pass(p.Leaving, p.Junction, p.Entering);
         }
 
         // With a complete lane drop or gain, verify the entire connector
@@ -232,7 +186,7 @@ namespace Noodle.Mod
                     continue;
                 }
                 ReadJunction(node);
-                if (!SameLanes(a, node, b, type.Lanes) || !SameLanes(b, node, a, type.Back)) return false;
+                if (!Pass(a, node, b, type.Lanes) || !Pass(b, node, a, type.Back)) return false;
             }
             return true;
         }
@@ -240,10 +194,12 @@ namespace Noodle.Mod
         internal string Check(EntityManager manager, RoadPlan plan, PreviewGeometry geometry, HighwayCatalog catalog)
         {
             em = manager;
-            safeOnly = NeedsUnsafe = false;
+            safeOnly = false;
+            FlaggedJunction = Entity.Null;
             string Test()
             {
-                Unsafe = Alternatives = 0;
+                unsafeCount = 0;
+                lastUnsafe = Entity.Null;
                 if (plan.BuildType?.Rail == true && (plan.Drawing != null || plan.Start != null))
                     return CheckTracks(plan, geometry);
                 if (plan.Drawing != null) return CheckDraw(plan, geometry);
@@ -255,15 +211,12 @@ namespace Noodle.Mod
             if (problem != null && plan.Design?.Mode == WorkMode.Split && plan.Design.TangentRamp &&
                 plan.Design.Pick?.OutsideOnBend is bool outside && plan.Design.Right != outside)
                 return "The main road crosses this ramp. Try the " + (outside ? "right" : "left") + " side or turn off Tangent.";
-            if (problem == null && Unsafe > 0)
+            if (problem == null && unsafeCount > 0)
             {
                 // A junction may contain unrelated U-turns and crossovers.
                 // Report separately whether a required route depends on one.
-                int all = Unsafe, shared = Alternatives;
                 safeOnly = true;
-                NeedsUnsafe = Test() != null;
-                Unsafe = all;
-                Alternatives = shared;
+                if (Test() != null) FlaggedJunction = lastUnsafe;
             }
             return problem;
         }
@@ -307,8 +260,7 @@ namespace Noodle.Mod
             ReadJunction(node);
             if (!Through(join)) return "The intersection would interrupt traffic on the existing road.";
 
-            bool Turn(Entity incoming, Entity outgoing) =>
-                ReadPorts(incoming, node, true, from) && ReadPorts(outgoing, node, false, to) && Follow(uint.MaxValue) != 0;
+            bool Turn(Entity incoming, Entity outgoing) => Pass(incoming, node, outgoing);
             bool into = false, outOf = false, starts = false, ends = false;
             int arms = 0;
             for (int i = 0; i < geometry.Count; ++i)
@@ -338,7 +290,7 @@ namespace Noodle.Mod
         {
             var type = plan.BuildType;
             var roads = geometry.Roads;
-            if (!Chain(roads, 0, geometry.Count, type)) return "A lane does not continue through the new road.";
+            if (!Chain(roads, 0, geometry.Count, type)) return "Traffic cannot travel the full length of the new road.";
             foreach (var join in plan.Drawing.Junctions)
             {
                 var issue = CheckIntersection(join, plan, geometry);
@@ -351,7 +303,7 @@ namespace Noodle.Mod
                 var last = roads[geometry.Count - 1];
                 var incoming = type.Reverse ? roads[0] : last;
                 var outgoing = type.Reverse ? last : roads[0];
-                if (!SameLanes(incoming, node, outgoing, type.Lanes) || !SameLanes(outgoing, node, incoming, type.Back))
+                if (!Pass(incoming, node, outgoing, type.Lanes) || !Pass(outgoing, node, incoming, type.Back))
                     return "The lanes do not meet at the first point. Move the nearest bend.";
             }
             bool Connected(bool first)
@@ -365,16 +317,9 @@ namespace Noodle.Mod
                 var node = first != type.Reverse ? ends.m_Start : ends.m_End;
                 if (!JoinPoint.EndsAt(em, node, point.Node)) return false;
                 ReadJunction(node);
-                bool Pass(Entity a, Entity b)
-                {
-                    if (!ReadPorts(a, node, true, from) || !ReadPorts(b, node, false, to)) return false;
-                    if (from.Count == to.Count) return Group(0, 0, from.Count);
-                    for (int i = 0; i < from.Count; ++i) if (Follow(1u << i) == 0) return false;
-                    return Follow(uint.MaxValue) == (uint.MaxValue >> (32 - to.Count));
-                }
                 var a = first ? existing : drawn;
                 var b = first ? drawn : existing;
-                return Pass(a, b) && (type.Back == 0 || Pass(b, a));
+                return Pass(a, node, b) && Pass(b, node, a, type.Back);
             }
             if (!Connected(true) || !Connected(false))
                 return "The snapped lanes don’t connect. Check the direction and road type.";
@@ -408,7 +353,7 @@ namespace Noodle.Mod
             {
                 if (!em.HasComponent<Road>(a) || !em.HasComponent<Road>(b))
                     return TrackGeometry.Through(em, a, node, b, true);
-                return ReadPorts(a, node, true, from) && ReadPorts(b, node, false, to) && Follow(uint.MaxValue) != 0;
+                return Pass(a, node, b);
             }
 
             var required = new List<(int From, int To)>();
@@ -417,17 +362,17 @@ namespace Noodle.Mod
                 var junction = pair.Value;
                 if (junction.Arms.Count < 2) continue;
                 required.Clear();
-                int previous = Unsafe;
+                int previous = unsafeCount;
                 ReadJunction(pair.Key);
-                int oldUnsafe = Unsafe - previous;
-                Unsafe = previous;
+                int oldUnsafe = unsafeCount - previous;
+                unsafeCount = previous;
                 foreach (var i in junction.Arms)
                 foreach (var j in junction.Arms)
                     if (i != j && Linked(plan.OriginalAt(i), pair.Key, plan.OriginalAt(j))) required.Add((i, j));
                 ReadJunction(junction.Preview);
                 // Untouched turn flags are common even on stock lane
                 // transitions. Only report additional unsafe turns here.
-                Unsafe = Math.Max(previous, Unsafe - oldUnsafe);
+                unsafeCount = Math.Max(previous, unsafeCount - oldUnsafe);
                 foreach (var movement in required)
                     if (!Linked(geometry.Roads[movement.From], junction.Preview, geometry.Roads[movement.To]))
                         return "The slope would disconnect an existing route at a junction. Try a gentler grade.";
@@ -478,9 +423,9 @@ namespace Noodle.Mod
                             continue;
                         }
                         ReadJunction(join);
-                        if (!SameLanes(roads[offset + i - 1], join, roads[offset + i], flip ? run.Backward : run.Forward) ||
-                            !SameLanes(roads[offset + i], join, roads[offset + i - 1], flip ? run.Forward : run.Backward))
-                            return "A lane would end inside the curve. Reduce the bend.";
+                        if (!Pass(roads[offset + i - 1], join, roads[offset + i], flip ? run.Backward : run.Forward) ||
+                            !Pass(roads[offset + i], join, roads[offset + i - 1], flip ? run.Forward : run.Backward))
+                            return "Traffic cannot follow this curve. Reduce the bend.";
                     }
                     offset += expectedSections;
                     return null;
@@ -509,39 +454,24 @@ namespace Noodle.Mod
             ReadJunction(node);
             if (divide)
             {
-                if (!SameLanes(parent, node, outgoing, pick.Out) || !SameLanes(side, node, parent, pick.In))
+                if (!Pass(parent, node, outgoing, pick.Out) || !Pass(side, node, parent, pick.In))
                     return "One carriageway would lose its connection. Adjust the separation.";
                 return null;
             }
-            int count = design.SplitLanes, common = design.CommonCount, lanes = design.ThroughCount;
-            int outer = design.Right ? common - count : 0;
-            int inner = design.Right ? 0 : common - lanes;
-            bool exclusive = design.LaneAction != 0;
-            uint turn = (uint.MaxValue >> (32 - count)) << outer;
+            // The branch and both through directions must work. Additional
+            // turns or shared lanes are the game's lane assignment choice.
             if (design.Entry)
             {
-                if (!SameLanes(parent, node, outgoing, pick.In))
-                    return "The on-ramp would interrupt traffic going the other way.";
-                if (!ReadPorts(outgoing, node, true, from) || from.Count != lanes ||
-                    !ReadPorts(parent, node, false, to) || to.Count != common || !Group(0, inner, lanes))
-                    return "The main road lanes would shift. Adjust the ramp side or gap.";
-                if (exclusive && (Follow(uint.MaxValue) & turn) != 0)
-                    return "A through lane would feed a dedicated ramp lane. Adjust the taper or road.";
-                if (!ReadPorts(side, node, true, from) || from.Count != count || !Group(0, outer, count) ||
-                    exclusive && (Follow(uint.MaxValue) & ~turn) != 0)
-                    return "The on-ramp misses the outside lanes. Change the taper or gap.";
-                return null;
+                if (!Pass(parent, node, outgoing, pick.In)) return "The on-ramp would cut off traffic going the other way.";
+                if (!Pass(outgoing, node, parent)) return "The main road would stop at the merge.";
+                if (!Pass(side, node, parent)) return "Traffic cannot merge onto the main road. Adjust the taper or gap.";
             }
-            if (!SameLanes(outgoing, node, parent, pick.In))
-                return "The off-ramp would interrupt traffic going the other way. Change the main road.";
-            if (!ReadPorts(parent, node, true, from) || from.Count != common ||
-                !ReadPorts(outgoing, node, false, to) || to.Count != lanes)
-                return "The main road needs a different lane count.";
-            if (!Group(inner, 0, lanes)) return "A through lane would end here. Adjust the gap.";
-            if (exclusive && Follow(turn) != 0) return "An exit lane would continue through. Adjust the taper or road.";
-            if (!ReadPorts(side, node, false, to) || to.Count != count || !Group(outer, 0, count))
-                return "An outside lane misses the ramp. Adjust the taper or gap.";
-            if (exclusive && Follow(~turn) != 0) return "A through lane would also feed the ramp. Adjust the taper or road.";
+            else
+            {
+                if (!Pass(outgoing, node, parent, pick.In)) return "The off-ramp would cut off traffic going the other way.";
+                if (!Pass(parent, node, outgoing)) return "The main road would stop at the exit.";
+                if (!Pass(parent, node, side)) return "Traffic cannot take the exit. Adjust the taper or gap.";
+            }
             return null;
         }
 
@@ -577,14 +507,14 @@ namespace Noodle.Mod
                     ? null : "The tracks don’t join at the switch. Lengthen the merge.";
             }
             ReadJunction(a);
-            if (!SameLanes(fromRoad, a, roads[input.Reverse ? mid - 1 : 0], input.Lanes))
+            if (!Pass(fromRoad, a, roads[input.Reverse ? mid - 1 : 0], input.Lanes))
                 return "The first road misses a lane. Adjust the merge direction.";
             ReadJunction(b);
-            if (!SameLanes(roads[output.Reverse ? mid : last - 1], b, toRoad, output.Lanes))
+            if (!Pass(roads[output.Reverse ? mid : last - 1], b, toRoad, output.Lanes))
                 return "The returning road misses a lane. Adjust the merge direction.";
             ReadJunction(junction);
-            if (!SameLanes(roads[input.Reverse ? 0 : mid - 1], junction, stem, both.Lanes) ||
-                !SameLanes(stem, junction, roads[output.Reverse ? last - 1 : mid], both.Back))
+            if (!Pass(roads[input.Reverse ? 0 : mid - 1], junction, stem, both.Lanes) ||
+                !Pass(stem, junction, roads[output.Reverse ? last - 1 : mid], both.Back))
                 return "The two-way road would lose a lane. Lengthen the merge or change roads.";
             return null;
         }
@@ -596,7 +526,7 @@ namespace Noodle.Mod
             int count = plan.NativeCount;
             Entity Part(int index) => roads[type.Reverse ? count - 1 - index : index];
             ReadJunction(a.Junction);
-            if (!Through(a)) return "A would lose a through lane. Move the exit.";
+            if (!Through(a)) return "Through traffic would stop at A. Move the exit.";
             if (!ReadPorts(a.Entering, a.Junction, true, from) || !ReadPorts(Part(0), a.Junction, false, to) ||
                 from.Count != a.Source.Count || to.Count != type.Lanes) return "Check the lanes entering the ramp.";
             bool drop = (a.After != null || a.Existing) && from.Count - a.ExitCount == to.Count;
@@ -606,23 +536,24 @@ namespace Noodle.Mod
             uint selected = drop ? (uint.MaxValue >> (32 - to.Count)) << first : 1u << (a.Lane - 1);
             uint mask = Follow(selected);
             if (mask == 0) return $"A{a.Lane} does not feed this ramp. Change the lane.";
-            a.Guides.Clear();
-            if (drop) ShowGroup(a, first, to.Count);
-            else ShowTurn(a, a.Lane - 1, selected, mask);
-            for (int i = 0; i < from.Count; ++i)
-                if ((selected & (1u << i)) == 0 && (Follow(1u << i) & mask) != 0) ++Alternatives;
+            if (!safeOnly)
+            {
+                a.Guides.Clear();
+                if (drop) ShowGroup(a, first, to.Count);
+                else ShowTurn(a, a.Lane - 1, selected, mask);
+            }
             for (int i = 1; i < count; ++i)
             {
                 var ends = em.GetComponentData<Edge>(Part(i));
                 var node = type.Reverse ? ends.m_End : ends.m_Start;
                 ReadJunction(node);
                 if (!ReadPorts(Part(i - 1), node, true, from) || !ReadPorts(Part(i), node, false, to) ||
-                    from.Count != type.Lanes || to.Count != type.Lanes || !Group(0, 0, type.Lanes) ||
+                    from.Count != type.Lanes || to.Count != type.Lanes ||
                     (mask = Follow(mask)) == 0)
                     return "The new lanes do not join. Change the curve.";
             }
             ReadJunction(b.Junction);
-            if (!Through(b)) return "B would lose a through lane. Move the entrance.";
+            if (!Through(b)) return "Through traffic would stop at B. Move the entrance.";
             if (!ReadPorts(Part(count - 1), b.Junction, true, from) || !ReadPorts(b.Leaving, b.Junction, false, to) ||
                 from.Count != type.Lanes || to.Count != b.ExitCount) return "Check the lanes leaving the connector.";
             bool gain = (b.After != null || b.Existing) && b.ExitCount - b.EntryCount == type.Lanes;
@@ -634,10 +565,12 @@ namespace Noodle.Mod
             int target = b.ReceivingLane;
             uint receiving = gain ? (uint.MaxValue >> (32 - type.Lanes)) << first : 1u << (target - 1);
             if ((mask & receiving) == 0) return $"No direct link to lane {target} at B. Change the lane.";
-            b.Guides.Clear();
-            if (gain) ShowGroup(b, first, type.Lanes);
-            else ShowTurn(b, target - 1, reachingB, receiving);
-            if ((mask & ~receiving) != 0) ++Alternatives;
+            if (!safeOnly)
+            {
+                b.Guides.Clear();
+                if (gain) ShowGroup(b, first, type.Lanes);
+                else ShowTurn(b, target - 1, reachingB, receiving);
+            }
             if (type.Back > 0)
             {
                 // Also verify the return movement of a two-way connection.

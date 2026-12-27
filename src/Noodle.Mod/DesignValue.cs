@@ -29,6 +29,36 @@ namespace Noodle.Mod
             return interval * (up ? Math.Floor(units) + 1 : Math.Ceiling(units) - 1);
         }
 
+        internal static double StepReach(double current, bool up) => Math.Max(0, Step(current, up, 10));
+
+        // The settings panel and a session without saved preferences must
+        // interpret typed values and off-grid button steps identically.
+        internal const double MaxAngle = 89.99;
+        internal static bool GeometryEdit(string command, double angle, int transition, int spiral,
+            out string field, out double value)
+        {
+            if (!Read(command, out field, out value))
+            {
+                switch (command)
+                {
+                    case "angle+": case "angle-":
+                        field = "angle"; value = Step(angle, command == "angle+", .5); break;
+                    case "transition+": case "transition-":
+                        field = "transition"; value = Step(transition, command == "transition+", 1); break;
+                    case "spiral+": case "spiral-":
+                        field = "spiral"; value = Step(spiral, command == "spiral+", 5); break;
+                    default: return false;
+                }
+            }
+            switch (field)
+            {
+                case "angle": value = Math.Max(0, Math.Min(MaxAngle, value)); return true;
+                case "transition": value = Whole(value, 10, 45); return true;
+                case "spiral": value = Whole(value, 10, 125); return true;
+                default: return false;
+            }
+        }
+
         // Both carriageways have the same width. The pointer measures a
         // signed centre-to-centre distance, the panel an edge-to-edge gap.
         // Keep the last side on the centreline so projection noise cannot
@@ -36,8 +66,9 @@ namespace Noodle.Mod
         internal static (bool right, double gap) ParallelGap(double offset, double width, bool right, bool snap)
         {
             if (Math.Abs(offset) > .01) right = offset > 0;
-            double gap = Math.Max(0, Math.Abs(offset) - width);
-            return (right, snap ? Math.Round(gap * 2) * .5 : Math.Round(gap, 2));
+            double gap = Math.Abs(offset) - width;
+            double rounded = snap ? Math.Round(gap * 2) * .5 : Math.Round(gap, 2);
+            return (right, Math.Max(-width, rounded));
         }
 
         internal static int Whole(double value, int low, int high) =>

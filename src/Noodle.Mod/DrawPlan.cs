@@ -35,7 +35,7 @@ namespace Noodle.Mod
         }
 
         internal static string Prepare(EntityManager em, TerrainSystem terrain, DrawSession draft,
-            HighwayCatalog.Entry road, out RoadPlan plan, bool anarchy = false)
+            HighwayCatalog.Entry road, out RoadPlan plan)
         {
             plan = null;
             var path = draft.Path;
@@ -73,15 +73,10 @@ namespace Noodle.Mod
                 path = draft.Path;
             }
             var data = terrain.GetHeightData(true);
-            var range = em.GetComponentData<PlaceableNetData>(road.Prefab).m_ElevationRange;
             foreach (var pose in path.Points)
             {
                 if (Math.Abs(pose.Curvature) * road.Width * .5 >= 1)
                     return "The inside edge folds over. Move the points farther apart.";
-                var p = new float3((float)pose.X, (float)pose.Z, -(float)pose.Y);
-                float y = p.y - TerrainUtils.SampleHeight(ref data, p);
-                if (!anarchy && (y < range.min - .05f || y > range.max + .05f))
-                    return $"Keep the route between {range.min:F0} and {range.max:F0} m from the ground.";
             }
             bool flip = road.Reverse != draft.Reverse;
             var courses = RoadPlan.Fitted(em, ref data, road.Prefab, path, fit, flip);
@@ -96,8 +91,6 @@ namespace Noodle.Mod
             }
             drawing.Attach(em, ref data, road.Prefab, fit, flip, courses);
             plan = new RoadPlan(road.Prefab, courses, path) { BuildType = road, Drawing = drawing };
-            string problem = ElevationProfile.Check(em, terrain, plan, out plan.Separation, anarchy);
-            if (problem != null) { plan = null; return problem; }
             return road.Rail ? "Checking track…" : "Checking road…";
         }
     }

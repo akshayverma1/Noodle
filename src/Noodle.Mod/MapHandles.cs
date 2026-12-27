@@ -465,8 +465,26 @@ namespace Noodle.Mod
             RefreshDesign();
         }
 
+        private void DrawWarnings(Buffer buffer)
+        {
+            if (plan == null) return;
+            if (NeedsReview) impact.Highlight(EntityManager, buffer);
+            var lift = new float3(0, .8f, 0);
+            if (!CanBuild && BuildStatus == geometry.Problem && geometry.Requested.HasValue && geometry.Actual.HasValue)
+            {
+                buffer.DrawCircle(new Color(1f, .2f, .18f), geometry.Actual.Value + lift, 9);
+                buffer.DrawCircle(new Color(.1f, .66f, 1), geometry.Requested.Value + lift, 5);
+            }
+            if (CanBuild && links.NeedsUnsafe && EntityManager.HasComponent<Game.Net.Node>(links.FlaggedJunction))
+            {
+                var node = EntityManager.GetComponentData<Game.Net.Node>(links.FlaggedJunction);
+                buffer.DrawCircle(new Color(1, .74f, .2f, .8f), node.m_Position + lift, 7);
+            }
+        }
+
         private void DrawHandles(Buffer buffer)
         {
+            DrawWarnings(buffer);
             CollectHandles();
             for (int i = 0; i < handleCount; ++i)
             {

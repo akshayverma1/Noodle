@@ -21,9 +21,8 @@ namespace Noodle.Mod
         // its lower approach crossed the lane-drop fixture only 2 m above it.
         private float3 SlidePoint(float along, float across = 0) => Trial(265 + along, 325 + across);
 
-        // Submit unfiltered native previews over the SAME existing road.
-        // No construction. Do not use the Noodle height warning as the
-        // answer to the question this comparison is meant to measure.
+        // Preview the same crossing at each height. Measure the game's
+        // construction decision and the type of span separately.
         private static readonly float[] Heights = { 1.25f, 2.5f, 3.75f, 5, 6.25f, 7.5f, 8, 8.25f, 8.75f, 10, 11.25f, 12.5f };
         private static readonly int[] DeckLanes = { 1, 3, 5 };
         private readonly float[] firstAllowed = { float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity };
@@ -37,7 +36,7 @@ namespace Noodle.Mod
             {
                 tool.Command("connect");
                 tool.Command("reset");
-                if (tool.Anarchy.Enabled) tool.Command("anarchy");
+                SetTestAnarchy(false);
                 priorEdges = roads.CalculateEntityCount();
                 priorCash = Cash;
                 return;
@@ -50,7 +49,7 @@ namespace Noodle.Mod
                 if (step != 0) return;
                 tool.TestPlan = null;
                 tool.Command("reset");
-                if (Has("Anarchy") && !tool.Anarchy.Enabled) tool.Command("anarchy");
+                SetTestAnarchy(true);
                 if (Cash != priorCash || roads.CalculateEntityCount() != priorEdges)
                     throw new Exception("Clearance preview changed the city");
                 for (int i = 0; i < DeckLanes.Length; ++i)

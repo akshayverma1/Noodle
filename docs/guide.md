@@ -4,9 +4,9 @@
 
 Click the bowl or press **Ctrl + Shift + N** to show the toolbar. Change the shortcut in **Options → Noodle → Keyboard shortcut**. Hover over a button to see its name and what to pick. Click **×** in the tool panel or click the active tool again to close the panel and leave the toolbar visible. Choose the same tool to resume your draft. Click the bowl again to put Noodle away.
 
-**Right-click** steps back one pick. **Esc** cancels a numeric edit or a pending move first. Otherwise it closes Noodle. Switching tools usually starts a fresh draft.
+**Right-click** steps back one pick. With no points selected, it closes the tool and keeps the toolbar visible. **Esc** cancels a numeric edit or a pending move first. Otherwise it closes Noodle. Switching tools usually starts a fresh draft.
 
-If **Anarchy** is available, Noodle turns it on when you open a tool. You can switch it off from the tool panel. Closing the panel restores the previous setting. Simply opening the toolbar leaves Anarchy alone.
+Use **Anarchy**’s own button or shortcut to change its settings. Noodle follows your choice, including when you switch tools or close the panel. Cities II decides whether a collision, steep grade or low crossing prevents construction.
 
 ## What can I select?
 
@@ -23,9 +23,15 @@ In **Slope**, **Smooth** and **Parallel**, click A to see which nodes can be B. 
 | Ramp | Start at a compatible open end, along a road or at a through node. Adding or removing lanes needs a suitable unlocked road. Use Keep to share a lane. |
 | Divide and Merge | Divide starts at an open two-way end. Merge needs two open one-way ends with traffic in opposite directions. |
 
-You can select a route even when a particular edit won’t fit. A tight bend can fold the inside edge over itself. A bridge can run out of clearance or put a side road outside its height range. Read the message on **Build** and adjust the gap, slope or length.
+If **Build** is unavailable, hover over it to see why. Noodle checks whether the chosen roads join and whether traffic can use the connection. If the game highlights an overlap, you can adjust the shape or use your usual Anarchy settings.
 
-Noodle currently handles up to 128 sections per Move or Smooth edit and up to 128 source and fitted sections in Parallel. On a long route, work in stretches. Fixed or building-owned networks are excluded from editing.
+Noodle tries to carry upgrades onto the new sections. If an upgrade or a building’s road access is at risk, you’ll see a note and can still build in one click.
+
+- **Orange** marks a building the game would demolish or a section or node outside your selection that would change. A new junction, for example, could absorb a short section next to it. Choose **Confirm changes** to include those edits.
+- **Yellow** marks a junction where traffic can get through, but the game flags a turn as unsafe. You can build immediately.
+- **Red and blue** appear together if the preview connects to a different node. Blue marks your pick and red marks the game’s choice. Adjust the end until they agree.
+
+An individual Move or Smooth stretch can include up to 128 sections. Parallel can use up to 128 source and fitted sections. On a long route, work in stretches. Fixed or building-owned networks are excluded from editing.
 
 ## Move
 
@@ -52,15 +58,17 @@ Choose a road or track. **Draw** follows terrain by default. Click to place poin
 
 ### Make an intersection
 
-Leave **Intersections** on **Auto** and use a road at ground level.
+Check **Create intersections** in Draw to join roads at the same height. This also works on bridges and in tunnels. For example, to join a tunnel 17.5 m below flat ground, set the new road’s elevation to −17.5 m. A road passing overhead stays separate.
 
 - For a **T-junction**, start or finish on the road you want to join. Aim at a node to reuse it or pick a point between nodes.
 - For a **four-way intersection**, place points on opposite sides of an existing road so your line crosses it at the same height. Look for the green circle at the crossing.
-- For a **bridge or tunnel**, give the crossing enough vertical clearance. Choose **Off** if you want to prevent a junction while adjusting heights.
+- To **cross without joining**, uncheck **Create intersections**. You can still snap to open road ends. With overlaps allowed, you can build the roads at the same height first. Use **Slope** on one road later to turn the crossing into an overpass.
+
+Create intersections starts on when a city loads. Draw remembers your choice when you clear a draft or switch tools.
 
 Use open ends to extend roads or tracks. Intersections work on roads. Leave space between a new junction and an existing junction or lane change. If the route crosses the same section twice, build one crossing at a time.
 
-Once you place two points, **Build** checks the road between the points you’ve placed. The extra line to your cursor stays out of the build. If the button turns yellow, read the warning before clicking it. You can build directly without clicking **Finish** first.
+Once you place two points, **Build** checks the road between the points you’ve placed. The extra line to your cursor stays out of the build. You can build directly without clicking **Finish** first.
 
 ## Connect
 
@@ -78,9 +86,9 @@ Open **Connector road**. **Recommended** starts with the one-lane one-way highwa
 - **Choose a road** to use it again on the next connection. For example, pick a one-lane highway for an exit between two three-lane highways. Noodle will keep using it on highways in this city session. Streets have their own choice.
 - **Select Auto** to resume matching for that road family. Before you pick A, Auto clears both choices.
 
-**Balance** subtracts the connector’s lane count at an exit and adds it at a merge where compatible unlocked roads are available. **Keep** shares a lane. For a lane that ends at a junction, aim at the disappearing lane. Use **Align** to line up the narrower section where the surviving lanes are offset.
+**Balance** works on elevated roads too. It subtracts the connector’s lane count at an exit and adds it at a merge where compatible unlocked roads are available. **Keep** shares a lane. For a lane that ends at a junction, aim at the disappearing lane. Use **Align** to line up the narrower section where the surviving lanes are offset.
 
-**Review turn** means the game found a route but marked a lane movement as unsafe. This can happen when a turn shares a lane at a change in road width. Hover over **Build** for details. Try moving A or B to a different lane or choosing a different connector.
+Noodle checks that the chosen lanes at A and B connect. The game may also allow turns from other lanes. If a turn is marked unsafe, try another lane at A or B or keep the route as it is.
 
 ## Tracks
 
@@ -100,9 +108,13 @@ Start with **Connect → Loop**. To make a single-lane loop between wide highway
 
 Choose **Over** to put the return above the entry or **Under** for the reverse. Drag the rim to change the radius or drag the centre to move the loop. If a fit needs extra bends, you can adjust those radii individually. **Recenter loop** restores the balanced layout.
 
+If Cities II reports a collision between bridge supports, **Auto** can try a larger radius. It keeps the clearance you chose. Setting a radius yourself or moving the loop centre keeps that shape fixed during this check.
+
 ### How high is the loop?
 
 **Over** puts the first pass on the lower deck. Its height starts from A. **Under** puts the return on the lower deck and starts from B. The upper deck sits one **Clearance** above the lower one. Both decks are level at the crossing. The loop doesn’t follow terrain between your picks.
+
+**Clearance** sets the distance between the two passes. The suggested value depends on the network. You can try a smaller positive value. Check the preview from the side to see whether the game added an open span or raised the ground.
 
 On level roads, a 0% grade keeps the lower deck at the height of that end. Use **Height m** for an exact rise from A or B. **Grade %** sets the slope between the transitions. For example, an **Exit grade** of −5% descends from the lower deck and eases into the slope of the road at B. It reaches 0% there if B is level.
 
@@ -112,11 +124,11 @@ On level roads, a 0% grade keeps the lower deck at the height of that end. Use *
 
 To try it on the [practice map](practice.md), choose **Help → Slide road ends** and switch between **Fixed** and **Allow slide**. Two one-lane approaches run east. The second starts 70 m east and 40 m to the side of the first road’s end. The first straight is 50 m long and the second 187 m. In the base game and with Anarchy, the preview moved A back 41.90 m and B forward 46.64 m. The panel reports the distances before you build.
 
-There may be no movement if the ends are already far enough apart, the available direction would not give the climb more room, or the join is fixed at an existing junction. Curves and fixed or elevated ends can also limit movement. If Cities II rejects a shortened approach, Noodle tries the original ends and tells you when it keeps them.
+There may be no movement if the ends are already far enough apart, the available direction would not give the climb more room, or the join is fixed at an existing junction. Curves, fixed ends and underground approaches can also limit movement. Straight elevated approaches can slide. If Cities II rejects a shortened approach, Noodle tries the original ends and tells you when it keeps them.
 
 ## Ramp
 
-Pick an open end, a point along a road or a lane transition. Choose the side from the driver’s perspective. On a bend, **Tangent** carries the ramp straight ahead as the main road turns away.
+Pick an open end, a point along a road or a lane transition. You can also split a bridge span or use a node on an elevated highway with Anarchy on or off. The through road keeps its height. Choose the side from the driver’s perspective. On a bend, **Tangent** carries the ramp straight ahead as the main road turns away.
 
 | Main road lanes | Off-ramp | On-ramp |
 | --- | --- | --- |
@@ -158,7 +170,7 @@ Try the same stretch at 0 m and 160 m. Compare the minimum radius in both previe
 
 ## Parallel
 
-Choose **Parallel** and select two nodes on a continuous road or track. Drag the orange handle to set the gap between the edges. Cross the original centreline to switch sides and drag back to switch again. The side buttons use the view looking from A to B. **Same** and **Opposite** control traffic direction independently. At a sharp corner, Noodle trims the inside edges to their meeting point. On the outside, the copy follows a short arc around the corner, or meets at a point if there’s too little room for an arc. If the gap uses up a whole section on the inside, reduce it or switch sides.
+Choose **Parallel** and select two nodes on a continuous road or track. Drag the orange handle to set the gap between the edges. Enter a negative **Edge gap** to overlap them. Cross the original centreline to switch sides and drag back to switch again. The side buttons use the view looking from A to B. **Same** and **Opposite** control traffic direction independently. At a sharp corner, Noodle trims the inside edges to their meeting point. On the outside, the copy follows a short arc around the corner, or meets at a point if there’s too little room for an arc. If the gap uses up a whole section on the inside, reduce it or switch sides.
 
 ## Settings
 
@@ -170,13 +182,13 @@ Open the sliders button from any editor. You can change all the shared preferenc
 | --- | --- |
 | Reach | Sets the spread of an elastic move along each side of the selection. |
 | Transition | **Clothoid** changes curvature at a constant rate. **Bloss** eases the rate at the ends. |
-| Ramp angle | In Connect, **Auto** starts a shared fork at 6°. If the game rejects the shape, Noodle can try 8° or 10° on loops and on curves that share a lane where the road changes width. With Anarchy, a lane that ends or begins uses 0°. A manual angle applies to both ends. |
+| Ramp angle | In Connect, **Auto** starts a shared fork at 6°. If the game rejects the shape, Noodle can try 8° or 10° on loops and on curves that share a lane where the road changes width. On an elevated curve, Auto can also try up to 12° to make room for bridge supports. With Anarchy, a lane that ends or begins uses 0°. A manual angle applies to both ends. |
 | End transitions | Sets the share of the bend used by each transition. A straight approach is outside that length. |
 | Spiral length | Sets a loop’s transition length as a percentage of its radius. |
 
-At **0°** the exit starts in the exact direction of the lane. This works well when the lane ends. With **Keep**, the lane continues straight ahead, so the ramp needs room to separate. Noodle uses the normal fork and clearance checks at that end even when Anarchy is on. If the two ends use different angles, Settings shows both values. [See how we tested the fork](testing.md#test-the-fork-angle).
+At **0°** the exit starts in the exact direction of the lane. This works well when the lane ends. With **Keep**, the lane continues straight ahead, so the ramp needs room to separate. Noodle leaves room for that fork even when Anarchy is on. If the two ends use different angles, Settings shows both values. [See how we tested the fork](testing.md#test-the-fork-angle).
 
-**Enable grade limits** starts unchecked. Turn it on to use the road and rail switches. Their starting values are 6% and 1.5%. Limits apply in both directions, including with Anarchy active. The game’s construction and clearance checks still apply when Noodle’s limits are off.
+**Enable grade limits** starts unchecked. Turn it on to use the road and rail switches. Their starting values are 6% and 1.5%. Limits apply in both directions, including with Anarchy active. Cities II can reject a build for construction or clearance errors even when you turn off Noodle’s grade limits.
 
 Open **Road profile** or **Track profile** to find the steep parts. **Min** and **Max** cover the entire section, including the approaches to a loop. Positive grades climb and negative grades descend in the direction shown on the graph. A loop can be level at both ends and still have a minimum of −5% and a maximum of +7%. Hover over either value to locate it on the map and all three graphs.
 

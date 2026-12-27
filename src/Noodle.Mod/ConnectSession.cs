@@ -75,7 +75,7 @@ namespace Noodle.Mod
         // A right or left contact can be tangent, including a lane drop or
         // gain. Keep its side separate from the angle, even at zero.
         internal double? JoinAngle { get; private set; }
-        private int branchRetries;
+        private int branchRetries, supportRetries;
         // A kept lane still carries through traffic. Give its branch the
         // same space as a normal fork even if Anarchy permits an overlap.
         // A lane drop or gain can continue straight along the selected lane.
@@ -91,8 +91,9 @@ namespace Noodle.Mod
         // An automatic fork can widen after a native shape rejection.
         // Never move a manual angle or a player's repositioned loop.
         internal bool SharedTaper => A?.Transition?.SharedTaper == true || B?.Transition?.SharedTaper == true;
-        internal bool CanWidenBranch => (Loop || !Straight && SharedTaper) && A != null && B != null && !JoinAngle.HasValue &&
-            (UseStockForkA || UseStockForkB) && !CentreMoved && branchRetries < 2;
+        private bool AutomaticFork => A != null && B != null && !JoinAngle.HasValue &&
+            (UseStockForkA || UseStockForkB) && !CentreMoved;
+        internal bool CanWidenBranch => (Loop || !Straight && SharedTaper) && AutomaticFork && branchRetries < 2;
         internal bool TryWiderBranch()
         {
             if (!CanWidenBranch) return false;
@@ -107,7 +108,33 @@ namespace Noodle.Mod
             ++Revision;
             return true;
         }
-        internal double MinClearance => Anarchy ? .01 : DeckHeight;
+        // On a bridge even a valid centreline can put two supports on top
+        // of one another. Only retry after the game flags a preview pillar.
+        // Keep the requested clearance, lane choices and through roads.
+        internal bool TrySpaceSupports()
+        {
+            if (A == null || B == null || A.Rail || Straight || CentreMoved) return false;
+            if (!Loop)
+            {
+                if (!AutomaticFork || Bend != 0 || branchRetries >= 3 ||
+                    !(A.Along && UseStockForkA || B.Along && UseStockForkB)) return false;
+                ++branchRetries;
+                Refit(keepContacts: true);
+                return true;
+            }
+            if (!AutoRadius || HoldingPicks || supportRetries >= 3) return false;
+            // Try the next 5 m radius marks, leaving the height profile
+            // settings alone. The normal solver checks each candidate.
+            Radius = 5 * (Math.Floor(Radius / 5) + 1);
+            ++supportRetries;
+            alignment = null;
+            Path = null;
+            ++Revision;
+            return true;
+        }
+
+        // Keep the two passes distinct. Cities II decides whether they can be built.
+        internal double MinClearance => .01;
         internal void SetAnarchy(bool enabled)
         {
             if (Anarchy == enabled) return;
@@ -203,7 +230,7 @@ namespace Noodle.Mod
             MinimumRadius = 0;
             AutoRadius = true;
             JoinAngle = null;
-            branchRetries = 0;
+            branchRetries = supportRetries = 0;
             ByHeight = explicitShape = explicitSide = explicitGrade = false;
             Rise = 0;
             ClearLaneChanges();
@@ -287,12 +314,13 @@ namespace Noodle.Mod
 
         // Rewind only the last pick. Shape, grade, radius and A's edited
         // lane are independent choices, useful again on the next attempt.
-        internal bool StepBack()
+        internal bool StepBack(string message = null)
         {
             if (B != null) { B = null; LaneB = ChangeB = AfterB = 0; AlignB = true; }
             else if (A != null) { A = null; LaneA = draftChoice = 0; AlignA = true; ClearLaneChanges(); }
             else return false;
             Refit();
+            if (message != null) Error = message;
             return true;
         }
 
@@ -399,17 +427,20 @@ namespace Noodle.Mod
         {
             if (command == "reset") { Reset(); return; }
             var measured = display ?? Path;
-            if (DesignValue.Read(command, out string field, out double number))
+            if (DesignValue.GeometryEdit(command, Angle, Transition, Spiral, out string field, out double number))
+            {
+                if (field == "angle") JoinAngle = number;
+                else if (field == "spiral") Spiral = (int)number;
+                else Transition = (int)number;
+            }
+            else if (DesignValue.Read(command, out field, out number))
             {
                 switch (field)
                 {
-                    case "angle" when number >= 0 && number < 90: JoinAngle = number; break;
                     case "clearance" when Loop: explicitClearance = true; Clearance = Math.Max(MinClearance, number); break;
                     case "radius" when Loop: SetRadius(number); return;
                     case "approachA" when Loop: SetApproach(true, number); return;
                     case "approachB" when Loop: SetApproach(false, number); return;
-                    case "spiral" when Loop: Spiral = DesignValue.Whole(number, 10, 125); break;
-                    case "transition": Transition = DesignValue.Whole(number, 10, 45); break;
                     case "a" when A != null: LaneA = DesignValue.Whole(number, 1, A.Count); break;
                     case "b" when B != null: LaneB = DesignValue.Whole(number, 1, B.Count); break;
                     case "bend": Bend = number; break;
@@ -423,8 +454,6 @@ namespace Noodle.Mod
                 }
             }
             else if (command == "angleAuto") JoinAngle = null;
-            else if (command == "angle+" || command == "angle-")
-                JoinAngle = Math.Min(89.5, Math.Max(0, DesignValue.Step(Angle, command == "angle+", .5)));
             else if (command == "alignA" && A?.Transition != null) AlignA = !AlignA;
             else if (command == "alignB" && B?.Transition != null) AlignB = !AlignB;
             else if (command == "straight" || command == "curve" || command == "loop")
@@ -463,10 +492,6 @@ namespace Noodle.Mod
             }
             else if (Loop && (command == "slide" || command == "fixed")) Slide = command == "slide";
             else if (command == "g2" || command == "g3") Eased = command == "g3";
-            else if (Loop && (command == "spiral-" || command == "spiral+"))
-                Spiral = Math.Max(10, Math.Min(125, Spiral + (command == "spiral+" ? 5 : -5)));
-            else if (!Loop && (command == "transition-" || command == "transition+"))
-                Transition = Math.Max(10, Math.Min(45, Transition + (command == "transition+" ? 1 : -1)));
             else if (Loop && (command == "radius-" || command == "radius+" ||
                               command == "radius-5" || command == "radius+5"))
             {
@@ -510,7 +535,7 @@ namespace Noodle.Mod
         {
             if (!keepContacts && (!CentreMoved || !Loop || B == null || !(UseStockForkA || UseStockForkB) || JoinAngle.HasValue))
                 branchRetries = 0;
-            if (!keepContacts) { HoldingPicks = false; pendingLoop = null; }
+            if (!keepContacts) { HoldingPicks = false; pendingLoop = null; supportRetries = 0; }
             ++Revision;
             Path = null;
             Error = "";
@@ -573,13 +598,9 @@ namespace Noodle.Mod
             // A crossover has no unique radius. Size the arc in proportion
             // to the picked span, allowing for both outside road edges.
             // The result is a starting value, never a limit on manual input.
-            if (AutoRadius && !CentreMoved) Radius = LoopSolver.SuggestRadius(distance, 2 * halfWidth);
+            if (AutoRadius && !CentreMoved && supportRetries == 0)
+                Radius = LoopSolver.SuggestRadius(distance, 2 * halfWidth);
             Radius = Math.Max(MinimumRadius, Radius);
-            if (Clearance < MinClearance)
-            {
-                Error = $"Set clearance to at least {DeckHeight:0.##} m or enable Anarchy.";
-                return;
-            }
             // Changing the height or swapping decks must not swing the
             // crossing sideways while Auto is selected. The solver checks
             // the actual contacts, width, turn and spirals before reuse.

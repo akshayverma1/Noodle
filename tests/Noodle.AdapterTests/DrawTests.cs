@@ -173,6 +173,20 @@ namespace Noodle.AdapterTests
                 "Turning off intersections detaches the branch without moving it");
             s.Edit("intersections-on");
             s.Clear();
+            var deck = new DrawSession();
+            deck.Edit("set-height:12.5");
+            deck.Add(P(0, -80));
+            deck.Add(new DrawPoint(new float3(0, 114.5f, 10), street, station: .25f));
+            deck.Edit("intersections-off", _ => 102);
+            deck.Solve((x, z) => 102);
+            Program.Check(!deck.Last.Attached && Near(deck.Last.Offset, 12.5) &&
+                Near(deck.Path.At(45).Z, 114.5) && Near(deck.Path.At(90).Z, 114.5),
+                "Disabling intersections on a bridge keeps the whole approach at deck height");
+            deck.Clear();
+            deck.Defaults(keepIntersections: true);
+            Program.Check(!deck.Intersections, "Switching tools keeps the player's Draw intersection choice");
+            deck.Defaults();
+            Program.Check(deck.Intersections, "Resetting Draw restores intersection creation");
             street.Axis = NetUtils.StraightCurve(new float3(-100, 97, 10), new float3(0, 102, 10));
             var extension = new DrawPoint(street.Axis.d, street, true);
             s.Add(extension);

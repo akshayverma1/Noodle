@@ -12,6 +12,17 @@ namespace Noodle.Mod
 {
     public sealed partial class ConnectTool
     {
+        internal void TestBackDuringDraw(float3 position)
+        {
+            PlaceDrawPoint(new DrawPoint(position));
+            if (Draft.Count != 1) throw new Exception("Expected the first Draw point");
+            drawGrip = 0;
+            lastPointTime = UnityEngine.Time.realtimeSinceStartup;
+            Command("back");
+            if (Draft.Count != 0 || Dragging || lastPointTime >= 0 || cancelRequested || ToolbarOnly)
+                throw new Exception("Back must release the point, clear double-click timing and stay in Draw");
+        }
+
         internal Action<float> TestContactDrag(bool first)
         {
             CollectHandles();
@@ -47,6 +58,11 @@ namespace Noodle.Mod
                 if (tool.Pending?.Drawing != null)
                     foreach (var join in tool.Pending.Drawing.Junctions) Mod.Log.Info("Junction " + join.Trace);
                 TracePreview();
+                if (tool.TestPlan != null)
+                {
+                    tool.TestPlan = null;
+                    tool.Command("reset");
+                }
                 if (testKeys?.added == true) InputSystem.RemoveDevice(testKeys);
                 if (testPointer?.added == true) InputSystem.RemoveDevice(testPointer);
             }
@@ -55,6 +71,36 @@ namespace Noodle.Mod
         }
 
         private float3 EditorRow(int index, int row) => origin + new float3(-195 + index * 68, 0, 637 + row * 90);
+
+        private void QueueToolbarChecks()
+        {
+            // Feed the same Back command as the map's right mouse button.
+            // The hidden test window can be out of focus.
+            foreach (var mode in new[] { "move", "draw", "connect", "split", "divide", "merge", "slope", "smooth", "parallel" })
+                editorChecks.Enqueue(("Empty right-click returns " + mode + " to the toolbar", 11, step =>
+                {
+                    if (step == 0)
+                    {
+                        tool.Command(mode);
+                        tool.Command("reset");
+                    }
+                    if (step == 1 && mode == "draw") tool.TestBackDuringDraw(EditorRow(0, 0));
+                    if (step == 3)
+                    {
+                        if (!tool.Active || tool.ToolbarOnly || tool.Design.Pick != null || tool.Session.A != null ||
+                            tool.Draft.Count != 0) throw new Exception("Expected an empty tool");
+                        tool.Command("back");
+                    }
+                    if (step == 8)
+                    {
+                        if (tool.Active || !tool.ToolbarOnly || tool.Pending != null)
+                            throw new Exception("Expected just the toolbar");
+                        tool.Command(mode);
+                    }
+                    if (step == 11 && (!tool.Active || tool.ToolbarOnly))
+                        throw new Exception("Could not reopen the tool");
+                }));
+        }
 
         private void StartEditorChecks()
         {
@@ -149,8 +195,8 @@ namespace Noodle.Mod
                         !loopEdit.Seed.Start.HasValue && !loopEdit.Seed.End.HasValue &&
                         math.distance(loopEdit.Target.Positions[0], loopEdit.Source.Positions[0]) < 2 &&
                         math.distance(loopEdit.Target.Positions[loopEdit.Pivot], loopEdit.Source.Positions[loopEdit.Pivot]) > 4 &&
-                        math.isfinite(tool.Pending.Separation), "Elastic did not deform the open loop or lost clearance");
-                    Mod.Log.Info("Elastic loop deck gap " + tool.Pending.Separation);
+                        math.isfinite(SelfGap(tool.Pending)), "Elastic did not deform the open loop or lost clearance");
+                    Mod.Log.Info("Elastic loop deck gap " + SelfGap(tool.Pending));
                     tool.ReleaseMove(true, true);
                 }
                 if (step == 59)
@@ -167,10 +213,7 @@ namespace Noodle.Mod
                 }
             }));
 
-            void Anarchy(bool enabled)
-            {
-                if (Has("Anarchy") && tool.Anarchy.Enabled != enabled) tool.Command("anarchy");
-            }
+            void Anarchy(bool enabled) => SetTestAnarchy(enabled);
 
             foreach (string shape in new[] { "straight", "curve" })
             {
@@ -285,6 +328,35 @@ namespace Noodle.Mod
                 }
             }));
 
+            editorChecks.Enqueue(("Retain the rest of a drawing and Move selection after a road changes", 6, step =>
+            {
+                if (step == 0)
+                {
+                    tool.Command("move");
+                    tool.Command("reset");
+                    var stale = NodeAt(Row(2, 0), WorkMode.Move);
+                    d.SelectNodes(new[] { stale, NodeAt(Row(1, 0), WorkMode.Move), NodeAt(Row(3, 0), WorkMode.Move) });
+                    // Invalidate only the saved snapshot. Do not mutate the road.
+                    stale.First.Type = Entity.Null;
+                    var draft = new DrawSession();
+                    var loose = Row(2, 0);
+                    var snapped = stale.First.Axis.d;
+                    Need(draft.Add(new DrawPoint(snapped, stale.First, true)) &&
+                        draft.Add(new DrawPoint(loose + new float3(0, 0, 120))), "Recovery drawing");
+                    draft.ReleaseChangedEnds(EntityManager, p => p.y - 12.5f);
+                    Need(draft.Count == 2 && draft.First.LostSnap && !draft.First.Attached && !draft.Last.LostSnap &&
+                        math.distance(draft.First.At.xz, snapped.xz) < .01f &&
+                        Math.Abs(draft.First.Elevation - snapped.y) < .01, "Lost point or height after detach");
+                }
+                if (step == 6)
+                {
+                    Need(d.Selection.Length == 2 && d.Pick == d.Selection[0] && d.SelectionCurrent(EntityManager),
+                        "A stale member cleared valid nodes");
+                    tool.Command("reset");
+                }
+            }));
+            QueueToolbarChecks();
+            QueueRampRetry(Anarchy);
             QueueHoverChecks(Connect);
             QueueSelectionChecks(Connect, Anarchy);
             editorChecks.Enqueue(("Snap to ordinary nodes and drag A and B both ways", 15, step =>
@@ -387,34 +459,97 @@ namespace Noodle.Mod
             }
 
             QueueSlopeChecks(Anarchy);
-            editorChecks.Enqueue(("Draw validates a low overpass before the first Build press", 33, step =>
+            var south = P(-375, -684);
+            var north = P(-375, -396);
+            HighwaySection lower = null;
+            RoadPlan slope = null;
+            bool built = false;
+            editorChecks.Enqueue(("Draw overlapping streets, then separate the levels with Slope", 79, step =>
             {
                 if (step == 0)
                 {
                     DrawStreet();
                     Anarchy(true);
                     tool.Command("intersections-off");
-                    tool.Command("set-height:3");
-                    tool.PlaceDrawPoint(new DrawPoint(P(-375, -610)));
-                    tool.PlaceDrawPoint(new DrawPoint(P(-375, -470)));
+                    lower = HighwaySection.Read(EntityManager, GradeEdge(P(-460, -540), true));
+                    tool.PlaceDrawPoint(new DrawPoint(south));
+                    tool.PlaceDrawPoint(new DrawPoint(P(-375, -576)));
+                    tool.PlaceDrawPoint(new DrawPoint(P(-375, -504)));
+                    tool.PlaceDrawPoint(new DrawPoint(north));
                 }
                 if (step == 15)
                 {
-                    Need(!tool.Draft.Review && (!tool.CanBuild || tool.NeedsReview), "Unreviewed green crossing");
-                    if (tool.Anarchy.Enabled)
+                    Need(!tool.Draft.Review && tool.Pending?.Drawing?.Junctions.Count == 0 && !tool.NeedsReview,
+                        "The independent streets were joined or required review");
+                    Need(tool.CanBuild == tool.NativeAllowed, "Noodle overrode the game's collision result");
+                    Mod.Log.Info($"Overlap at grade, game {tool.NativeAllowed}, Anarchy {tool.Anarchy.Enabled}, {tool.BuildStatus}");
+                    if (tool.Anarchy.Enabled) Need(tool.CanBuild, "The overlapping streets were blocked");
+                    built = tool.CanBuild;
+                    if (built) tool.Command("buildDraw");
+                    else tool.Command("reset");
+                }
+                if (!built) return;
+                if (step == 35)
+                {
+                    Need(tool.Draft.Count == 0 && lower.Current(EntityManager), "Build needed a second click or changed the lower street");
+                    tool.Command("slope");
+                    tool.Command("reset");
+                    tool.Command("defaults");
+                    void Pick(float3 at, bool start)
                     {
-                        Need(tool.CanBuild && tool.NeedsReview && tool.Pending.Drawing.Junctions.Count == 0,
-                            "Missing low crossing warning");
-                        tool.Command("buildDraw");
+                        var edge = EntityManager.GetComponentData<Edge>(GradeEdge(at, start));
+                        var node = start ? edge.m_Start : edge.m_End;
+                        Need(HighwayPick.TryPick(EntityManager, node, at, WorkMode.Slope, left,
+                            out var pick, out var why), "Cannot pick the overlapping street. " + why);
+                        tool.PickNetwork(pick);
+                    }
+                    Pick(south, true);
+                    Pick(north, false);
+                }
+                if (step == 43)
+                {
+                    Need(d.Slope != null && d.Chain.Count > 1, "The new road is missing its profile");
+                    tool.Command("slope-crest");
+                    tool.Command("set-rise:12.5");
+                    if (d.Chain?.Count >= 3)
+                    {
+                        tool.Command("nodes-slide");
+                        tool.Command("set-peak:113");
+                        tool.Command("set-deck:62");
                     }
                 }
-                if (step == 33)
+                if (step == 55)
                 {
-                    if (tool.Anarchy.Enabled)
-                        Need(tool.Draft.Count == 0, "Yellow Build needed a second click");
-                    else Need(!tool.CanBuild, "Blocked crossing unexpectedly enabled");
+                    slope = tool.Pending;
+                    Need(tool.CanBuild && !tool.NeedsReview && slope != null && GapBetween(slope, lower.Axis) > 8,
+                        $"Could not raise the overlapping street. {tool.RoutingNote} Rise {d.Rise:F2} m, gap {(slope == null ? 0 : GapBetween(slope, lower.Axis)):F2} m");
+                    Apply("Lift the new road over the untouched street");
+                }
+                if (step == 79)
+                {
+                    var a = GradeEdge(south, true);
+                    var b = GradeEdge(north, false);
+                    Need(lower.Current(EntityManager), "The original street changed");
+                    Need(a != b && PathProbe.Check(World, a, b, out _, both: true) &&
+                         PathProbe.Check(World, b, a, out _, both: true), "Raised street is disconnected");
+                    Need(HighwaySection.Degree(EntityManager, lower.Ends.m_Start) == 1 &&
+                         HighwaySection.Degree(EntityManager, lower.Ends.m_End) == 1,
+                        "The crossing created a connection to the lower road");
+                    double gap = double.PositiveInfinity;
+                    foreach (var id in slope.Originals)
+                    {
+                        var ends = EntityManager.GetComponentData<Edge>(id);
+                        Need(HighwaySection.Degree(EntityManager, ends.m_Start) == (id == a ? 1 : 2) &&
+                            HighwaySection.Degree(EntityManager, ends.m_End) == (id == b ? 1 : 2),
+                            "The elevated road acquired an unrequested junction");
+                        var curve = EntityManager.GetComponentData<Curve>(id).m_Bezier;
+                        gap = Math.Min(gap, ElevationProfile.Centreline(curve).Separation(ElevationProfile.Centreline(lower.Axis)));
+                    }
+                    Need(Math.Abs(gap - 12.5) < .06, "Built separation " + gap);
+                    Mod.Log.Info($"PASS one-click overlap, raise later {gap:F2} m, two-way traffic, lower road unchanged and separate");
                 }
             }));
+            QueueElevatedChecks(Anarchy);
         }
     }
 }

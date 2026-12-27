@@ -1,0 +1,424 @@
+// Stock road decks on the disposable interaction map. Exercise the real
+// preview and Apply pipeline, then inspect the resulting network and lanes.
+using System;
+using System.Collections.Generic;
+using Colossal.Mathematics;
+using Game.Net;
+using Game.Prefabs;
+using Game.Simulation;
+using Game.Tools;
+using Unity.Entities;
+using Unity.Mathematics;
+
+namespace Noodle.Mod
+{
+    public sealed partial class MapSmokeTest
+    {
+        private void QueueElevatedChecks(Action<bool> anarchy)
+        {
+            var em = EntityManager;
+            const float height = 12.5f;
+            float3 P(float x, float z, float h = height) => origin + new float3(x, h, z);
+            var street = PracticeStreet(1, 1);
+            var highway = tool.Highways.Stock(2);
+            var north = new float3(0, 0, 64);
+            var east = new float3(64, 0, 0);
+            var hosts = new[] { P(-682, -231), P(-682, 126), P(-682, -62) };
+            var ground = P(-714, -215, 0);
+            var divide = P(674, -156);
+            var west = P(-145, 128);
+            var tunnel = P(-145, 128, -17.5f);
+            // Leave space for the stock bridge supports and for a full
+            // lane transition on each through road, away from the Draw sites.
+            var approach = P(-470, 433);
+            var receive = P(-269, 493);
+            var span = new float3(148, 0, 0);
+            var bend = new Bezier4x3(P(-569, 330, 11), P(-569, 351, 11.5f), P(-566, 372, 12), P(-560, 393));
+            var shortA = P(-340, 190);
+            var shortB = P(-235, 230);
+            var design = tool.Design;
+            void Need(bool ok, string why)
+            {
+                if (!ok) throw new Exception(why + ". " + tool.BuildStatus);
+            }
+            void Mode(string name, bool enabled)
+            {
+                tool.Command(name);
+                tool.Command("reset");
+                tool.Command("defaults");
+                anarchy(enabled);
+                Need(tool.Anarchy.Enabled == (enabled && Has("Anarchy")), "Unexpected Anarchy setting");
+            }
+            void Deck(Entity id)
+            {
+                var c = em.GetComponentData<Curve>(id).m_Bezier;
+                Need(PreviewGeometry.OpenBridge(em, id) &&
+                    math.cmax(math.abs(c.y.abcd - (origin.y + height))) < .035f,
+                    $"Wrong bridge height or solid fill on {id} at {c.a}, {c.d}");
+            }
+            void Route(Entity a, Entity b, bool both = false)
+            {
+                Need(PathProbe.Check(World, a, b, out var report, both: both), "No lane path " + report);
+            }
+            void Seed()
+            {
+                var data = World.GetExistingSystemManaged<TerrainSystem>().GetHeightData(true);
+                var types = new List<Entity>();
+                var courses = new List<NetCourse>();
+                void Line(float3 a, float3 b, HighwayCatalog.Entry type)
+                {
+                    var course = RoadPlan.Course(NetUtils.StraightCurve(a, b), Entity.Null, Entity.Null, 0, 1);
+                    ElevationProfile.SetOffsets(ref data, ref course, em.GetComponentData<NetGeometryData>(type.Prefab).m_ElevationLimit);
+                    courses.Add(course);
+                    types.Add(type.Prefab);
+                }
+                foreach (var a in hosts) Line(a, a + north, highway);
+                Line(hosts[2] + north, hosts[2] + north * 2, highway);
+                Line(ground, ground + east, highway);
+                Line(divide, divide + north, street);
+                Line(west, west + east, street);
+                Line(tunnel, tunnel + east, street);
+                Line(approach, approach + span, tool.Highways.Stock(3));
+                Line(receive, receive + span, tool.Highways.Stock(3));
+                var one = tool.Highways.Stock(1);
+                Line(shortA - east, shortA, one);
+                Line(shortB, shortB + east, one);
+                var rising = RoadPlan.Course(bend, Entity.Null, Entity.Null, 0, 1);
+                ElevationProfile.SetOffsets(ref data, ref rising, em.GetComponentData<NetGeometryData>(highway.Prefab).m_ElevationLimit);
+                courses.Add(rising);
+                types.Add(highway.Prefab);
+                tool.TestPlan = new RoadPlan(types[0], courses.ToArray(), types: types.ToArray());
+            }
+            HighwaySection lower = null;
+            editorChecks.Enqueue(("Stock bridge spans over a separate highway", 34, step =>
+            {
+                if (step == 0) Mode("connect", false);
+                if (step == 3) Seed();
+                if (step == 16) Apply("Elevated fixture");
+                if (step != 34) return;
+                lower = HighwaySection.Read(em, GradeEdge(ground, true));
+                Need(lower != null, "Missing highway below");
+                foreach (var start in hosts)
+                {
+                    var id = GradeEdge(start, true);
+                    var c = em.GetComponentData<Curve>(id).m_Bezier;
+                    var h = em.HasComponent<Elevation>(id) ? em.GetComponentData<Elevation>(id).m_Elevation : default;
+                    Mod.Log.Info($"Deck {c.a} to {c.d}, elevation {h}");
+                    Deck(id);
+                    Need(math.all(h > 0), "Expected a genuine elevated section");
+                }
+            }));
+
+            for (int k = 0; k < hosts.Length; k++)
+            {
+                int index = k;
+                bool join = index == 2;
+                var start = hosts[k];
+                RoadPlan fork = null;
+                int branch = 0;
+                editorChecks.Enqueue((join ? "Widen at an existing elevated node" :
+                    "Split an elevated span for an off-ramp, Anarchy " + (index == 1 && Has("Anarchy") ? "on" : "off"), 35, step =>
+                {
+                    if (step == 0)
+                    {
+                        Mode("split", index != 0);
+                        var host = GradeEdge(start, true);
+                        var target = join ? em.GetComponentData<Edge>(host).m_End : host;
+                        var hit = start + north * (join ? 1 : .5f);
+                        Need(HighwayPick.TryPick(em, target, hit, WorkMode.Split, left, out var pick, out var issue), issue);
+                        Need(join ? pick.Second != null : pick.Interior, "Wrong bridge pick");
+                        tool.PickNetwork(pick);
+                        tool.Command(join ? "ramp-add" : "ramp-auto");
+                        tool.Command("right");
+                        tool.Command("set-run:40");
+                    }
+                    if (step == 16)
+                    {
+                        fork = tool.Pending;
+                        branch = design.SecondPart;
+                        Need(design.LaneAction == (join ? 1 : -1), "Bridge changed the lane option");
+                        Apply("Elevated ramp " + index);
+                    }
+                    if (step != 35) return;
+                    var a = GradeEdge(fork.Courses[0].m_Curve.a, true);
+                    var b = GradeEdge(fork.Courses[branch - 1].m_Curve.d, false);
+                    var side = GradeEdge(fork.Courses[fork.Courses.Length - 1].m_Curve.d, false);
+                    Deck(a); Deck(b); Deck(side);
+                    Need(HighwaySection.Read(em, a).Forward == (join ? 3 : 2) &&
+                         HighwaySection.Read(em, b).Forward == (join ? 2 : 1), "Incorrect lane counts");
+                    Route(a, b); Route(a, side);
+                    Need(lower != null && lower.Current(em), "The highway below the bridge changed");
+                }));
+            }
+
+            RoadPlan entry = null;
+            int rampStart = -1;
+            editorChecks.Enqueue(("On-ramp on a curved, rising bridge keeps the through profile", 35, step =>
+            {
+                if (step == 0)
+                {
+                    Mode("split", true);
+                    var host = GradeEdge(bend.a, true);
+                    Need(HighwayPick.TryPick(em, host, MathUtils.Position(bend, .5f), WorkMode.Split, left,
+                        out var pick, out var issue, entry: true), issue);
+                    tool.PickNetwork(pick);
+                    tool.Command("ramp-keep");
+                    tool.Command("set-run:40");
+                }
+                if (step == 16)
+                {
+                    entry = tool.Pending;
+                    rampStart = design.SecondPart;
+                    Need(design.Entry && design.LaneAction == 0 && design.Pick.Interior, "Lost the on-ramp");
+                    Apply("On-ramp on a curved rising deck");
+                }
+                if (step != 35) return;
+                var a = GradeEdge(bend.a, true);
+                var b = GradeEdge(bend.d, false);
+                var side = GradeEdge(entry.Courses[rampStart].m_Curve.a, true);
+                var u = em.GetComponentData<Curve>(a).m_Bezier;
+                var v = em.GetComponentData<Curve>(b).m_Bezier;
+                MathUtils.Distance(bend.xz, u.d.xz, out var cut);
+                Need(JoinPoint.Same(u, MathUtils.Cut(bend, new float2(0, cut))) &&
+                    JoinPoint.Same(v, MathUtils.Cut(bend, new float2(cut, 1))) &&
+                    PreviewGeometry.OpenBridge(em, a) && PreviewGeometry.OpenBridge(em, b),
+                    "The main road changed shape or lost its bridge");
+                Route(a, b); Route(side, b);
+            }));
+
+            editorChecks.Enqueue(("An elevated loop can slide along both open approaches", 41, step =>
+            {
+                if (step == 0)
+                {
+                    Mode("connect", true);
+                    tool.Command("loop");
+                    tool.Command("slide");
+                    tool.Command("road-" + tool.Highways.Stock(1).Index);
+                    Need(HighwayLanes.TryPick(em, GradeEdge(shortA, false), shortA, out var a, out var errA), errA);
+                    Need(HighwayLanes.TryPick(em, GradeEdge(shortB, true), shortB, out var b, out var errB), errB);
+                    tool.Session.Pick(a);
+                    tool.Session.Pick(b);
+                }
+                if (step == 22)
+                {
+                    Mod.Log.Info($"Elevated loop shifts {tool.Session.ShiftA:F2} m and {tool.Session.ShiftB:F2} m");
+                    Need(tool.Session.ShiftA > 1 && tool.Session.ShiftB > 1, "Approaches did not slide");
+                    Apply("Slide elevated loop approaches");
+                }
+                if (step != 41) return;
+                var a0 = GradeEdge(shortA - east, true);
+                var b0 = GradeEdge(shortB + east, false);
+                Deck(a0); Deck(b0);
+                Route(a0, b0);
+            }));
+
+            RoadPlan divided = null;
+            editorChecks.Enqueue(("Divide an elevated street in both directions", 35, step =>
+            {
+                if (step == 0)
+                {
+                    Mode("divide", false);
+                    var road = GradeEdge(divide, true);
+                    Deck(road);
+                    Need(HighwayPick.TryPick(em, road, divide + north, WorkMode.Divide, left, out var pick, out var issue), issue);
+                    tool.PickNetwork(pick);
+                }
+                if (step == 16)
+                {
+                    divided = tool.Pending;
+                    Apply("Divide elevated street");
+                }
+                if (step != 35) return;
+                var parent = GradeEdge(divide, true);
+                var outgoing = GradeEdge(divided.Courses[0].m_Curve.a, true);
+                var incoming = GradeEdge(divided.Courses[divided.Courses.Length - 1].m_Curve.d, false);
+                Deck(parent); Deck(outgoing); Deck(incoming);
+                Route(parent, outgoing, true); Route(incoming, parent, true);
+            }));
+
+            editorChecks.Enqueue(("Balanced connector between two bridge decks", 45, step =>
+            {
+                if (step == 0)
+                {
+                    Mode("connect", true);
+                    tool.Command("curve");
+                    tool.Command("road-" + tool.Highways.Stock(1).Index);
+                    void Pick(float3 p, bool first)
+                    {
+                        // The game can subdivide a long deck. Pick inside the
+                        // built section so the test actually balances the lanes.
+                        var id = GradeEdge(p, true);
+                        var curve = em.GetComponentData<Curve>(id).m_Bezier;
+                        var hit = MathUtils.Position(curve, .5f) + new float3(0, 0, first ? 6 : -6);
+                        Need(HighwayLanes.TryPick(em, id, hit, out var lanes, out var issue, first, left), issue);
+                        tool.Session.Pick(lanes);
+                        tool.Command(first ? "set-a:1" : "set-b:3");
+                    }
+                    Pick(approach, true);
+                    Pick(receive, false);
+                }
+                if (step == 23)
+                {
+                    Need(tool.Session.ChangeA == -1 && tool.Session.ChangeB == 1, "Auto dropped the lane changes on the decks");
+                    Apply("Balance elevated highway lanes");
+                }
+                if (step != 45) return;
+                var a = GradeEdge(approach, true);
+                var b = GradeEdge(receive, true);
+                var endA = em.GetComponentData<Edge>(a).m_End;
+                var endB = em.GetComponentData<Edge>(b).m_End;
+                Entity Through(Entity node, int count)
+                {
+                    foreach (var link in em.GetBuffer<ConnectedEdge>(node, true))
+                    {
+                        var section = HighwaySection.Read(em, link.m_Edge);
+                        if (section?.Forward == count && section.Ends.m_Start == node) return section.Id;
+                    }
+                    throw new Exception("Missing through road with " + count + " lanes");
+                }
+                var afterA = Through(endA, 2);
+                var afterB = Through(endB, 4);
+                Deck(a); Deck(b); Deck(afterA); Deck(afterB);
+                Route(a, afterA); Route(b, afterB); Route(a, afterB);
+            }));
+
+            editorChecks.Enqueue(("Draw joins a deck at its height and passes underneath at ground level", 88, step =>
+            {
+                var centre = west + east * .5f;
+                var basePoint = centre - new float3(0, height, 0);
+                if (step == 0)
+                {
+                    Mode("draw", false);
+                    tool.Command("set-drawRoad:" + street.Index);
+                    tool.Command("intersections-on");
+                    var host = GradeEdge(west, true);
+                    Deck(host);
+                    Need(tool.TryDrawJunction(host, centre, out _), "Could not start on the deck");
+                    tool.PlaceDrawPoint(new DrawPoint(basePoint - north));
+                    Need(!tool.TryDrawJunction(host, centre, out _), "Ground route snapped up to a bridge");
+                    tool.PlaceDrawPoint(new DrawPoint(basePoint + north));
+                }
+                if (step == 13)
+                {
+                    Need(tool.CanBuild && tool.Pending.Drawing.Junctions.Count == 0, "Ground route cut the bridge");
+                    tool.Command("reset");
+                    tool.Command("set-height:12.5");
+                    var host = GradeEdge(west, true);
+                    Need(tool.TryDrawJunction(host, centre, out var pick) &&
+                         tool.TryDrawJunction(host, basePoint, out _), "Elevated T did not snap at deck level");
+                    tool.PlaceDrawPoint(new DrawPoint(basePoint - north));
+                    tool.PlaceDrawPoint(pick);
+                }
+                if (step == 27)
+                {
+                    Need(tool.CanBuild && tool.Pending.Drawing.Junctions.Count == 1, "Elevated T-junction did not preview");
+                    tool.Command("intersections-off");
+                    Need(!tool.Draft.Last.Attached && !tool.TryDrawJunction(GradeEdge(west, true), centre, out _),
+                        "Disabling intersections kept a T-junction");
+                }
+                if (step == 40)
+                {
+                    var path = tool.Draft.Path;
+                    Need(path != null && Math.Abs(path.At(path.Length / 2).Z - centre.y) < .05,
+                        "Detaching the elevated end lowered the approach");
+                    tool.Command("move");
+                    tool.Command("draw");
+                    Need(!tool.Draft.Intersections, "Switching tools restored intersections");
+                    anarchy(true);
+                    tool.Command("set-height:12.5");
+                    tool.PlaceDrawPoint(new DrawPoint(basePoint - north));
+                    tool.PlaceDrawPoint(new DrawPoint(basePoint + north));
+                }
+                if (step == 54)
+                {
+                    Need(tool.Draft.Count == 2 && (tool.Pending == null ? !tool.CanBuild : tool.Pending.Drawing.Junctions.Count == 0),
+                        "The unchecked option still added a crossing");
+                    tool.Command("intersections-on");
+                    anarchy(false);
+                }
+                if (step == 69)
+                {
+                    Need(tool.Pending?.Drawing?.Junctions.Count == 1, "No elevated intersection");
+                    Apply("Four-way elevated intersection");
+                }
+                if (step != 88) return;
+                var a = GradeEdge(west, true);
+                var b = GradeEdge(west + east, false);
+                Deck(a); Deck(b);
+                var node = em.GetComponentData<Edge>(a).m_End;
+                Need(HighwaySection.Degree(em, node) == 4, "Missing deck junction");
+                Route(a, b, true); Route(b, a, true);
+                foreach (var linked in em.GetBuffer<ConnectedEdge>(node, true))
+                    if (linked.m_Edge != a && linked.m_Edge != b)
+                    {
+                        Deck(linked.m_Edge);
+                        Route(linked.m_Edge, a, true); Route(a, linked.m_Edge, true);
+                    }
+            }));
+
+            editorChecks.Enqueue(("Draw over a tunnel, then build T and four-way junctions at tunnel depth", 79, step =>
+            {
+                var centre = tunnel + east * .5f;
+                var groundPoint = centre + new float3(0, 17.5f, 0);
+                var host = step <= 29 ? GradeEdge(tunnel, true) : Entity.Null;
+                if (step == 0)
+                {
+                    Mode("draw", false);
+                    tool.Command("set-drawRoad:" + street.Index);
+                    tool.Command("intersections-on");
+                    Need(PreviewGeometry.Tunnel(em, host), "The test street is not a tunnel");
+                    tool.PlaceDrawPoint(new DrawPoint(groundPoint - north));
+                    tool.PlaceDrawPoint(new DrawPoint(groundPoint + north));
+                }
+                if (step == 13)
+                {
+                    Need(tool.Pending?.Drawing.Junctions.Count == 0, "A different level cut the tunnel");
+                    tool.Command("reset");
+                    tool.Command("set-height:-17.5");
+                    Need(tool.Underground, "Missing underground view");
+                    if (tool.Snap) tool.Command("snap");
+                    Need(tool.TryDrawJunction(host, centre, out var pick) && pick.Junction,
+                        "The tunnel did not snap with intersection creation enabled and end snapping off");
+                    tool.PlaceDrawPoint(new DrawPoint(groundPoint - north));
+                    tool.PlaceDrawPoint(pick);
+                }
+                if (step == 29)
+                {
+                    Need(tool.CanBuild && !tool.NeedsReview && tool.Pending.Drawing.Junctions.Count == 1, "Tunnel T preview");
+                    tool.Command("intersections-off");
+                    Need(!tool.Draft.Last.Attached && !tool.TryDrawJunction(host, centre, out _), "Disabled tunnel T still snapped");
+                    tool.Command("reset");
+                    tool.Command("set-height:-17.5");
+                    tool.PlaceDrawPoint(new DrawPoint(groundPoint - north));
+                    tool.PlaceDrawPoint(new DrawPoint(groundPoint + north));
+                }
+                if (step == 43)
+                {
+                    Need(tool.Pending?.Drawing?.Junctions.Count == 0, "Disabled tunnel crossing created a junction");
+                    tool.Command("intersections-on");
+                }
+                if (step == 59)
+                {
+                    Need(tool.CanBuild && tool.Pending.Drawing.Junctions.Count == 1, "Underground intersection was rejected");
+                    tool.Command("buildDraw");
+                }
+                if (step != 79) return;
+                var a = GradeEdge(tunnel, true);
+                var b = GradeEdge(tunnel + east, false);
+                var node = em.GetComponentData<Edge>(a).m_End;
+                Need(HighwaySection.Degree(em, node) == 4 && tool.Draft.Count == 0, "No four-way tunnel junction");
+                Route(a, b, true);
+                Route(b, a, true);
+                foreach (var link in em.GetBuffer<ConnectedEdge>(node, true))
+                {
+                    Need(PreviewGeometry.Tunnel(em, link.m_Edge), "A branch surfaced at the junction");
+                    if (link.m_Edge == a || link.m_Edge == b) continue;
+                    Route(a, link.m_Edge, true);
+                    Route(link.m_Edge, a, true);
+                }
+                if (!tool.Snap) tool.Command("snap");
+                Mod.Log.Info("PASS at-depth T preview and two-way four-arm tunnel routing, separate surface and deck");
+            }));
+        }
+    }
+}

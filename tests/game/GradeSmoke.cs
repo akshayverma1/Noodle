@@ -154,7 +154,7 @@ namespace Noodle.Mod
             {
                 if (Array.TrueForAll(grades, t => !t.Failed)) Mod.Log.Info("PASS Slope, railway and tunnel suite");
                 if (tool.Underground) tool.Command("underground");
-                if (Has("Anarchy") && !tool.Anarchy.Enabled) tool.Command("anarchy");
+                SetTestAnarchy(true);
                 tool.TestPlan = null;
                 tool.Command("reset");
                 tool.Command("cancel");
@@ -170,7 +170,7 @@ namespace Noodle.Mod
                 {
                     quitAt = UnityEngine.Time.realtimeSinceStartup + 180;
                     if (!tool.Active) { tool.Command("open"); tool.Command("connect"); }
-                    if (Has("Anarchy") && !tool.Anarchy.Enabled) tool.Command("anarchy");
+                    SetTestAnarchy(true);
                     if (tool.Underground) tool.Command("underground");
                     tool.TestLimits = false;
                     tool.Command("connect");
@@ -210,7 +210,7 @@ namespace Noodle.Mod
                         tool.Command("set-peak:288");
                         tool.Command("set-deck:96");
                         tool.Command(test.Tunnel ? "set-rise:-17.5" : "set-rise:8.5");
-                        if (!test.Tunnel && Has("Anarchy") && tool.Anarchy.Enabled) tool.Command("anarchy");
+                        if (!test.Tunnel) SetTestAnarchy(false);
                     }
                     else if (test.Rail)
                     {
@@ -225,9 +225,10 @@ namespace Noodle.Mod
                 {
                     if (index == 1)
                     {
-                        if (tool.CanBuild || !tool.BuildStatus.Contains("8.75")) throw new Exception("8.5 m train clearance not rejected " + tool.BuildStatus);
-                        Mod.Log.Info("PASS insufficient rail clearance blocked " + tool.BuildStatus);
-                        if (Has("Anarchy") && !tool.Anarchy.Enabled) tool.Command("anarchy");
+                        if (tool.Anarchy.Enabled || tool.Pending == null || tool.NeedsReview || tool.CanBuild != tool.NativeAllowed)
+                            throw new Exception("The 8.5 m crossing disagreed with Cities II. " + tool.BuildStatus);
+                        Mod.Log.Info($"PASS 8.5 m rail crossing with Anarchy off, game {tool.NativeAllowed}, {tool.BuildStatus}");
+                        SetTestAnarchy(true);
                     }
                     if (index == 3)
                     {
@@ -261,9 +262,9 @@ namespace Noodle.Mod
                 }
                 if (step == 78 && index == 1)
                 {
-                    if (Has("Anarchy") && (!tool.CanBuild || !tool.RoutingNote.Contains("8.75")))
-                        Mod.Log.Warn("Low rail preview " + tool.BuildStatus + " " + tool.RoutingNote);
-                    else if (tool.CanBuild) Mod.Log.Info("PASS low rail warning " + tool.RoutingNote);
+                    if (tool.Pending == null || tool.NeedsReview || tool.CanBuild != tool.NativeAllowed)
+                        throw new Exception("Noodle overrode native rail clearance. " + tool.BuildStatus + " " + tool.RoutingNote);
+                    Mod.Log.Info($"PASS 8.5 m rail crossing, Anarchy {tool.Anarchy.Enabled}, game {tool.NativeAllowed}, {tool.BuildStatus}");
                     tool.TestLimits = true;
                     tool.Command("nodes-slide");
                     tool.Command("set-peak:278.375");
@@ -276,9 +277,13 @@ namespace Noodle.Mod
                     var plan = tool.Pending;
                     if (plan?.Originals == null || slope == null) throw new Exception("No slope plan " + tool.BuildStatus);
                     if (!slope.Ease.Equals(slope.MaxEase * .5)) throw new Exception("Expected automatic ease");
-                    if (test.Crossing && (Math.Abs(plan.RailSeparation - (test.Tunnel ? 17.5 : 8.75)) > .01 ||
-                        !math.isfinite(plan.RailSeparation) || slope.Shape != SlopeShape.Crest || slope.Peak == slope.PlateauEnd))
-                        throw new Exception("Wrong clearance " + plan.RailSeparation + " or level run");
+                    if (test.Crossing)
+                    {
+                        float clearance = GapBetween(plan, test.Seed.Courses[7].m_Curve);
+                        if (Math.Abs(clearance - (test.Tunnel ? 17.5 : 8.75)) > .01 || !math.isfinite(clearance) ||
+                            slope.Shape != SlopeShape.Crest || slope.Peak == slope.PlateauEnd)
+                            throw new Exception("Wrong clearance " + clearance + " or level run");
+                    }
                     if (index == 1 && (Math.Abs(slope.LevelStart - 278.375) > .001 ||
                         Math.Abs(slope.LevelEnd - slope.LevelStart - 115.25) > .001 || !tool.CanBuild))
                         throw new Exception("Slide lost exact deck stations " + tool.BuildStatus);

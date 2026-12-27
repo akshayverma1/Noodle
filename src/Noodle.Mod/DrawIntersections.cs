@@ -119,8 +119,7 @@ namespace Noodle.Mod
                     foreach (var id in nearby)
                     {
                         if (!em.HasComponent<Road>(id) || !em.HasComponent<Curve>(id) ||
-                            em.HasComponent<Temp>(id) || em.HasComponent<Deleted>(id) ||
-                            em.HasComponent<Elevation>(id) || PreviewGeometry.Tunnel(em, id)) continue;
+                            em.HasComponent<Temp>(id) || em.HasComponent<Deleted>(id)) continue;
                         var axis = em.GetComponentData<Curve>(id).m_Bezier;
                         if (!DrawPoint.CrossesAtGrade(c, axis, out float2 hit)) continue;
                         var p = MathUtils.Position(c, hit.x);

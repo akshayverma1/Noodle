@@ -69,15 +69,10 @@ namespace Noodle.Mod
             var types = new List<Entity>();
             string Add(ConnectPath path, HighwayCatalog.Entry road, HighwayPick source, bool reverse)
             {
-                var range = em.GetComponentData<PlaceableNetData>(road.Prefab).m_ElevationRange;
                 foreach (var p in path.Points)
                 {
                     if (Math.Abs(p.Curvature) * road.Width * .5 >= 1)
                         return "The inside edge folds back. Lengthen the merge or reduce the side offset.";
-                    var world = new float3((float)p.X, (float)p.Z, -(float)p.Y);
-                    float above = world.y - TerrainUtils.SampleHeight(ref heights, world);
-                    if (!Anarchy && (above < range.min - .05f || above > range.max + .05f))
-                        return "The new section is too far from the ground. Adjust the slope.";
                 }
                 if (!NativeFit.TryFit(path, out var fit, Math.Min(20, Math.Max(5, road.Width * .625))) &&
                     !NativeFit.TryFit(path, out fit, 3)) return "Lengthen the merge to ease the bend.";
@@ -108,8 +103,6 @@ namespace Noodle.Mod
             if (courses.Count > NativeFit.MaxSegments) return "Choose a shorter merge.";
             plan = new RoadPlan(First.Prefab, courses.ToArray(), types: types.ToArray())
                 { Design = this, BuildType = First };
-            problem = ElevationProfile.Check(em, terrain, plan, out plan.Separation, Anarchy);
-            if (problem != null) { plan = null; return problem; }
             return "Checking both directions…";
         }
     }

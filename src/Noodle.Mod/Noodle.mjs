@@ -37,6 +37,11 @@ function button(label, action, classes = "", disabled = false, tip = "", attrs =
         ...attrs
     }, label);
 }
+function checkbox(label, checked, action, tip) {
+    return button(div("noodle-row", div("noodle-check", checked ? icon("check") : null), label),
+        action, "noodle-quiet noodle-check-button", false, tip,
+        { role: "checkbox", "aria-label": label, "aria-checked": !!checked });
+}
 function option(label, action, selected, tip = "", disabled = false) {
     return button(label, action, selected ? "noodle-selected" : "noodle-option", disabled, tip, { "aria-pressed": selected });
 }
@@ -635,13 +640,12 @@ const amount = (n, floor = 16) => [-Math.max(floor, Math.abs(n)), Math.max(floor
 function drawControls(s, c, open) {
     const start = s.tiedStart, end = s.tiedEnd, pinned = end || s.closed;
     const symmetric = s.drawRoad && c.counts?.[s.drawRoad] === c.back?.[s.drawRoad];
+    const intersections = s.intersections !== false;
     return div("noodle-draw",
         roadControl(s, c, "drawRoad", open),
-        s.rail ? null : row("Intersections", toggle(
-            option("Auto", "intersections-on", s.intersections !== false,
-                "Start or end on a road to make a T-junction. Draw across it at the same height for a four-way intersection."),
-            option("Off", "intersections-off", s.intersections === false,
-                "Keep crossing roads separate. Leave enough space above or below for traffic."))),
+        s.rail ? null : div("noodle-row noodle-line",
+            checkbox("Create intersections", intersections, intersections ? "intersections-off" : "intersections-on",
+                "Join roads at the same height, including on bridges and in tunnels. Turn this off to cross without joining. You can still extend an open end.")),
         symmetric ? null : row("Traffic", toggle(
             option("Forward", "forward", !s.reverse, "Traffic travels from the first point to the last."),
             option("Reverse", "reverse", s.reverse, "Traffic travels from the last point to the first."))),
@@ -726,7 +730,7 @@ function loopControls(s) {
     const hi = Math.max(lo + 120, Math.ceil((s.radius * 1.5) / 50) * 50);
     const auto = button("Auto", "autoRadius", "noodle-quiet noodle-fit" + (s.autoRadius ? " noodle-selected" : ""), false,
         "Fit the loop between A and B and leave room for the climb.");
-    const gap = s.anarchy ? .01 : s.minimumClearance ?? 8.75;
+    const gap = s.minimumClearance ?? .01;
     const step = s.elevationStep || 10;
     return div("noodle-loop",
         s.a && s.countA > 1 && !s.alongA && !s.existingA ? field("a", "Lane at A", s.a,
@@ -816,10 +820,8 @@ function gradeSettings(s) {
     }
     return div("noodle-block noodle-grade-settings",
         div("noodle-row noodle-line",
-            button(div("noodle-row", div("noodle-check", s.gradeLimits ? "✓" : ""), "Enable grade limits"),
-                "gradeLimits", "noodle-quiet noodle-check-button", false,
-                "Block builds that exceed your road or rail limits, even with Anarchy on.",
-                { role: "checkbox", "aria-label": "Enable grade limits", "aria-checked": !!s.gradeLimits }),
+            checkbox("Enable grade limits", s.gradeLimits, "gradeLimits",
+                "Block builds that exceed your road or rail limits, even with Anarchy on."),
             div("noodle-flex"),
             iconButton("Reset grade limits", "reset", "gradeDefaults", "Turn off limits and restore 6% for roads and 1.5% for rail.")),
         limit(false), limit(true));
@@ -890,8 +892,8 @@ function network(s, c, open) {
             row("Side from A", toggle(
                 option("Left", "left", !s.right, "To the left when looking from A toward B."),
                 option("Right", "right", s.right, "To the right when looking from A toward B."))),
-            field("gap", "Edge gap", s.gap, { min: 0, range: [0, Math.max(50, s.gap)], precision: .5,
-                tip: "Set the space between the nearest edges. Drag across the original to switch sides." }),
+            field("gap", "Edge gap", s.gap, { min: s.gapFloor ?? 0, range: [s.gapFloor ?? 0, Math.max(50, s.gap)], precision: .5,
+                tip: "Use a negative gap to overlap the edges. Drag across the original to switch sides." }),
             row("Direction", toggle(
                 option("Same", "copySame", !s.flipCopy, "Run traffic the same way as the original."),
                 option("Opposite", "copyOpposite", s.flipCopy, "Reverse the direction of the copy."))));
@@ -1030,15 +1032,6 @@ function quickSwitch(glyph, label, action, active, tip) {
     return button(named(glyph, label), action, "noodle-pill" + (active ? " noodle-on" : ""),
         false, tip, { "aria-label": label, "aria-pressed": !!active });
 }
-function anarchyButton(s) {
-    const title = !s.hasAnarchy ? "Anarchy is not loaded. Enable it in your playset before starting the game." : s.anarchy ? "Overlaps are allowed. Click to restore the game’s usual construction checks." :
-        "Allow overlapping sections. Closing Noodle restores your previous Anarchy setting.";
-    // Let the game resolve the installed icon. The standalone preview uses our own glyph.
-    const mark = !s.hasAnarchy || window.noodlePreviewIcons ? icon("anarchy") : h("div", { className: "noodle-icon noodle-icon-anarchy",
-        style: { backgroundImage: "url('coui://uil/" + (s.anarchy ? "Colored" : "Standard") + "/Anarchy.svg')" } });
-    return button(mark, "anarchy", "noodle-pill noodle-anarchy" + (s.anarchy ? " noodle-on" : ""), !s.hasAnarchy, title,
-        { "aria-label": "Anarchy", "aria-pressed": !!s.anarchy });
-}
 function QuickOptions({ state: s, menu, open }) {
     const draw = s.mode === 4, snap = !s.mode || s.mode === 1 || s.mode === 3 || draw;
     const step = s.elevationStep || 10;
@@ -1054,8 +1047,7 @@ function QuickOptions({ state: s, menu, open }) {
             iconButton("Curvature comb", "comb", "comb", "Longer teeth mark tighter turns. Look for sudden changes to spot a kink.", s.comb),
             iconButton(s.rail ? "Track profile" : "Road profile", "profiles", "profiles", "Check height, grade and bends. Hover over a graph, Min or Max to find that spot on the map.", s.profiles),
             iconButton("Underground", "underground", "underground", s.underground ?
-                "Return to the surface." : "See and select roads and tracks in tunnels.", s.underground),
-            anarchyButton(s)),
+                "Return to the surface." : "See and select roads and tracks in tunnels.", s.underground)),
         menu === "steps" ? stepSizes(step, open) : null);
 }
 
@@ -1069,7 +1061,7 @@ function HelpPanel({ state: s, mode, close }) {
         s.rail ? "The two tracks carry traffic in opposite directions. Drag either arm to adjust the gap." : "Drag the gap between the roads, the taper or the length of the parallel section. A zero gap brings the road edges together.",
         "Shift-click to add or remove a node. Alt-click a node to switch between sharp and smooth. In Elastic mode, raise Stiffness to move fewer neighbours. Applying a stiffness change after a drag adds a separate undo step. Esc cancels a drag. Ctrl+Z undoes one edit and Ctrl+Y redoes it.",
         (s.rail ? "Snap to an open end to extend the track." :
-            "With Intersections on Auto, end on a road to join it or draw across it at the same height.") +
+            "Check Create intersections to join a road at its side or cross it at the same height. Uncheck it to keep the roads separate.") +
             " Press Enter or click the last point to pause. Choose Extend to keep drawing. Use [ and ] for the next point’s elevation.",
         "Leave at least one node between A and B. Click another grey node to move B, or drag the middle to adjust the bend.",
         s.rail ? "Choose one incoming track and one outgoing track of the same kind. Auto uses double track when available." : "Each side keeps its lane count. Use Turn and Side offset to line up the new road with the rest of your network.",
@@ -1081,7 +1073,7 @@ function HelpPanel({ state: s, mode, close }) {
         div("noodle-content",
             div("noodle-guide", instructions[mode]), div("noodle-explain", note[mode]),
             div("noodle-block noodle-shortcuts",
-                row("Undo last pick", div("noodle-secondary", "Right-click")),
+                row((mode ? s.picked : s.a) ? "Undo last pick" : "Return to toolbar", div("noodle-secondary", "Right-click")),
                 row("Close and keep draft", div("noodle-secondary", "Esc")),
                 row("Toggle Noodle", div("noodle-secondary", toggleShortcut || "Unassigned"))),
             s.practice ? examples(s.inspect, close) : null));
@@ -1097,10 +1089,13 @@ function Workspace({ state: s, catalog: c }) {
     const details = s.advanced;
     const showPlots = plots && !!s.profiles;
     const canBuild = complete && s.canBuild && !s.dragging;
+    const apply = s.needsReview ? "confirm-" + s.reviewRevision : mode === 4 && !s.review ? "buildDraw" : "build";
+    const action = s.needsReview ? "Confirm changes" : mode === 3 ? s.adjusting ? "Apply stiffness" : "Move" : "Build";
+    const advisory = s.canBuild && s.routingNote ? div("noodle-move-note", s.routingNote) : null;
     const info = s.error || (s.status && !s.status.startsWith("Built ") ? s.status : "") ||
         (mode ? instructions[mode] : s.a ? s.rail ? s.backA ? "Pick a matching two-way track end at B." :
             "Pick a matching one-way track end at B." : "Choose the destination lane at B." : instructions[0]);
-    const buildTip = mode === 4 && !complete ? "Place at least two points." :
+    const buildTip = s.needsReview ? "Apply the preview, including the extra changes marked in orange." : mode === 4 && !complete ? "Place at least two points." :
         canBuild ? s.routingNote || (mode === 4 && !s.review ? "Build up to the last point you placed." : mode === 8 ? "Build the parallel copy and leave the original in place." : mode === 3 ? "Apply the preview as one new undo step." : mode === 7 ? "Apply this slope." : s.rail ? "Build the track shown in the preview." : "Build the road shown in the preview.") : info;
     useEffect(() => {
         if (!s.status?.startsWith("Built ")) { setNotice(""); return; }
@@ -1192,26 +1187,25 @@ function Workspace({ state: s, catalog: c }) {
                 iconButton("Help", "help", () => open("help"), s.practice ? "See how this tool works or try a practice example." : "See how to use this tool and which shortcuts work here.", helpOpen),
                 iconButton("Close", "close", "collapse", "Keep your draft and return to the toolbar. Reopen this tool to continue.")),
             div("noodle-content", h(QuickOptions, { state: s, menu, open }), controls),
-            mode === 3 ? div("noodle-actions",
-                s.moveNote || complete && !canBuild && !s.dragging && !s.moveBusy && (s.status || s.error) ?
+            mode === 3 ? div("noodle-actions", advisory,
+                !advisory && s.moveNote || complete && !canBuild && !s.dragging && !s.moveBusy && (s.status || s.error) ?
                     div("noodle-move-note", s.moveNote || info) : null,
                 complete && !s.dragging && !s.moveBusy ? div("noodle-row noodle-footer noodle-move-edit",
                     button("Cancel", "discardMove", "noodle-quiet", false, "Discard this preview and keep the selection."),
-                    button(named(s.needsReview || s.exceedsGrade ? "warning" : "move", s.adjusting ? "Apply stiffness" : "Move"),
-                        "build", "noodle-build" + (s.needsReview ? " noodle-review" : s.exceedsGrade ? " noodle-over-limit" : ""),
-                        !canBuild, buildTip, { "aria-label": s.adjusting ? "Apply stiffness" : "Apply move" })) : null,
+                    button(named(s.needsReview || s.exceedsGrade ? "warning" : "move", action),
+                        apply, "noodle-build" + (s.needsReview ? " noodle-review" : s.exceedsGrade ? " noodle-over-limit" : ""),
+                        !canBuild, buildTip, { "aria-label": action === "Move" ? "Apply move" : action })) : null,
                 div("noodle-row noodle-history",
                 ...["Undo", "Redo"].map((label, i) => button(named(i ? "redo" : "undo", label),
                     i ? "redoMove" : "undoMove", "", complete || s.dragging || s.moveBusy || !(i ? s.canRedo : s.canUndo),
                     complete ? "Apply or cancel the preview first." : i ? "Redo one edit." : "Undo one edit.")))) :
-            mode === 4 || complete ? div("noodle-actions", div("noodle-row noodle-footer",
+            mode === 4 || complete ? div("noodle-actions", advisory, div("noodle-row noodle-footer",
                     mode === 4 && !s.review && s.canClose ? button(named("loop", "Join ends"), "closeRoad", "noodle-quiet", false,
                         "Join the last point to the first. You can also click the first point.") : null,
                     mode === 4 && s.review && !s.tiedEnd ? button(s.closed ? "Reopen" : "Extend", "extend", "noodle-quiet", false,
                         "Continue drawing from the last point.") : null,
-                    button(named(s.needsReview || s.exceedsGrade ? "warning" : "build", "Build"),
-                        mode === 4 && !s.review ? "buildDraw" : "build",
-                        "noodle-build" + (s.needsReview ? " noodle-review" : s.exceedsGrade ? " noodle-over-limit" : ""), !canBuild, buildTip, { "aria-label": "Build" }))) : null),
+                    button(named(s.needsReview || s.exceedsGrade ? "warning" : "build", action), apply,
+                        "noodle-build" + (s.needsReview ? " noodle-review" : s.exceedsGrade ? " noodle-over-limit" : ""), !canBuild, buildTip, { "aria-label": action }))) : null),
         spec ? h(RoadMenu, { key: menu, spec, catalog: c, close, scrolled: () => setTip(null) }) : null,
         helpOpen ? h(HelpPanel, { state: s, mode, close }) :
             !spec && (details || showPlots) ? div("noodle-panel noodle-inspector",

@@ -43,6 +43,8 @@
     <Compile Include="..\..\tests\game\ElasticSmoke.cs" Link="ElasticSmoke.cs" />
     <Compile Include="..\..\tests\game\InteractionSmoke.cs" Link="InteractionSmoke.cs" />
     <Compile Include="..\..\tests\game\EditingChecks.cs" Link="EditingChecks.cs" />
+    <Compile Include="..\..\tests\game\RampRetryChecks.cs" Link="RampRetryChecks.cs" />
+    <Compile Include="..\..\tests\game\ElevatedChecks.cs" Link="ElevatedChecks.cs" />
     <Compile Include="..\..\tests\game\RouteEditingChecks.cs" Link="RouteEditingChecks.cs" />
     <Compile Include="..\..\tests\game\AsymmetricSmoke.cs" Link="AsymmetricSmoke.cs" />
     <Compile Include="..\..\tests\game\TrackSmoke.cs" Link="TrackSmoke.cs" />
@@ -65,6 +67,7 @@
     <Compile Include="..\..\tests\game\JunctionTrace.cs" Link="JunctionTrace.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(Configuration)' == 'Smoke' Or '$(Configuration)' == 'SaveCheck'">
+    <Compile Include="..\..\tests\game\TestAnarchy.cs" Link="TestAnarchy.cs" />
     <Compile Include="..\..\tests\game\TrafficCar.cs" Link="TrafficCar.cs" />
     <Compile Include="..\..\tests\game\TrafficTrail.cs" Link="TrafficTrail.cs" />
     <Compile Include="..\..\tests\game\RouteProbe.cs" Link="RouteProbe.cs" />

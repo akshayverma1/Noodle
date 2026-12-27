@@ -5,7 +5,7 @@ param([switch]$Interactive, [switch]$Interactions, [switch]$Loop, [switch]$Round
     [switch]$DriveJunctions, [switch]$PreviewLoops, [switch]$BuildLoop, [switch]$CheckRail, [switch]$Asymmetric, [switch]$Tracks, [switch]$TrackForks,
     [switch]$Slide, [switch]$LoopUnder, [switch]$ReturnLoop, [switch]$Eased, [switch]$Flat, [switch]$Scan, [switch]$Mirror,
     [switch]$Flyover, [switch]$Underpass, [switch]$Examples, [switch]$Works, [switch]$Tour, [switch]$Pictures, [switch]$Inspect, [switch]$ReviewRoads, [switch]$ReviewGrades,
-    [double]$Radius = 0, [ValidateRange(0,125)][int]$Spiral = 0, [ValidateRange(0,89.99)][double]$Angle,
+    [double]$Radius = 0, [ValidateRange(10,125)][int]$Spiral, [ValidateRange(0,89.99)][double]$Angle,
     [ValidateRange(0,1800)][int]$Seconds = 0)
 $ErrorActionPreference = 'Stop'
 $suite = if ($Interactions) { 'interaction' } elseif ($Asymmetric) { 'asymmetric' } elseif ($Tracks) { 'track' } elseif ($TrackForks) { 'track fork' }
@@ -36,7 +36,7 @@ if ($Traffic -and ($CheckCopy -or $RoundTrip -or $Interactive -or $Tour -or $Wor
 }
 if ($CustomRamp -and !$Development) { throw 'CustomRamp requires the development loadout.' }
 if ($CustomRamp) { $Ramp = $true }
-if ($Slide -or $LoopUnder -or $ReturnLoop) { $Loop = $true }
+if ($Slide -or $LoopUnder -or $ReturnLoop -or $Spiral) { $Loop = $true }
 if ($Scan -and (!$Loop -or $Interactive)) { throw 'Scan checks the loop radius limit. Use Loop without Interactive.' }
 if ($Interactive -and ($Tour -or $Works)) { throw 'Choose hands-on practice or automated network checks.' }
 if ($Tour -or $Works) { $Examples = $true }
@@ -217,7 +217,7 @@ try {
                 !(Select-String -LiteralPath $log -SimpleMatch 'PASS 12 train paths on 6 saved alignments' -Quiet)) -or
             ($PreviewLoops -and !(Select-String -LiteralPath $log -SimpleMatch 'PASS passive toolbar, global settings across tools and opt-in grade limits' -Quiet)) -or
             ($PreviewLoops -and !(Select-String -LiteralPath $log -SimpleMatch 'PASS 4.5% road limit with Anarchy and separate 1.5% rail limit' -Quiet)) -or
-            ($PreviewLoops -and !(Select-String -LiteralPath $log -SimpleMatch 'PASS 31 release loop previews with both decks, 30 buildable, 1 blocked quay' -Quiet)) -or
+            ($PreviewLoops -and !(Select-String -LiteralPath $log -SimpleMatch 'PASS 31 release loop previews with both decks, 31 buildable, including an embankment' -Quiet)) -or
             ($BuildLoop -and !(Select-String -LiteralPath $log -SimpleMatch 'PASS built Under at 53 m' -Quiet)) -or
             (Select-String -LiteralPath $log -SimpleMatch 'Check failed' -Quiet)) {
             throw "Incomplete independent test. See $out\RoadCheck.log"
@@ -232,7 +232,7 @@ try {
         Write-Output "PASS $suite suite on Plains"
         return
     }
-    if ($game.ExitCode -ne 0 -or (!$Interactive -and !(Select-String -LiteralPath $log -SimpleMatch 'PASS cancel' -Quiet)) -or
+    if ($game.ExitCode -ne 0 -or (!$Interactive -and !(Select-String -LiteralPath $log -SimpleMatch 'PASS back to toolbar' -Quiet)) -or
         ($Interactive -and (Select-String -LiteralPath $log -SimpleMatch 'Exercise Split' -Quiet)) -or
         (!$Interactive -and !(Select-String -LiteralPath $log -SimpleMatch 'Pathfinder True' -Quiet)) -or
         ($Interactive -and !(Select-String -LiteralPath $log -SimpleMatch 'Ready for manual interaction' -Quiet)) -or
@@ -252,6 +252,7 @@ try {
         ($Works -and !(Select-String -LiteralPath $log -SimpleMatch 'PASS Slope, railway and tunnel suite' -Quiet)) -or
         ($Works -and $RoundTrip -and !(Select-String -LiteralPath $log -SimpleMatch 'PASS Slope, railway and tunnel reload' -Quiet)) -or
         ($Works -and $RoundTrip -and !(Select-String -LiteralPath $log -SimpleMatch 'PASS refinements after reload' -Quiet)) -or
+        ($Spiral -and !(Select-String -LiteralPath $log -SimpleMatch "PASS exact $Spiral% spiral, both transitions" -Quiet)) -or
         ($Scan -and !(Select-String -LiteralPath $log -SimpleMatch 'PASS loop radius stop' -Quiet)) -or
         (Select-String -LiteralPath $log -SimpleMatch 'Primary exercise failed' -Quiet) -or
         (Select-String -LiteralPath $log -SimpleMatch 'Smoke failed' -Quiet)) {

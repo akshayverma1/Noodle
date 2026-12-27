@@ -30,7 +30,8 @@ namespace Noodle.Mod
         private Entity from, to;
         private int price, count;
         private int frame, row, ready;
-        private bool traced, blockedFill, recoveredDeck;
+        private bool traced, filledSpan, recoveredDeck;
+        private readonly TestAnarchy globalAnarchy;
         private readonly PropertyInfo settingSlot;
         private readonly object playerSettings, limits;
         private int gradeStep;
@@ -83,22 +84,37 @@ namespace Noodle.Mod
                 Read<float>(limits, "RoadGrade") != 6f || Read<float>(limits, "RailGrade") != 1.5f)
                 throw new InvalidOperationException("Missing road or rail defaults.");
             settingSlot.SetValue(null, limits);
+            globalAnarchy = new TestAnarchy(check.World);
+            globalAnarchy.Set(true);
             Send("open");
             if (Read<bool>(tool, "Active") || !Read<bool>(tool, "ToolbarOnly"))
                 throw new InvalidOperationException("The toolbar started a map tool.");
             Send("move");
+            Send("spiral+");
+            Send("set-angle:89.5");
+            Send("angle+");
+            if (Read<int>(session, "Spiral") != 40 || Read<int>(limits, "SpiralLength") != 40 ||
+                Read<double>(session, "Angle") != 89.99 || Read<float>(limits, "RampAngle") != 89.99f)
+                throw new InvalidOperationException("Spiral or ramp angle step differs from the session controls.");
+            Send("spiral-");
+            Send("angle-");
+            if (Read<int>(session, "Spiral") != 35 || Read<double>(session, "Angle") != 89.5)
+                throw new InvalidOperationException("Reverse setting step missed its grid.");
+            CheckMod.Log.Info("PASS settings spiral 39 to 40 to 35 and angle 89.5 to 89.99 to 89.5");
             Send("set-angle:4.5");
             Send("set-transition:31");
-            Send("set-spiral:55");
+            Send("set-spiral:53");
             Send("g3");
             Send("parallel");
             Send("set-reach:135");
+            Send("reach+");
+            if (Read<float>(limits, "MoveReach") != 140) throw new InvalidOperationException("Move reach missed the 10 m grid.");
             Send("gradeLimits");
             Send("connect");
             var design = type.GetField("Design", Instance).GetValue(tool);
             if (!Read<bool>(limits, "UseGradeLimits") || !Read<bool>(session, "Eased") ||
                 Read<double>(session, "Angle") != 4.5 || Read<int>(session, "Transition") != 31 ||
-                Read<int>(session, "Spiral") != 55 || (double)design.GetType().GetField("Reach", Instance).GetValue(design) != 135)
+                Read<int>(session, "Spiral") != 53 || (double)design.GetType().GetField("Reach", Instance).GetValue(design) != 140)
                 throw new InvalidOperationException("Lost global settings across tools.");
             Send("settingsDefaults");
             if (Read<bool>(session, "Eased") || !Read<bool>(limits, "UseGradeLimits") ||
@@ -116,6 +132,7 @@ namespace Noodle.Mod
 
         private void RestoreSettings()
         {
+            globalAnarchy?.Restore();
             if (settingSlot.GetValue(null) != limits) return;
             tool.GetType().GetMethod("FlushSettings", Instance).Invoke(tool, null);
             settingSlot.SetValue(null, playerSettings);
@@ -203,9 +220,8 @@ namespace Noodle.Mod
             var low = Read<double>(session, "MinimumRadius");
             bool build = Read<bool>(tool, "CanBuild");
             string status = Read<string>(tool, "BuildStatus");
-            float separation = Read<float>(tool, "Separation");
             CheckMod.Log.Info($"Loop preview {index + 1} [{show}], radius {radius:F2} m, limit {low:F2} m, " +
-                $"other road {separation:F2} m, build {build}, {status}");
+                $"build {build}, {status}");
             var path = Read<object>(session, "Path");
             var crossing = path == null ? null : Read<object>(path, "Crossing");
             var clearance = Read<double>(session, "Clearance");
@@ -231,21 +247,19 @@ namespace Noodle.Mod
             }
             if (show == "set-clearance:7.5")
             {
-                // Anarchy may waive an overlap. It cannot turn a solid
-                // embankment into a bridge. Inspect the actual temp sections.
-                if (build || clearance != 7.5 || !status.Contains("fill in the overpass"))
-                    throw new InvalidOperationException("Expected the filled 7.5 m crossing to be blocked. " + status);
+                if (!build || clearance != 7.5 || Read<bool>(tool, "NeedsReview"))
+                    throw new InvalidOperationException("A filled preview must stay editable and buildable. " + status);
                 CheckPreviewSpan(clearance, false);
-                blockedFill = true;
-                Send("build");
+                filledSpan = true;
+                ++ready;
             }
             else if (build)
             {
                 ++ready;
                 if (show == "set-clearance:8.75")
                 {
-                    if (!blockedFill || clearance != 8.75 || Money != balance)
-                        throw new InvalidOperationException("Lost the rejected preview or charged for it.");
+                    if (!filledSpan || clearance != 8.75 || Money != balance)
+                        throw new InvalidOperationException("Lost the earlier preview or charged for it.");
                     CheckPreviewSpan(clearance, true);
                     recoveredDeck = true;
                 }
@@ -302,8 +316,8 @@ namespace Noodle.Mod
                 Send("cancel");
                 return false;
             }
-            if (!blockedFill || !recoveredDeck || ready != Edits.Length - 1)
-                throw new InvalidOperationException($"Expected one blocked quay and {Edits.Length - 1} open crossings, got {ready}.");
+            if (!filledSpan || !recoveredDeck || ready != Edits.Length)
+                throw new InvalidOperationException($"Expected {Edits.Length} buildable previews with a filled span and a bridge, got {ready}.");
             if (Read<bool>(tool, "Active") || Money != balance)
                 throw new InvalidOperationException("Cancellation changed the balance or left the tool open.");
             using (var query = Manager.CreateEntityQuery(ComponentType.ReadOnly<Road>(),
@@ -316,7 +330,7 @@ namespace Noodle.Mod
                         !Manager.GetComponentData<Curve>(e).m_Bezier.Equals(before.m_Bezier))
                         throw new InvalidOperationException("A road changed during a preview.");
             }
-            CheckMod.Log.Info($"PASS {Edits.Length} release loop previews with both decks, {ready} buildable, 1 blocked quay, " +
+            CheckMod.Log.Info($"PASS {Edits.Length} release loop previews with both decks, {ready} buildable, including an embankment, " +
                 $"back and cancel preserved {originals.Count} roads and balance {balance}");
             if (!construct) { RestoreSettings(); return true; }
             Send("open");
@@ -338,7 +352,7 @@ namespace Noodle.Mod
             {
                 if (!Read<bool>(tool, "CanBuild") || Read<double>(session, "Radius") != 53 ||
                     Read<bool>(session, "Over") || !Read<bool>(session, "Anarchy") ||
-                    Read<double>(session, "Clearance") != 8.75 || Read<float>(tool, "Separation") >= 8.74f)
+                    Read<double>(session, "Clearance") != 8.75)
                     throw new InvalidOperationException("Under is unavailable at 53 m. " + Read<string>(tool, "BuildStatus"));
                 price = Read<int>(tool, "BuildCost");
                 var plan = Read<object>(tool, "Submitted");
