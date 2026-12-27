@@ -13,14 +13,9 @@ if (Test-Path -LiteralPath $stage) { throw "Preserve the existing $stage before 
 # captures are kept elsewhere and must never be picked up by a recursive copy.
 $art = Join-Path $root 'assets\Paradox-Mods'
 $shots = Join-Path $art 'Screenshots'
-$images = Get-ChildItem -LiteralPath $shots -File | Where-Object Extension -In '.jpg', '.png'
-$gallery = foreach ($index in 1..9) {
-    $number = '{0:D2}' -f $index
-    $shot = @($images | Where-Object Name -Like "$number-*")
-    if ($shot.Count -ne 1) { throw "Expected one $number-*.jpg or .png in $shots." }
-    $shot[0].FullName
-    if ($index -eq 1) { Join-Path $shots '01b-Charlotte-Overhead.jpg' }
-}
+. (Join-Path $PSScriptRoot 'GalleryShots.ps1')
+$order = Get-NoodleGalleryShots $root
+$gallery = foreach ($shot in $order) { Join-Path $shots $shot.Name }
 $gallery += Join-Path $shots '10-Clothoids.png'
 $listing = foreach ($file in 'Thumbnail.png', 'Square.png', 'Gallery.jpg', 'Banner.jpg') {
     Join-Path $art $file
@@ -51,4 +46,7 @@ Copy-Item -LiteralPath $listing -Destination $listingDir
 Copy-Item -LiteralPath $gallery -Destination $galleryDir
 [IO.File]::WriteAllText((Join-Path $listingDir 'notes.md'), $notes)
 [IO.File]::WriteAllText((Join-Path $listingDir 'gallery.md'), $captionText)
+# ModPublisher reads screenshots in XML order. Keep the diagram in the description.
+$screens = foreach ($shot in $order) { '<Screenshot Value="Gallery/' + $shot.Name + '" />' }
+[IO.File]::WriteAllLines((Join-Path $listingDir 'Screenshots.xml.inc'), [string[]]$screens)
 Write-Output "Staged the Windows package, listing and gallery in $stage"

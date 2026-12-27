@@ -21,7 +21,7 @@ $frames = foreach ($run in (Get-ChildItem (Join-Path $root 'artifacts\sessions')
             '-preview' { 'Preview' }
             '-built' { 'Built' }
             '-plan' { 'Overhead' }
-            { $_ -match '^-(wide|south|bridge|west|sweep|north|low|deck|east)$' } { "Camera / $($variant.Substring(1))" }
+            { $_ -match '^-(wide|south|bridge|west|sweep|north|low|deck|east|balanced|framed|approach|crossing|span)$' } { "Camera / $($variant.Substring(1))" }
             default { if ($complete) {'Complete run'} else {'Trial'} }
         }
         $name = "$($run.Name)-$($frame.BaseName).jpg"

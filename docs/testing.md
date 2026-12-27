@@ -25,6 +25,8 @@ If you prefer a [practice session](practice.md), run it before installing. Its l
 
 Use [Noodle’s existing listing](https://mods.paradoxplaza.com/mods/174557/Windows) (mod ID `174557`) for future updates. In ModPublisher, use `Update` for listing changes and `NewVersion` for a new build. Use `Listing/Square.png` for the thumbnail so the whole wordmark fits on the mod page.
 
+Keep the first heading of `Listing/Paradox-Mods.md` in `LongDescription` as well as setting `DisplayName`. The feature list in the README uses the same wording and order as the listing.
+
 Build Release first. From the repository root, run
 
 ```powershell
@@ -47,12 +49,14 @@ This creates a paused, unsaved Plains city. For the gallery, `-Development` load
 The test build places stock highways and trees, frames each scene and uses Noodle to preview the edits. It hides the base game interface in the temporary copy. The originals stay under `artifacts/sessions` along with the log and test build. Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Review-Gallery.ps1` to compare all the captures, including unsuccessful trials, in `artifacts/Gallery-Review/index.html`. For a completed run, replace the session name below with the one printed by the launcher.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Export-Gallery.ps1 -Session .\artifacts\sessions\NoodleSmoke-<id> -TurbineView east
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Export-Gallery.ps1 -Session .\artifacts\sessions\NoodleSmoke-<id>
 ```
 
-The gallery opens with the 15° view of the turbine (`east`), followed by the overhead view (`01-plan.png`). To change the first shot, use `-TurbineView sweep` for the lower view with mountains or `-TurbineView main` for `01.png`.
+The headings and paragraphs in [gallery.md](gallery.md) set the display order and caption text. The exporter keeps the complete caption on each image, records it in `gallery.json` and stops if it cannot fit the full text. The turbine uses the overhead view (`01-plan.png`).
 
-Review the full frames in `Exports` before copying them to `assets/Paradox-Mods/Screenshots`. Check the join at each ramp, the selected lanes, the build button and the two Smooth alignments. The diagram is copied from the kit without changes.
+Review the full frames in the new `Exports` folder before copying the approved images to `assets/Paradox-Mods/Screenshots`. Check each label, the join at each ramp, the selected lanes, the build button and both Smooth alignments. The diagram is copied from the kit without changes. Staging writes the nine ordered screenshot entries to `Listing/Screenshots.xml.inc` for use in the publisher configuration.
+
+The numbers in filenames and test logs below identify the original capture sites. They stay the same when the display order changes.
 
 The harness calls the Ramp, Curve, Smooth, Divide and Merge solvers to construct the interchange and highway scenes. It checks the lane counts and directions at all 16 turbine junctions, both ends of the divided road and both ramp junctions. Shot 01 uses 108 m tapers and 80 m parallel runs. Shot 06 uses 120 m and 48 m respectively. The harness checks the shoulder gap on each parallel run and checks for overlapping one-lane ramps beyond the first 32 m of each turbine fork.
 

@@ -4,7 +4,7 @@
 
 # Noodle | Road & Rail Tools (Beta)
 
-##### Build sweeping curves and complex interchanges with ease.
+##### Build Sweeping Curves and Complex Interchanges with Ease.
 
 Noodle is based on Luca Rager’s [Network Tools](https://github.com/lucarager/CS2-NetworkTools), but with a different approach to drawing roads and tracks in Cities: Skylines II.
 
@@ -14,46 +14,40 @@ I started modding _Cities: Skylines II_ to try out some ideas I had for a better
 
 Take something as simple as an off-ramp.
 
-_I’d like this lane to peel off the highway, run parallel to it for a bit and then start climbing at, say, 4% so it can cross over the other carriageway._
+“I’d like this lane to peel off the highway, run parallel to it for a bit and then start climbing at, say, 4% so it can cross over the other carriageway.”
 
 Bézier curves are easy enough to manipulate individually. But I’d spend ages trying to get a whole bunch of them to look like one continuous sweep. I’d get one bit just right, move a node a little further down the road and have to go back and fix the first bit again.
 
 I built **Noodle** because I wanted to be able to draw that ramp as easily as I could describe it.
 
-## What you can do with Noodle
+[![Loops — a ramp wrapping around the overpass](assets/Paradox-Mods/Screenshots/07-Best-Fit-Loop.jpg)](assets/Paradox-Mods/Screenshots/07-Best-Fit-Loop.jpg)
 
-### Build an interchange
+## What You Can Do with Noodle
 
 - **Connect any two points.** Pick two points anywhere along existing roads and connect them with a straight line, curve or loop. You don’t need to start or end at an existing node. You can even choose which lanes to connect at either end.
-- **Build gentle on- and off-ramps.** Let a ramp peel away gently and run alongside the highway for a bit, or do the same in reverse for an on-ramp. If the ramp slopes up or down, the slope only starts after the second node. This keeps the junction flat and helps prevent texture tearing.
-- **Build loops that fit.** Noodle fits a loop between the lanes you pick. You decide which way it crosses and how far apart the decks sit. With **Balance** on, it even does the lane maths for you at both ends.
+- **Ramps.** Let a lane peel off the highway and choose how far it runs alongside it before curving away. Any climb or descent starts after the second node, keeping the junction flat and helping prevent texture tearing.
+- **Build loops that fit.** - Noodle automatically finds the best fit for a loop, taking the grade and surrounding roads into account. It even does the lane maths for you at both ends.
 - **Split and merge highways.** Divide a two-way road into two parallel one-way roads, or bring the two back together.
-
-[![A turbine interchange inspired by Charlotte’s I-85 and I-485 junction](assets/Paradox-Mods/Screenshots/01-Charlotte-Turbine.jpg)](docs/gallery.md)
-
-[See the ramps](assets/Paradox-Mods/Screenshots/06-Ramps.jpg) · [Preview a 270° turn with Curve](assets/Paradox-Mods/Screenshots/07-Best-Fit-Loop.jpg)
-
-### Draw curves and slopes
-
 - **Draw smooth curves freehand.** Sketch a sweeping bend or a series of S-curves. Noodle uses clothoids to ease the road into and out of each turn.
 - **Lay train, subway and tram tracks.** All nine tools work on standalone tracks. Fill a gap with **Connect**, take a branch off the main line with **Ramp**, or split a double track into two one-way lines with **Divide**.
-- **Draw a parallel road.** Choose **Parallel**, pick two nodes on an existing road or track and drag to set the gap. Pull the handle across the original to switch sides. Reverse the copy to make the other carriageway.
-- **Draw at a fixed grade.** Set a 4% grade and the road climbs 4 metres for every 100 metres on the map once it eases into the slope. You don’t have to keep adjusting its elevation relative to the terrain.
+- **Draw parallel networks.** Pick two nodes on a road or track and drag to set the gap. The copy follows the original bends, and rounds the outside of sharp corners. Reverse the copy to make the other carriageway.
+- **Draw at a fixed grade.** Set a 4% grade and the road climbs 4 metres for every 100 metres on the map. You don’t have to keep adjusting its elevation relative to the terrain.
 - **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath or take it to a specific elevation and hold it there. Use parabolic curves to ease from one grade to the next, just as road designers do.
-
-![Draw extending a winding road through a series of bends](assets/Paradox-Mods/Screenshots/02-Freehand.jpg)
-
-### Refine roads you’ve already built
-
-- **Move a road without losing the curve.** Drag a segment and the neighbouring curves adjust with it. Shift-click several nodes to move them together. Alt-click a node to switch between a sharp corner and a smooth bend.
+- **Move a road without losing the curve.** Drag a segment and the neighbouring curves adjust with it. No fiddling with node handles.
 - **Smooth out existing roads.** Fix awkward bends along a stretch of road you’ve already built without having to redraw it.
 - **Find the bit that looks off.** Use the curvature comb to see where a bend suddenly tightens, or inspect the curvature and elevation profiles along the road. Snapping helps you line things up as you draw.
 
-![The same stretch of highway before and after applying Smooth](assets/Paradox-Mods/Screenshots/09-Smooth.jpg)
+<p align="center">
+  <a href="assets/Paradox-Mods/Screenshots/08-Move.jpg"><img src="assets/Paradox-Mods/Screenshots/08-Move.jpg" width="49%" alt="Move — reshape the adjoining curves with a single drag"></a>
+  <a href="assets/Paradox-Mods/Screenshots/03-Connect.jpg"><img src="assets/Paradox-Mods/Screenshots/03-Connect.jpg" width="49%" alt="Connect — fit an S-curve between two highways"></a>
+</p>
 
-_The roads started out identical. I used Smooth on the lower one and left both ends in place._
+<p align="center">
+  <a href="assets/Paradox-Mods/Screenshots/02-Freehand.jpg"><img src="assets/Paradox-Mods/Screenshots/02-Freehand.jpg" width="49%" alt="Draw Freehand — a highway through a series of bends"></a>
+  <a href="assets/Paradox-Mods/Screenshots/01b-Charlotte-Overhead.jpg"><img src="assets/Paradox-Mods/Screenshots/01b-Charlotte-Overhead.jpg" width="49%" alt="Build Complex Interchanges — overhead view of the Charlotte-inspired turbine"></a>
+</p>
 
-## A little detour into clothoids
+## A Little Detour into Clothoids
 
 I’d never heard of a clothoid before I started working on Noodle.
 
@@ -67,9 +61,9 @@ Say you’re going from a straight into a bend with a radius of 100 metres. Half
 
 You can actually see this in Noodle. Turn on the **curvature comb** and look at the teeth. The tighter the bend, the longer the teeth. On a straight, they disappear. On a circular arc, they’re all the same length. On the clothoid joining the two, they grow steadily from zero to the length of the teeth on the arc.
 
-![Two 90° bends with a 100 m minimum radius. The yellow curvature comb shows how clothoids ease the road into and out of the turn.](assets/Paradox-Mods/Screenshots/10-Clothoids.png)
+[Two 90° bends with a 100 m minimum radius. The yellow curvature comb shows how clothoids ease the road into and out of the turn.](assets/Paradox-Mods/Screenshots/10-Clothoids.png)
 
-## Trying the beta
+## Trying the Beta
 
 Open [Noodle on Paradox Mods](https://mods.paradoxplaza.com/mods/174557/Windows) and choose **Add to playsets**. Select the playset you use to launch the game.
 
@@ -81,7 +75,7 @@ Start with the [practice map](docs/practice.md) for examples, or try Noodle in y
 
 I’d love to see the interchanges you build with Noodle. I’d be just as interested in seeing the ones you _couldn’t_ quite get right. If something still feels fiddly, [file a bug report or share an idea on GitHub Issues](https://github.com/akshayverma1/Noodle/issues). A screenshot and a few steps to reproduce the problem are especially helpful. For bugs, please include your game and Noodle versions and whether Anarchy was on. [How to contribute](CONTRIBUTING.md) includes a sample report and instructions for testing a change.
 
-## How it works
+## How It Works
 
 Cities: Skylines II stores a road as a series of cubic Bézier curves. Noodle first works out the shape of the whole road, then fits the pieces the game needs.
 
@@ -96,7 +90,7 @@ Cities: Skylines II stores a road as a series of cubic Bézier curves. Noodle fi
 - **Checking track connections.** [TrackGeometry](src/Noodle.Mod/TrackGeometry.cs) reads the game’s track lanes and follows the links through each new join. A single two-way track carries both directions on the same rails. A double track has a separate path in each direction.
 - **Building the result.** [Noodle.Mod](src/Noodle.Mod) sends the preview through the game’s network tools. The game creates the final lanes and decides which turns vehicles can use. Selecting a lane places the end of a loop there. It doesn’t restrict traffic to that lane.
 
-## Build from source
+## Build from Source
 
 The Windows build uses the Cities: Skylines II modding toolchain, .NET SDK 8 and the .NET Framework 4.8 targeting pack. Run these commands from the repository root in PowerShell.
 
@@ -117,6 +111,6 @@ Some interface icons and the direction arrows on the map come from [Heroicons](s
 
 Noodle is available under the [MIT License](LICENSE). See the [Network Tools notice](src/Noodle.Mod/NOTICE.txt) and [Heroicons license](src/Noodle.Mod/Icons/heroicons-LICENSE.txt) for the third-party credits.
 
-## A note on AI
+## A Note on AI
 
 I used AI to code Noodle. I’ve built it with care, paying attention to how a curve feels when you drag it and testing whether cars can actually take the ramps you build.
