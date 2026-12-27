@@ -23,6 +23,8 @@ If you prefer a [practice session](practice.md), run it before installing. Its l
 
 ## Stage a Paradox Mods release
 
+Use [Noodle’s existing listing](https://mods.paradoxplaza.com/mods/174557/Windows) (mod ID `174557`) for future updates. In ModPublisher, use `Update` for listing changes and `NewVersion` for a new build. Use `Listing/Square.png` for the thumbnail so the whole wordmark fits on the mod page.
+
 Build Release first. From the repository root, run
 
 ```powershell

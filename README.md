@@ -8,7 +8,7 @@
 
 Noodle is based on Luca Rager’s [Network Tools](https://github.com/lucarager/CS2-NetworkTools), but with a different approach to drawing roads and tracks in Cities: Skylines II.
 
-[Try the beta](#trying-the-beta) · [Screenshots](docs/gallery.md) · [Tool guide](https://github.com/akshayverma1/Noodle/wiki) · [Practice map](docs/practice.md) · [How it works](#how-it-works) · [Build from source](#build-from-source)
+[Get Noodle on Paradox Mods](https://mods.paradoxplaza.com/mods/174557/Windows) · [Screenshots](docs/gallery.md) · [Tool guide](https://github.com/akshayverma1/Noodle/wiki) · [Practice map](docs/practice.md) · [How it works](#how-it-works) · [Build from source](#build-from-source)
 
 I started modding _Cities: Skylines II_ to try out some ideas I had for a better urban design tool. One of the things I’d always wanted to do in the game is build smooth, flowing interchanges.
 
@@ -70,6 +70,8 @@ You can actually see this in Noodle. Turn on the **curvature comb** and look at 
 ![Two 90° bends with a 100 m minimum radius. The yellow curvature comb shows how clothoids ease the road into and out of the turn.](assets/Paradox-Mods/Screenshots/10-Clothoids.png)
 
 ## Trying the beta
+
+Open [Noodle on Paradox Mods](https://mods.paradoxplaza.com/mods/174557/Windows) and choose **Add to playsets**. Select the playset you use to launch the game.
 
 [Noodle 0.9.0](docs/releases/0.9.0/notes.md) has been tested on the Windows Steam build of Cities: Skylines II 1.7.0f1. It works with the base game. You don’t need to install Network Tools or Anarchy. If you use Anarchy, the current source build follows its global setting.
 
