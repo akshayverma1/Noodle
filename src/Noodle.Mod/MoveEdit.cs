@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using Colossal.Mathematics;
 using Game.Common;
@@ -156,11 +155,6 @@ namespace Noodle.Mod
             }
         }
 
-        internal bool Removes(Entity edge)
-        {
-            for (int j = 0; j < Removed; j++) if (Source.Ids[Cut + j] == edge) return true;
-            return false;
-        }
         internal void BeginCheck() => found = 0;
         internal bool Complete => found == (1 << Removed) - 1;
 
@@ -245,11 +239,8 @@ namespace Noodle.Mod
                 ElevationProfile.SetOffsets(ref heights, ref courses[index], threshold);
             }
             if (!ConnectPath.TrySurvey(curves, out Path)) return "The road would fold back on itself. Shorten the drag.";
-            foreach (var p in Path.Points)
-            {
-                if (Math.Abs(p.Curvature) * Run.Sections[0].Width * .5 >= 1)
-                    return "This bend is tighter than the road. Reduce stiffness or shorten the drag.";
-            }
+            if (Path.FoldsInsideEdge(Run.Sections[0].Width))
+                return "This bend is tighter than the road. Reduce stiffness or shorten the drag.";
             return null;
         }
     }

@@ -36,7 +36,7 @@ namespace Noodle.Mod
         internal int CommonCount => (Pick?.Out ?? 0) + (LaneAction > 0 ? SplitLanes : 0);
         internal int ThroughCount => (Pick?.Out ?? 0) - (LaneAction < 0 ? SplitLanes : 0);
         internal bool ParentReversed => LaneAction > 0 && Wider != null ? Wider.Reverse != Entry : !Pick.FromEnd;
-        private int RampLimit => Pick == null ? 1 : RampChange > 0 ? 31 - Pick.Out :
+        internal int RampLimit => Pick == null ? 1 : RampChange > 0 ? 31 - Pick.Out :
             RampChange < 0 ? Math.Max(1, Pick.Out - 1) : Pick.Out;
         internal double FirstOffset, SecondOffset;
         internal bool TangentRamp;
@@ -399,11 +399,8 @@ namespace Noodle.Mod
 
             string Trace(ParallelFork fork, HighwayCatalog.Entry type, bool inward)
             {
-                foreach (var pose in fork.Path.Points)
-                {
-                    if (Math.Abs(pose.Curvature) * type.Width * .5 >= 1)
-                        return "The inside edge folds over. Lengthen the taper or reduce the gap.";
-                }
+                if (fork.Path.FoldsInsideEdge(type.Width))
+                    return "The inside edge folds over. Lengthen the taper or reduce the gap.";
                 bool flip = type.Reverse != inward;
                 int n = fork.Segments.Count;
                 for (int i = 0; i < n; ++i)

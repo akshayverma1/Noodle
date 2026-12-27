@@ -41,6 +41,7 @@ namespace Noodle.Tests
             CheckLoopEndClearance();
             CheckRampNodes();
             CheckRampFits();
+            CheckNativeFitRules();
             CheckForks();
             PlainsReplay.CheckAll();
             SlopeTests.Run();
@@ -60,6 +61,39 @@ namespace Noodle.Tests
             CheckGradesAndCurvature();
             CheckFailures();
             Console.WriteLine("Grade, signed curvature, endpoint and invalid input checks passed.");
+        }
+
+        private static void CheckNativeFitRules()
+        {
+            Near("narrow road spacing", NativeFit.PreferredSpan(4), 5);
+            Near("ordinary road spacing", NativeFit.PreferredSpan(16), 10);
+            Near("wide road spacing", NativeFit.PreferredSpan(48), 20);
+
+            var origin = new LanePose(0, 0, 0, 1, 0);
+            Check(ConnectSolver.TrySolve(origin, new LanePose(210, 0, 0, 1, 0), out var path, straight: true),
+                "Straight junction fixture");
+            // A junction 4 m from the start requires the shorter-span retry.
+            // Keep the junction itself and forbid any other node before 80 m.
+            var cuts = new[] { 4d };
+            Check(!NativeFit.TryFit(path, out _, 10, requiredNodes: cuts), "Preferred spacing rejects a short stub");
+            Check(NativeFit.TryFitWithFallback(path, out var fit, 10, p => p.X >= 80, cuts) &&
+                fit.Segments[0].End == 4 && fit.Segments.Skip(1).All(s => s.End >= 80),
+                "Retry keeps required junctions and moves optional nodes clear");
+            Check(!NativeFit.TryFitWithFallback(path, out _, 10, _ => false, cuts) &&
+                !NativeFit.TryFitWithFallback(path, out _, 10, requiredNodes: new[] { 2d }),
+                "Retry must not discard a node restriction or create a sub-3 m stub");
+
+            foreach (int sign in new[] { -1, 1 })
+            {
+                var pose = new LanePose(0, 0, 0, 1, 0, sign * .125);
+                Check(!pose.FoldsInsideEdge(15.99) && pose.FoldsInsideEdge(16), "Fold at exactly half the full width");
+                Check(ConnectSolver.TrySolve(origin, new LanePose(40, 40 * sign, 0, 0, sign), out var turn) &&
+                    !turn.FoldsInsideEdge(8) && turn.FoldsInsideEdge(100), "Check the inside of both turns");
+            }
+            foreach (var (taper, offset, parts) in new[] { (96d, 0d, 1), (96.01, 0, 2), (287, 6, 3), (289, 6, 6) })
+                Check(ParallelFork.TryCreate(origin, offset, taper, 0, 0, null, out var fork, approachDegrees: 0) &&
+                    fork.Segments.Count == parts, $"Taper subdivisions at {taper} m");
+            Console.WriteLine("PASS native fit spacing, junction constraints, inner edges and taper subdivisions.");
         }
 
         private static void CheckForks()

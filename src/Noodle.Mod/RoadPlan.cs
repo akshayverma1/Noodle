@@ -179,7 +179,7 @@ namespace Noodle.Mod
                 NativeFit match = null;
                 bool Accept(ConnectPath candidate) =>
                     FitRoute(candidate, entry, exit, width, out match) ||
-                    !s.UseStockForkA && !s.UseStockForkB && NativeFit.TryFit(candidate, out match, 3) ||
+                    !s.UseStockForkA && !s.UseStockForkB && NativeFit.TryFit(candidate, out match, NativeFit.MinimumSpan) ||
                     NativeFit.TryTightLoop(candidate, out match);
                 s.FitLoop(start, end, from.Room, to.Room, from.Move, to.Move, from.Turn, to.Turn,
                     width * .5, fitLoop ? Accept : null, from.LevelRun, to.LevelRun,
@@ -216,8 +216,7 @@ namespace Noodle.Mod
                     to.AllowsNode(p, clearOpenEnds, insetB);
                 Func<LanePose, bool> allow = clearOpenEnds || from.Interior || to.Interior || from.Existing || to.Existing ||
                     from.Moved || to.Moved ? AllowNode : null;
-                return NativeFit.TryFit(path, out candidate, Math.Min(20, Math.Max(5, width * .625)), allow)
-                    || NativeFit.TryFit(path, out candidate, 3, allow);
+                return NativeFit.TryFitWithFallback(path, out candidate, NativeFit.PreferredSpan(width), allow);
             }
             bool clear = path.IsLoop && (!from.Interior || !to.Interior);
             return Fit(clear, out result) || clear && Fit(false, out result);
@@ -258,7 +257,7 @@ namespace Noodle.Mod
             {
                 if (mustAdvance && p.Tx * dx + p.Ty * dy <= 0)
                     return "Bend doubles back. Reduce the offset.";
-                if (Math.Abs(p.Curvature) * width * .5 >= 1)
+                if (p.FoldsInsideEdge(width))
                     return "The inside edge folds over. Widen the turn.";
             }
 
@@ -270,7 +269,7 @@ namespace Noodle.Mod
             bool insetB = s.UseStockForkB && !path.IsLoop && (to.Interior || to.SharedTaper);
             if (fit == null && !FitRoute(path, from, to, width, out fit, insetA, insetB) &&
                 (!(insetA || insetB) || !FitRoute(path, from, to, width, out fit)) &&
-                !NativeFit.TryFit(path, out fit, 3))
+                !NativeFit.TryFit(path, out fit, NativeFit.MinimumSpan))
                 return "The bend is too tight at the join. Move an end farther away or adjust the angle.";
             var courses = Fitted(em, ref data, prefab, path, fit, build.Reverse);
             from.PrepareCuts(em, ref data);

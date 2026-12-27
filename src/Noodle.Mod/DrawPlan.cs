@@ -1,4 +1,3 @@
-using System;
 using Colossal.Mathematics;
 using Game.Net;
 using Game.Prefabs;
@@ -63,8 +62,8 @@ namespace Noodle.Mod
                 Start = start.Junction ? default : start,
                 End = finish.Junction ? default : finish
             };
-            double minSpan = Math.Min(20, Math.Max(5, road.Width * .625));
-            if (!NativeFit.TryFit(path, out var fit, minSpan) && !NativeFit.TryFit(path, out fit, 3))
+            double minSpan = NativeFit.PreferredSpan(road.Width);
+            if (!NativeFit.TryFitWithFallback(path, out var fit, minSpan))
                 return "The curve misses a point. Widen the tightest bend.";
             if (draft.Intersections && !road.Rail)
             {
@@ -73,11 +72,8 @@ namespace Noodle.Mod
                 path = draft.Path;
             }
             var data = terrain.GetHeightData(true);
-            foreach (var pose in path.Points)
-            {
-                if (Math.Abs(pose.Curvature) * road.Width * .5 >= 1)
-                    return "The inside edge folds over. Move the points farther apart.";
-            }
+            if (path.FoldsInsideEdge(road.Width))
+                return "The inside edge folds over. Move the points farther apart.";
             bool flip = road.Reverse != draft.Reverse;
             var courses = RoadPlan.Fitted(em, ref data, road.Prefab, path, fit, flip);
             courses[0].m_StartPosition.m_Entity = flip ? draft.Last.Node : draft.First.Node;

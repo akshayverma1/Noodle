@@ -242,11 +242,8 @@ namespace Noodle.Mod
                 ElevationProfile.SetOffsets(ref heights, ref courses[i], limit);
             }
             if (!ConnectPath.TryFromBeziers(curves, out Path)) return "Choose a shorter stretch to edit.";
-            foreach (var p in Path.Points)
-            {
-                if (Math.Abs(p.Curvature) * Chain.Sections[0].Width * .5 >= 1)
-                    return "This turn folds back on itself. Reduce the bend or choose a longer stretch.";
-            }
+            if (Path.FoldsInsideEdge(Chain.Sections[0].Width))
+                return "This turn folds back on itself. Reduce the bend or choose a longer stretch.";
             plan = new RoadPlan(type, courses, originals: originals) { Design = this };
             plan.Heights = HeightEdits.For(em, terrain, plan);
             return Chain.Sections[0].Rail ? "Checking track…" : "Checking road…";

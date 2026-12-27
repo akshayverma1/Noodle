@@ -72,8 +72,6 @@ namespace Noodle.Core
             return (a.Tx * y - a.Ty * x) * (b.Tx * y - b.Ty * x) < -.01;
         }
 
-        private static double Wrap(double angle) => Atan2(Sin(angle), Cos(angle));
-
         // Tapers and offset roads use the entire span. Inserting a tangent at
         // a fork can put the first node inside the common road mouth.
         internal static bool TryBlend(LanePose a, LanePose b, out ConnectPath path,
@@ -96,8 +94,8 @@ namespace Noodle.Core
             double chord = a.DistanceTo(b);
             if (!(chord >= .1 && chord <= MaxSamples * SampleSpacing)) return false;
             double heading = Atan2(b.Y - a.Y, b.X - a.X);
-            double start = Wrap(Atan2(a.Ty, a.Tx) - heading);
-            double turn = Wrap(Atan2(b.Ty, b.Tx) - heading) - start;
+            double start = LoopSolver.Wrap(Atan2(a.Ty, a.Tx) - heading);
+            double turn = LoopSolver.Wrap(Atan2(b.Ty, b.Tx) - heading) - start;
             Fit best = null;
             // Near a U-turn also try the wrapped heading difference.
             int alternatives = Abs(turn) > PI - .18 ? 2 : 1;
@@ -106,7 +104,7 @@ namespace Noodle.Core
                 foreach (double fraction in Fractions)
                 {
                     double f = fraction == .26 ? transition : fraction;
-                    var fit = Solve(chord, start, j == 0 ? turn : Wrap(turn), a.Curvature, b.Curvature, f,
+                    var fit = Solve(chord, start, j == 0 ? turn : LoopSolver.Wrap(turn), a.Curvature, b.Curvature, f,
                         eased, a.CurvatureRate, b.CurvatureRate);
                     if (fit == null) continue;
                     if (best == null || fit.Score < best.Score) best = fit;

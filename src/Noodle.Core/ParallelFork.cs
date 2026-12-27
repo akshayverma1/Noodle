@@ -120,13 +120,13 @@ namespace Noodle.Core
                     Add(Control(a), Control(a, (b - a) / 3), Control(b, (a - b) / 3), Control(b));
                 }
             }
-            if (weight == 1) Section(0, 1, (int)Ceiling(arc / 96));
-            else if (!clearJunction) Section(0, 1, 3 * (int)Ceiling(arc / 288));
+            if (weight == 1) Section(0, 1, (int)Ceiling(arc / NativeFit.MaxLength));
+            else if (!clearJunction) Section(0, 1, 3 * (int)Ceiling(arc / (3 * NativeFit.MaxLength)));
             else
             {
                 double cut = Length(2.0 / 3);
-                Section(0, 2.0 / 3, (int)Ceiling(cut / 96));
-                Section(2.0 / 3, 1, (int)Ceiling((arc - cut) / 96));
+                Section(0, 2.0 / 3, (int)Ceiling(cut / NativeFit.MaxLength));
+                Section(2.0 / 3, 1, (int)Ceiling((arc - cut) / NativeFit.MaxLength));
             }
             if (run > 0)
             {

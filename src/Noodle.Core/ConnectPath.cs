@@ -25,6 +25,9 @@ namespace Noodle.Core
 
         internal static bool Finite(double n) => !double.IsNaN(n) && !double.IsInfinity(n);
 
+        // The inner edge folds when half the road width reaches the turn radius.
+        public bool FoldsInsideEdge(double width) => Math.Abs(Curvature) * width * .5 >= 1;
+
         internal double DistanceTo(LanePose p)
         {
             double dx = X - p.X, dy = Y - p.Y;
@@ -77,6 +80,13 @@ namespace Noodle.Core
         internal const double BlendStart = .42, BlendEnd = .58;
         internal double StationAt(int index) => stations[index];
         public double EndStation(int piece) => StationAt(Pieces[piece].Last);
+
+        public bool FoldsInsideEdge(double width)
+        {
+            for (int i = 0; i < Points.Count; ++i)
+                if (Points[i].FoldsInsideEdge(width)) return true;
+            return false;
+        }
 
         public static bool TryFromBeziers(IReadOnlyList<LanePose[]> curves, out ConnectPath path) =>
             ReadBeziers(curves, false, out path);

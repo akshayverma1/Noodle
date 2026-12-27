@@ -180,7 +180,7 @@ namespace Noodle.Core
     public sealed class NativeFit
     {
         private const double MinLength = 20, MinLoopJoin = 15;
-        internal const double MinimumSpan = 3;
+        public const double MinimumSpan = 3;
         public const double MaxLength = 96;
         public const int MaxSegments = 128;
         public IReadOnlyList<NativeSegment> Segments { get; }
@@ -198,6 +198,15 @@ namespace Noodle.Core
             this.minimumSpan = minimumSpan;
             Segments = segments.AsReadOnly();
         }
+
+        public static double PreferredSpan(double width) => Min(MinLength, Max(5, width * .625));
+
+        // Retry with shorter spans while preserving junctions and their clearance.
+        // Only the caller can decide whether an unrestricted fit is safe.
+        public static bool TryFitWithFallback(ConnectPath path, out NativeFit fit, double preferredSpan,
+            Func<LanePose, bool> allowNode = null, IReadOnlyList<double> requiredNodes = null) =>
+            TryFit(path, out fit, preferredSpan, allowNode, requiredNodes) ||
+            TryFit(path, out fit, MinimumSpan, allowNode, requiredNodes);
 
         public static bool TryFit(ConnectPath path, out NativeFit fit, double minimumSpan = MinLength,
             Func<LanePose, bool> allowNode = null, IReadOnlyList<double> requiredNodes = null)
@@ -234,7 +243,7 @@ namespace Noodle.Core
             if (preferred <= 0 || clear == null) return preferred;
             bool Free(double d) => clear(path.At(fromEnd ? path.Length - d : d));
             if (Free(preferred)) return preferred;
-            double limit = Min(MaxLength, (path.Length - 3) * .5);
+            double limit = Min(MaxLength, (path.Length - MinimumSpan) * .5);
             double lo = preferred;
             while (lo < limit)
             {
@@ -362,8 +371,8 @@ namespace Noodle.Core
             bool Tangent(NativeSegment part, double grade) =>
                 Abs(part.GradeAt(0) - grade) < 1e-5 && Abs(part.GradeAt(1) - grade) < 1e-5 &&
                 Abs(part.D.Z - part.A.Z - .01 * (part.End - part.Start) * grade) < 1e-5;
-            if (flatStart >= 3 && !Tangent(candidate.segments[0], path.EntryGrade) ||
-                flatEnd >= 3 && !Tangent(candidate.segments[candidate.segments.Count - 1], path.ExitGrade)) return false;
+            if (flatStart >= MinimumSpan && !Tangent(candidate.segments[0], path.EntryGrade) ||
+                flatEnd >= MinimumSpan && !Tangent(candidate.segments[candidate.segments.Count - 1], path.ExitGrade)) return false;
             fit = candidate;
             return true;
         }
@@ -430,7 +439,7 @@ namespace Noodle.Core
             // On a very short spiral, bound the integrated direction error.
             // A peak difference in inverse metres alone is misleading when
             // the entire transition may fit within a few centimetres.
-            bool tight = minimumSpan < 3 && path.IsLoop && curvature * (end - start) <= .15 * PI / 180;
+            bool tight = minimumSpan < MinimumSpan && path.IsLoop && curvature * (end - start) <= .15 * PI / 180;
             if (!(plan <= .03 && height <= .04 && heading <= .15 * PI / 180 && (curvature <= .0004 || tight)))
             {
                 // Retry only a constrained loop end, with the same error

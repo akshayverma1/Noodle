@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using Colossal.Mathematics;
 using Game.Net;
@@ -69,13 +68,10 @@ namespace Noodle.Mod
             var types = new List<Entity>();
             string Add(ConnectPath path, HighwayCatalog.Entry road, HighwayPick source, bool reverse)
             {
-                foreach (var p in path.Points)
-                {
-                    if (Math.Abs(p.Curvature) * road.Width * .5 >= 1)
-                        return "The inside edge folds back. Lengthen the merge or reduce the side offset.";
-                }
-                if (!NativeFit.TryFit(path, out var fit, Math.Min(20, Math.Max(5, road.Width * .625))) &&
-                    !NativeFit.TryFit(path, out fit, 3)) return "Lengthen the merge to ease the bend.";
+                if (path.FoldsInsideEdge(road.Width))
+                    return "The inside edge folds back. Lengthen the merge or reduce the side offset.";
+                if (!NativeFit.TryFitWithFallback(path, out var fit, NativeFit.PreferredSpan(road.Width)))
+                    return "Lengthen the merge to ease the bend.";
                 bool flip = road.Reverse != reverse;
                 var arm = RoadPlan.Fitted(em, ref heights, road.Prefab, path, fit, flip);
                 if (source != null)
