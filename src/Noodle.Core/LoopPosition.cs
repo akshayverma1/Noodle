@@ -207,7 +207,7 @@ namespace Noodle.Core
             layout.OutRadius = rb;
             layout.Moved = true;
             layout.CrossingAngle = angle;
-            layout.DeckLimit = Deck(footprint, footprint + 8 + 2 / Sin(angle), shortest, shortest);
+            layout.DeckLimit = Deck(footprint, IdealDeck(footprint, angle), shortest, shortest);
             layout.Over = basis.Over;
             layout.Clearance = basis.Clearance;
             var moved = new Alignment(a, b, saved.width, eased, saved.ratio, layout);

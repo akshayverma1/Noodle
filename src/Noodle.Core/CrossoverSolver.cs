@@ -27,6 +27,9 @@ namespace Noodle.Core
         private static double Footprint(double halfWidth, double angle) =>
             halfWidth * (1 + Abs(Cos(angle))) / Sin(angle);
 
+        // Use the same flat allowance for an automatic crossing and a dragged loop.
+        private static double IdealDeck(double footprint, double angle) => footprint + 8 + 2 / Sin(angle);
+
         // Keep some approach length for the climb, but never shorten a
         // level deck into the projected width of the crossing itself. Keep
         // extra flat length on the straight, clear of the approach spiral.
@@ -169,7 +172,7 @@ namespace Noodle.Core
                 double factor = Span(sweep, transition, eased) / (2 * Cos(angle0 / 2));
                 double footprint = Footprint(halfWidth, angle0);
                 double room = Min(approach, departure);
-                double deck = Deck(footprint, footprint + 8 + 2 / Sin(angle0), room, room);
+                double deck = Deck(footprint, IdealDeck(footprint, angle0), room, room);
                 // Before the second pick, or just after changing road type,
                 // the panel may not yet know this angle-dependent limit.
                 double exactRadius = clampToMinimum ? Max(radius, RadiusFloor(halfWidth, angle0, ratio, eased)) : radius;
@@ -221,7 +224,7 @@ namespace Noodle.Core
                     // A single span must cross both road edges with no junction inside.
                     // Skip unrepresentable approaches only when fitting native segments.
                     if (accept != null && 2 * footprint > NativeFit.MaxLength) continue;
-                    double idealDeck = footprint + 8 + 2 / Sin(angle);
+                    double idealDeck = IdealDeck(footprint, angle);
                     for (int sign = 1; sign >= -1; sign -= 2)
                     {
                         if (hand.HasValue && hand.Value != (sign > 0)) continue;
