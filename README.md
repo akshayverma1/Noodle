@@ -30,13 +30,12 @@ I built Noodle because I wanted to be able to draw that ramp as easily as I coul
 - **Split and merge highways.** Divide a two-way road into two parallel one-way roads, or bring the two back together. Drag the handles to turn the new section or shift it sideways.
 - **Draw smooth curves freehand.** Sketch a sweeping bend or a series of S-curves. Noodle uses clothoids to ease the road into and out of each turn.
 - **Lay train, subway and tram tracks.** All nine tools work on standalone tracks. Fill a gap with **Connect**, take a branch off the main line with **Ramp**, or split a double track into two one-way lines with **Divide**.
-- **Build walking and cycling paths.** All nine tools work on standalone paths too. Add a branch halfway along a path or draw a return bend between two parallel paths.
+- **Build walking and cycling paths.** All nine tools work on standalone paths too. Build sweeping connections in your parks and greenways.
 - **Draw parallel networks.** Pick two nodes and drag to set the gap. The copy follows the bends and keeps the type and structure of each section, even where a quay becomes a bridge.
 - **Draw at a fixed grade.** Set a 4% grade and the road climbs 4 metres for every 100 metres on the map. You don’t have to keep adjusting its elevation relative to the terrain.
 - **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath or take it to a specific elevation and hold it there. Use parabolic curves to ease from one grade to the next, just as road designers do.
 - **Move a road without losing the curve.** Drag a segment or a junction and the neighbouring curves adjust with it. A sideways move keeps the original heights.
 - **Smooth out existing roads.** Pick a stretch that runs through junctions, tram stops or a change in lane count. Noodle keeps the median aligned as the road widens.
-- **Undo an edit.** Move, Slope and Smooth share one history. Undo brings you back to the tool and the selection you were working on.
 - **Find the bit that looks off.** Use the curvature comb to see where a bend suddenly tightens, or inspect the curvature and elevation profiles along the road. Snapping helps you line things up as you draw.
 
 <p align="center">
@@ -50,8 +49,6 @@ I built Noodle because I wanted to be able to draw that ramp as easily as I coul
 </p>
 
 ## A Little Detour into Clothoids
-
-I’d never heard of a clothoid before I started working on Noodle.
 
 You can join a straight road to a perfectly circular bend, get the tangents to line up exactly and still end up with a road that looks a bit off.
 
