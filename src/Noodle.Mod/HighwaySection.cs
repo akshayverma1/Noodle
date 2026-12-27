@@ -40,47 +40,37 @@ namespace Noodle.Mod
             return result;
         }
 
-        // A height edit follows the physical network. A lane can start, end,
-        // split, or be restricted to buses without breaking that network.
-        internal static bool HeightEdge(EntityManager em, Entity edge)
+        private static bool TryGeometry(EntityManager em, Entity edge, bool tracks, out Entity type, out TrackTypes track)
         {
+            type = Entity.Null;
+            track = TrackTypes.None;
             if (!em.HasComponent<Edge>(edge) || !em.HasComponent<Curve>(edge) ||
                 !em.HasComponent<PrefabRef>(edge) || em.HasComponent<Temp>(edge) ||
                 em.HasComponent<Deleted>(edge) || em.HasComponent<Owner>(edge) || em.HasComponent<Fixed>(edge))
                 return false;
-            var type = em.GetComponentData<PrefabRef>(edge).m_Prefab;
-            return em.HasComponent<NetGeometryData>(type) && (em.HasComponent<Road>(edge) ||
-                TrackGeometry.Supported(TrackGeometry.Kind(em, type)));
+            type = em.GetComponentData<PrefabRef>(edge).m_Prefab;
+            if (!em.HasComponent<NetGeometryData>(type)) return false;
+            if (em.HasComponent<Road>(edge)) return true;
+            if (!tracks) return false;
+            track = TrackGeometry.Kind(em, type);
+            return TrackGeometry.Supported(track);
         }
 
-        internal static HighwaySection ReadHeight(EntityManager em, Entity edge)
+        // Height edits follow the physical network, even across lane changes or bus restrictions.
+        internal static bool HeightEdge(EntityManager em, Entity edge) => TryGeometry(em, edge, true, out _, out _);
+        internal static HighwaySection ReadHeight(EntityManager em, Entity edge) => Read(em, edge, true, heightOnly: true);
+
+        internal static HighwaySection Read(EntityManager em, Entity edge, bool tracks = false, bool heightOnly = false)
         {
-            if (!HeightEdge(em, edge)) return null;
-            Entity type = em.GetComponentData<PrefabRef>(edge).m_Prefab;
-            return new HighwaySection
+            if (!TryGeometry(em, edge, tracks, out var type, out var track)) return null;
+            var source = new HighwaySection
             {
-                Id = edge, Type = type, geometryOnly = true,
+                Id = edge, Type = type, Track = track, geometryOnly = heightOnly,
                 Ends = em.GetComponentData<Edge>(edge), Axis = em.GetComponentData<Curve>(edge).m_Bezier,
-                Width = em.GetComponentData<NetGeometryData>(type).m_DefaultWidth,
-                Track = em.HasComponent<Road>(edge) ? TrackTypes.None : TrackGeometry.Kind(em, type)
+                Width = em.GetComponentData<NetGeometryData>(type).m_DefaultWidth
             };
-        }
-
-        internal static HighwaySection Read(EntityManager em, Entity edge, bool tracks = false)
-        {
-            if (!em.HasComponent<Edge>(edge) || !em.HasComponent<PrefabRef>(edge) ||
-                !em.HasComponent<Curve>(edge) || em.HasComponent<Owner>(edge) || em.HasComponent<Fixed>(edge)) return null;
-            var source = new HighwaySection { Id = edge, Type = em.GetComponentData<PrefabRef>(edge).m_Prefab,
-                Ends = em.GetComponentData<Edge>(edge), Axis = em.GetComponentData<Curve>(edge).m_Bezier };
-            if (tracks && !em.HasComponent<Road>(edge))
-            {
-                source.Track = TrackGeometry.Kind(em, source.Type);
-                if (!TrackGeometry.Supported(source.Track)) return null;
-            }
-            if (!em.HasComponent<NetGeometryData>(source.Type) ||
-                !(source.Rail ? TrackGeometry.Read(em, edge, source.Snapshot, null) :
-                HighwayLanes.ReadLanes(em, edge, source.Snapshot, null))) return null;
-            source.Width = em.GetComponentData<NetGeometryData>(source.Type).m_DefaultWidth;
+            if (heightOnly) return source;
+            if (!HighwayLanes.ReadLanes(em, edge, source.Snapshot, null, source.Rail)) return null;
             int fStart = 0, fEnd = 0, bStart = 0, bEnd = 0;
             foreach (var piece in source.Snapshot)
             {
@@ -108,8 +98,7 @@ namespace Noodle.Mod
         }
 
         internal bool Current(EntityManager em) => (geometryOnly ? HeightEdge(em, Id) :
-            Rail ? TrackGeometry.Read(em, Id, null, Snapshot) :
-            HighwayLanes.ReadLanes(em, Id, null, Snapshot)) &&
+            HighwayLanes.ReadLanes(em, Id, null, Snapshot, Rail)) &&
             em.GetComponentData<PrefabRef>(Id).m_Prefab == Type &&
             em.GetComponentData<Curve>(Id).m_Bezier.Equals(Axis) && em.GetComponentData<Edge>(Id).Equals(Ends);
 

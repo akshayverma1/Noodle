@@ -230,37 +230,55 @@ namespace Noodle.Mod
         // On recheck, compare the snapshot in place. A regenerated lane must never silently
         // replace the user's selection, even when the number of lanes is unchanged.
         internal static bool ReadLanes(EntityManager em, Entity edge, List<Piece> collect,
-            IReadOnlyList<Piece> expected)
+            IReadOnlyList<Piece> expected, bool rail = false)
         {
-            if (!Live(em, edge) || !em.HasComponent<Game.Net.Edge>(edge)
-                || !em.HasComponent<Road>(edge) || !em.HasBuffer<SubLane>(edge)) return false;
+            if (!Live(em, edge) || !em.HasComponent<Game.Net.Edge>(edge) ||
+                (!rail && !em.HasComponent<Road>(edge)) || !em.HasBuffer<SubLane>(edge)) return false;
 
-            var subLanes = em.GetBuffer<SubLane>(edge, true);
             int count = 0;
-            for (int i = 0; i < subLanes.Length; i++)
+            bool Record(Piece p)
             {
-                Entity lane = subLanes[i].m_SubLane;
-                if (!Live(em, lane)) return false;
-                if (!em.HasComponent<EdgeLane>(lane) || !em.HasComponent<CarLane>(lane)
-                    || em.HasComponent<MasterLane>(lane) || em.HasComponent<SecondaryLane>(lane)) continue;
-
-                var flags = em.GetComponentData<CarLane>(lane).m_Flags;
-                if ((flags & CarLaneFlags.SideConnection) != 0) continue;
-                if (!em.HasComponent<Game.Prefabs.PrefabRef>(lane)) return false;
-                Entity prefab = em.GetComponentData<Game.Prefabs.PrefabRef>(lane).m_Prefab;
-                if (!em.Exists(prefab) || !em.HasComponent<Game.Prefabs.CarLaneData>(prefab)) return false;
-                if ((flags & (CarLaneFlags.PublicOnly | CarLaneFlags.Forbidden)) != 0 ||
-                    !AllowsPersonalCars(em.GetComponentData<Game.Prefabs.CarLaneData>(prefab))) continue;
-                if ((flags & (CarLaneFlags.Twoway | CarLaneFlags.Runway)) != 0
-                    || !em.HasComponent<NetCurve>(lane)) return false;
+                if (expected != null && (count >= expected.Count || p.Entity != expected[count].Entity ||
+                    !p.Curve.Equals(expected[count].Curve) || !p.Delta.Equals(expected[count].Delta))) return false;
+                collect?.Add(p);
+                ++count;
+                return true;
+            }
+            foreach (var sub in em.GetBuffer<SubLane>(edge, true))
+            {
+                var lane = sub.m_SubLane;
+                // Road picks reject any stale child. Tracks only inspect physical track lanes.
+                if (!rail && !Live(em, lane)) return false;
+                if (!em.HasComponent<EdgeLane>(lane) || em.HasComponent<MasterLane>(lane) ||
+                    em.HasComponent<SecondaryLane>(lane)) continue;
+                bool shared = false;
+                if (rail)
+                {
+                    if (!em.HasComponent<TrackLane>(lane)) continue;
+                    if (!Live(em, lane) || !em.HasComponent<NetCurve>(lane)) return false;
+                    var flags = em.GetComponentData<TrackLane>(lane).m_Flags;
+                    if ((flags & (TrackLaneFlags.Station | TrackLaneFlags.Switch | TrackLaneFlags.LevelCrossing)) != 0)
+                        return false;
+                    shared = (flags & TrackLaneFlags.Twoway) != 0;
+                }
+                else
+                {
+                    if (!em.HasComponent<CarLane>(lane)) continue;
+                    var flags = em.GetComponentData<CarLane>(lane).m_Flags;
+                    if ((flags & CarLaneFlags.SideConnection) != 0) continue;
+                    if (!em.HasComponent<Game.Prefabs.PrefabRef>(lane)) return false;
+                    var prefab = em.GetComponentData<Game.Prefabs.PrefabRef>(lane).m_Prefab;
+                    if (!em.Exists(prefab) || !em.HasComponent<Game.Prefabs.CarLaneData>(prefab)) return false;
+                    if ((flags & (CarLaneFlags.PublicOnly | CarLaneFlags.Forbidden)) != 0 ||
+                        !AllowsPersonalCars(em.GetComponentData<Game.Prefabs.CarLaneData>(prefab))) continue;
+                    if ((flags & (CarLaneFlags.Twoway | CarLaneFlags.Runway)) != 0 ||
+                        !em.HasComponent<NetCurve>(lane)) return false;
+                }
 
                 var curve = em.GetComponentData<NetCurve>(lane).m_Bezier;
                 var delta = em.GetComponentData<EdgeLane>(lane).m_EdgeDelta;
-                if (expected != null && (count >= expected.Count || expected[count].Entity != lane
-                    || !curve.Equals(expected[count].Curve) || !delta.Equals(expected[count].Delta)))
-                    return false;
-                collect?.Add(new Piece(curve, delta, lane));
-                count++;
+                if (!Record(new Piece(curve, delta, lane))) return false;
+                if (shared && !Record(new Piece(MathUtils.Invert(curve), delta.yx, lane))) return false;
             }
             return count > 0 && (expected == null || count == expected.Count);
         }

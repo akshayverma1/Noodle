@@ -1,13 +1,10 @@
 using System.Collections.Generic;
-using Colossal.Mathematics;
 using Game.Common;
 using Game.Net;
 using RoadData = Game.Prefabs.RoadData;
 using TrackData = Game.Prefabs.TrackData;
 using PathNode = Game.Pathfind.PathNode;
-using Game.Tools;
 using Unity.Entities;
-using Piece = Noodle.Mod.HighwayLanes.Piece;
 
 namespace Noodle.Mod
 {
@@ -22,38 +19,6 @@ namespace Noodle.Mod
             em.HasComponent<TrackData>(prefab) && !em.HasComponent<RoadData>(prefab)
                 ? em.GetComponentData<TrackData>(prefab).m_TrackType : TrackTypes.None;
 
-        internal static bool Read(EntityManager em, Entity edge, List<Piece> collect, IReadOnlyList<Piece> expected)
-        {
-            if (!em.Exists(edge) || !em.HasComponent<Edge>(edge) || em.HasComponent<Deleted>(edge) ||
-                em.HasComponent<Temp>(edge) || !em.HasBuffer<SubLane>(edge)) return false;
-            int count = 0;
-            var children = em.GetBuffer<SubLane>(edge, true);
-            for (int j = 0; j < children.Length; ++j)
-            {
-                var sub = children[j];
-                var lane = sub.m_SubLane;
-                if (!em.HasComponent<TrackLane>(lane) || !em.HasComponent<EdgeLane>(lane) ||
-                    em.HasComponent<MasterLane>(lane) || em.HasComponent<SecondaryLane>(lane)) continue;
-                if (!em.HasComponent<Curve>(lane) || em.HasComponent<Deleted>(lane) ||
-                    em.HasComponent<Temp>(lane) || (em.GetComponentData<TrackLane>(lane).m_Flags &
-                    (TrackLaneFlags.Station | TrackLaneFlags.Switch | TrackLaneFlags.LevelCrossing)) != 0) return false;
-                var curve = em.GetComponentData<Curve>(lane).m_Bezier;
-                var delta = em.GetComponentData<EdgeLane>(lane).m_EdgeDelta;
-                bool Record(Piece p)
-                {
-                    if (expected != null && (count >= expected.Count || expected[count].Entity != lane ||
-                        !p.Curve.Equals(expected[count].Curve) || !p.Delta.Equals(expected[count].Delta))) return false;
-                    collect?.Add(p);
-                    ++count;
-                    return true;
-                }
-                if (!Record(new Piece(curve, delta, lane))) return false;
-                if ((em.GetComponentData<TrackLane>(lane).m_Flags & TrackLaneFlags.Twoway) != 0 &&
-                    !Record(new Piece(MathUtils.Invert(curve), delta.yx, lane))) return false;
-            }
-            return count != 0 && (expected == null || count == expected.Count);
-        }
-
         // Track node lanes can be single-direction or shared in both
         // directions. Verify actual path nodes, including a two-way track
         // whose edge happens to be stored the other way round.
@@ -66,10 +31,8 @@ namespace Noodle.Mod
                 if (!paths.TryGetValue(from, out var next)) paths.Add(from, next = new List<PathNode>());
                 next.Add(to);
             }
-            var links = em.GetBuffer<SubLane>(node, true);
-            for (int j = 0; j < links.Length; ++j)
+            foreach (var sub in em.GetBuffer<SubLane>(node, true))
             {
-                var sub = links[j];
                 var e = sub.m_SubLane;
                 if (!em.HasComponent<TrackLane>(e) || !em.HasComponent<Lane>(e) ||
                     em.HasComponent<Deleted>(e)) continue;
@@ -89,10 +52,8 @@ namespace Noodle.Mod
                 var ends = em.GetComponentData<Edge>(road);
                 if (ends.m_Start != node && ends.m_End != node) return false;
                 float at = ends.m_Start == node ? 0 : 1;
-                var children = em.GetBuffer<SubLane>(road, true);
-                for (int j = 0; j < children.Length; ++j)
+                foreach (var sub in em.GetBuffer<SubLane>(road, true))
                 {
-                    var sub = children[j];
                     var e = sub.m_SubLane;
                     if (!em.HasComponent<TrackLane>(e) || !em.HasComponent<Lane>(e) ||
                         !em.HasComponent<EdgeLane>(e) || em.HasComponent<MasterLane>(e) ||

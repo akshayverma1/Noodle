@@ -168,6 +168,19 @@ namespace Noodle.Mod
             return true;
         }
 
+        private Entity NodeAt(Entity edge, bool end)
+        {
+            var data = em.GetComponentData<Edge>(edge);
+            return end ? data.m_End : data.m_Start;
+        }
+
+        // A continuous road needs a route in each direction that carries lanes.
+        private bool RoadJoin(Entity a, Entity node, Entity b, int forward, int back)
+        {
+            ReadJunction(node);
+            return Pass(a, node, b, forward) && Pass(b, node, a, back);
+        }
+
         // Courses for both sides are already ordered along each submitted
         // centreline. Traverse them in traffic direction, including portal cuts.
         private bool Chain(Entity[] roads, int first, int end, HighwayCatalog.Entry type)
@@ -175,16 +188,11 @@ namespace Noodle.Mod
             if (type == null || first < 0 || end <= first) return false;
             for (int i = first + 1; i < end; ++i)
             {
-                var node = em.GetComponentData<Edge>(roads[i]).m_Start;
+                var node = NodeAt(roads[i], false);
                 var a = roads[type.Reverse ? i : i - 1];
                 var b = roads[type.Reverse ? i - 1 : i];
-                if (type.Rail)
-                {
-                    if (!TrackGeometry.Through(em, a, node, b)) return false;
-                    continue;
-                }
-                ReadJunction(node);
-                if (!Pass(a, node, b, type.Lanes) || !Pass(b, node, a, type.Back)) return false;
+                if (type.Rail ? !TrackGeometry.Through(em, a, node, b) :
+                    !RoadJoin(a, node, b, type.Lanes, type.Back)) return false;
             }
             return true;
         }
@@ -198,10 +206,9 @@ namespace Noodle.Mod
             {
                 unsafeCount = 0;
                 lastUnsafe = Entity.Null;
-                if (plan.BuildType?.Rail == true && (plan.Drawing != null || plan.Start != null))
-                    return CheckTracks(plan, geometry);
-                if (plan.Drawing != null) return CheckDraw(plan, geometry);
-                if (plan.Design != null) return CheckNetwork(plan, geometry, catalog);
+                if (plan.Drawing != null || (plan.BuildType?.Rail == true && plan.Start != null))
+                    return CheckPath(plan, geometry);
+                if (plan.Design != null) return CheckNetwork(plan, geometry);
                 var type = plan.BuildType ?? catalog.Find(plan.Prefab);
                 return type == null ? "Choose an available road." : CheckRamp(plan, geometry.Roads, type);
             }
@@ -217,37 +224,6 @@ namespace Noodle.Mod
                 if (Test() != null) FlaggedJunction = lastUnsafe;
             }
             return problem;
-        }
-
-        private string CheckTracks(RoadPlan plan, PreviewGeometry geometry)
-        {
-            var edges = geometry.Roads;
-            var first = edges[0];
-            var last = edges[geometry.Count - 1];
-            var start = em.GetComponentData<Edge>(first).m_Start;
-            var end = em.GetComponentData<Edge>(last).m_End;
-            if (!Chain(edges, 0, geometry.Count, plan.BuildType))
-                return "The tracks don’t meet along this bend. Try a wider turn.";
-            if (plan.Drawing?.Closed == true)
-                return start == end && TrackGeometry.Through(em, last, start, first) ? null :
-                    "The tracks don’t meet at the first point. Move the nearest bend.";
-            bool Connected(bool atA)
-            {
-                bool atStart = atA != plan.BuildType.Reverse;
-                var node = atStart ? start : end;
-                Entity existing;
-                if (plan.Drawing != null)
-                {
-                    var point = atA ? plan.Drawing.Start : plan.Drawing.End;
-                    if (!point.Attached) return true;
-                    if (!JoinPoint.EndsAt(em, node, point.Node)) return false;
-                    existing = atA ? plan.Drawing.Approach : plan.Drawing.Departure;
-                }
-                else existing = atA ? plan.Start.Entering : plan.End.Leaving;
-                return existing != Entity.Null && TrackGeometry.Through(em, existing, node, atStart ? first : last);
-            }
-            return Connected(true) && Connected(false) ? null :
-                "The tracks don’t connect. Check the direction and number of tracks at each end.";
         }
 
         private string CheckIntersection(JoinPoint join, RoadPlan plan, PreviewGeometry geometry)
@@ -284,44 +260,51 @@ namespace Noodle.Mod
             return null;
         }
 
-        private string CheckDraw(RoadPlan plan, PreviewGeometry geometry)
+        // Draw and rail Connect use the same endpoint order, even on a reversed prefab.
+        private string CheckPath(RoadPlan plan, PreviewGeometry geometry)
         {
             var type = plan.BuildType;
             var roads = geometry.Roads;
-            if (!Chain(roads, 0, geometry.Count, type)) return "Traffic cannot travel the full length of the new road.";
-            foreach (var join in plan.Drawing.Junctions)
+            var drawing = plan.Drawing;
+            if (!Chain(roads, 0, geometry.Count, type))
+                return type?.Rail == true ? "The tracks don’t meet along this bend. Try a wider turn." :
+                    "Traffic cannot travel the full length of the new road.";
+            if (!type.Rail)
             {
-                var issue = CheckIntersection(join, plan, geometry);
-                if (issue != null) return issue;
+                foreach (var join in drawing.Junctions)
+                {
+                    var issue = CheckIntersection(join, plan, geometry);
+                    if (issue != null) return issue;
+                }
             }
-            if (plan.Drawing.Closed)
+            var first = roads[0];
+            var last = roads[geometry.Count - 1];
+            if (drawing?.Closed == true)
             {
-                var node = em.GetComponentData<Edge>(roads[0]).m_Start;
-                ReadJunction(node);
-                var last = roads[geometry.Count - 1];
-                var incoming = type.Reverse ? roads[0] : last;
-                var outgoing = type.Reverse ? last : roads[0];
-                if (!Pass(incoming, node, outgoing, type.Lanes) || !Pass(outgoing, node, incoming, type.Back))
+                var node = NodeAt(first, false);
+                if (type.Rail)
+                    return node == NodeAt(last, true) && TrackGeometry.Through(em, last, node, first) ? null :
+                        "The tracks don’t meet at the first point. Move the nearest bend.";
+                if (!RoadJoin(type.Reverse ? first : last, node, type.Reverse ? last : first, type.Lanes, type.Back))
                     return "The lanes do not meet at the first point. Move the nearest bend.";
             }
-            bool Connected(bool first)
+            bool Connected(bool atA)
             {
-                var point = first ? plan.Drawing.Start : plan.Drawing.End;
-                if (!point.Attached) return true;
-                var existing = first ? plan.Drawing.Approach : plan.Drawing.Departure;
+                var point = drawing == null ? default : atA ? drawing.Start : drawing.End;
+                if (drawing != null && !point.Attached) return true;
+                var existing = drawing == null ? (atA ? plan.Start.Entering : plan.End.Leaving) :
+                    (atA ? drawing.Approach : drawing.Departure);
                 if (existing == Entity.Null) return false;
-                var drawn = roads[first != type.Reverse ? 0 : geometry.Count - 1];
-                var ends = em.GetComponentData<Edge>(drawn);
-                var node = first != type.Reverse ? ends.m_Start : ends.m_End;
-                if (!JoinPoint.EndsAt(em, node, point.Node)) return false;
-                ReadJunction(node);
-                var a = first ? existing : drawn;
-                var b = first ? drawn : existing;
-                return Pass(a, node, b) && Pass(b, node, a, type.Back);
+                bool atStart = atA != type.Reverse;
+                var drawn = atStart ? first : last;
+                var node = NodeAt(drawn, !atStart);
+                if (drawing != null && !JoinPoint.EndsAt(em, node, point.Node)) return false;
+                if (type.Rail) return TrackGeometry.Through(em, existing, node, drawn);
+                return RoadJoin(atA ? existing : drawn, node, atA ? drawn : existing, 1, type.Back);
             }
-            if (!Connected(true) || !Connected(false))
-                return "The snapped lanes don’t connect. Check the direction and road type.";
-            return null;
+            if (Connected(true) && Connected(false)) return null;
+            return type.Rail ? "The tracks don’t connect. Check the direction and number of tracks at each end." :
+                "The snapped lanes don’t connect. Check the direction and road type.";
         }
 
         // A height-only edit can cross a lane drop, junction or a road
@@ -378,7 +361,7 @@ namespace Noodle.Mod
             return null;
         }
 
-        private string CheckNetwork(RoadPlan plan, PreviewGeometry geometry, HighwayCatalog catalog)
+        private string CheckNetwork(RoadPlan plan, PreviewGeometry geometry)
         {
             var design = plan.Design;
             var pick = design.Pick;
@@ -409,20 +392,19 @@ namespace Noodle.Mod
                     if (geometry.Count < offset + expectedSections) return "This edit would add road sections. Choose a shorter stretch.";
                     for (int i = 1; i < expectedSections; ++i)
                     {
-                        var ends = em.GetComponentData<Edge>(roads[offset + i - 1]);
-                        var join = Back(i - 1) ? ends.m_Start : ends.m_End;
-                        var after = em.GetComponentData<Edge>(roads[offset + i]);
-                        if (join != (Back(i) ? after.m_End : after.m_Start))
+                        var before = roads[offset + i - 1];
+                        var after = roads[offset + i];
+                        var join = NodeAt(before, !Back(i - 1));
+                        if (join != NodeAt(after, Back(i)))
                             return "Two sections would come apart. Reduce the bend.";
                         if (run.Sections[0].Rail)
                         {
-                            if (!TrackGeometry.Through(em, roads[offset + i - 1], join, roads[offset + i]))
+                            if (!TrackGeometry.Through(em, before, join, after))
                                 return "A track would end here. Try a gentler grade.";
                             continue;
                         }
-                        ReadJunction(join);
-                        if (!Pass(roads[offset + i - 1], join, roads[offset + i], flip ? run.Backward : run.Forward) ||
-                            !Pass(roads[offset + i], join, roads[offset + i - 1], flip ? run.Forward : run.Backward))
+                        if (!RoadJoin(before, join, after, flip ? run.Backward : run.Forward,
+                            flip ? run.Forward : run.Backward))
                             return "Traffic cannot follow this curve. Reduce the bend.";
                     }
                     offset += expectedSections;
@@ -431,8 +413,7 @@ namespace Noodle.Mod
             }
             var parent = design.FirstPart > 0 ? roads[0] : plan.ParentPreview;
             if (parent == Entity.Null) return "Waiting for the junction.";
-            var parentEnds = em.GetComponentData<Edge>(parent);
-            var node = design.ParentReversed ? parentEnds.m_Start : parentEnds.m_End;
+            var node = NodeAt(parent, !design.ParentReversed);
             int first = geometry.First(design.FirstPart), second = geometry.First(design.SecondPart);
             var through = plan.BuildType;
             var branch = plan.SecondType;
@@ -486,11 +467,6 @@ namespace Noodle.Mod
             var fromRoad = design.Pick == design.Inlet ? plan.ParentPreview : plan.OtherParentPreview;
             var toRoad = design.Pick == design.Inlet ? plan.OtherParentPreview : plan.ParentPreview;
             if (fromRoad == Entity.Null || toRoad == Entity.Null) return "Waiting for both road ends.";
-            Entity NodeAt(Entity edge, bool end)
-            {
-                var data = em.GetComponentData<Edge>(edge);
-                return end ? data.m_End : data.m_Start;
-            }
             var a = NodeAt(fromRoad, design.Inlet.FromEnd);
             var b = NodeAt(toRoad, design.Outlet.FromEnd);
             var stem = roads[both.Reverse ? geometry.Count - 1 : last];
@@ -540,16 +516,19 @@ namespace Noodle.Mod
                 if (drop) ShowGroup(a, first, to.Count);
                 else ShowTurn(a, a.Lane - 1, selected, mask);
             }
-            for (int i = 1; i < count; ++i)
+            // Carry the reachable lanes across each seam in travel order.
+            // Part(i) has the same physical junction for both directions.
+            bool Cross(int i, bool returning)
             {
-                var ends = em.GetComponentData<Edge>(Part(i));
-                var node = type.Reverse ? ends.m_End : ends.m_Start;
+                var node = NodeAt(Part(i), type.Reverse);
                 ReadJunction(node);
-                if (!ReadPorts(Part(i - 1), node, true, from) || !ReadPorts(Part(i), node, false, to) ||
-                    from.Count != type.Lanes || to.Count != type.Lanes ||
-                    (mask = Follow(mask)) == 0)
-                    return "The new lanes do not join. Change the curve.";
+                int lanes = returning ? type.Back : type.Lanes;
+                return ReadPorts(Part(returning ? i : i - 1), node, true, from) &&
+                    ReadPorts(Part(returning ? i - 1 : i), node, false, to) &&
+                    from.Count == lanes && to.Count == lanes && (mask = Follow(mask)) != 0;
             }
+            for (int i = 1; i < count; ++i)
+                if (!Cross(i, false)) return "The new lanes do not join. Change the curve.";
             ReadJunction(b.Junction);
             if (!Through(b)) return "Through traffic would stop at B. Move the entrance.";
             if (!ReadPorts(Part(count - 1), b.Junction, true, from) || !ReadPorts(b.Leaving, b.Junction, false, to) ||
@@ -577,14 +556,7 @@ namespace Noodle.Mod
                 if (!ReadPorts(Other(b), b.Junction, true, from) || !ReadPorts(Part(count - 1), b.Junction, false, to) ||
                     to.Count != type.Back || (mask = Follow(uint.MaxValue)) == 0) return "No return movement from B.";
                 for (int i = count - 1; i > 0; --i)
-                {
-                    var ends = em.GetComponentData<Edge>(Part(i));
-                    var node = type.Reverse ? ends.m_End : ends.m_Start;
-                    ReadJunction(node);
-                    if (!ReadPorts(Part(i), node, true, from) || !ReadPorts(Part(i - 1), node, false, to) ||
-                        from.Count != type.Back || to.Count != type.Back || (mask = Follow(mask)) == 0)
-                        return "The return lanes don’t connect.";
-                }
+                    if (!Cross(i, true)) return "The return lanes don’t connect.";
                 ReadJunction(a.Junction);
                 if (!ReadPorts(Part(0), a.Junction, true, from) || !ReadPorts(Other(a), a.Junction, false, to) ||
                     from.Count != type.Back || Follow(mask) == 0) return "No return movement into A.";
