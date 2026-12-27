@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
+const audit = process.argv.includes("--audit") ? await import("./audit-panel.mjs") : null;
 
 // Exercise the shipped React components against simulated game bindings. The
 // interactive Plains check covers Cohtml sizing, hit tests and native meshes.
 const bindings = {}, commands = [], samples = [], edits = [], listeners = new Map();
 const slots = new Map();
 let context, state = {}, flush = [];
+// Deliberately different catalog limits catch a panel that second-guesses
+// the game. Keep ordinary settings populated even in sparse tool fixtures.
+const settings = { reach: 0, angle: 6, transition: 26, spiral: 39, maxRoad: 6, maxRail: 1.5 };
 const roadData = {
+    maxLanes: 4, maxAngle: 85.75, angleStep: .25, minTransition: 11, maxTransition: 41,
+    minSpiral: 12, maxSpiral: 104, maxGrade: 22, gradeStep: .2, roadDefault: 7.5, railDefault: 2,
     ramp: 1, names: ["Auto", "One-Lane Highway", "Two-Lane Highway", "Three-Lane Highway", "Four-Lane Highway",
         "Oak Avenue", "Custom interchange", "Bus stop street", "Asymmetric Street",
         "Double Train Track", "Two-Way Train Track", "One-Way Train Track", "Double Tram Track", "One-Way Subway Track"],
@@ -26,6 +32,7 @@ globalThis.window = {
     ...events, innerWidth: 1920, innerHeight: 1080,
     React: {
         createElement(type, props, ...children) {
+            audit?.observe(type, props);
             if (typeof type !== "function") return { type, props: props || {}, children };
             const parent = context;
             context = { key: type.name + "-" + (props.key || ""), index: 0 };
@@ -52,17 +59,21 @@ globalThis.window = {
         }
     },
     "cs2/api": {
-        bindValue: (group, name) => [group, name],
+        bindValue(group, name) {
+            audit?.binding("Value", name);
+            return [group, name];
+        },
         useValue([group, name]) {
             assert.equal(group, "noodle");
             if (name === "editKey") return state.editKey || 0;
             if (name === "shortcut") return state.shortcut ?? "Ctrl + Shift + N";
             if (name === "markers") return JSON.stringify(state.markers || {});
             assert.ok(["preview", "catalog"].includes(name));
-            return JSON.stringify(name === "preview" ? state : roadData);
+            return JSON.stringify(name === "preview" ? { ...settings, ...state } : roadData);
         },
         trigger(group, name, value) {
             assert.equal(group, "noodle");
+            audit?.binding("Trigger", name, value);
             ({ command: commands, cursor: samples, editing: edits })[name].push(value);
         }
     }
@@ -333,11 +344,10 @@ assert.equal(button(menu, "Auto").props["data-noodle-title"], "Auto · Double Tr
 click(menu, "Auto");
 expect("road-0");
 state.rail = false;
-state.connectorLanes = 0;
 Object.assign(state, {
     a: 3, countA: 3, b: 1, countB: 3, backA: 0, backB: 0, sourceA: 3, sourceB: 3, road: 1,
     alongA: true, alongB: true, changeA: 0, changeB: 0, grade: 1.2, rise: 1.19,
-    length: 215.66739, bend: 0, exit: -1.2, cost: -1, status: "Invalid shape", canBuild: false,
+    length: 215.66739, bend: 0, connectorLanes: 1, canBalance: true, status: "Invalid shape", canBuild: false,
     curvature: Array.from({ length: 65 }, (_, i) => Math.sin(i * Math.PI / 32) / 100),
     elevation: Array.from({ length: 65 }, (_, i) => 100 + i / 8)
 });
@@ -354,7 +364,25 @@ assert.match(text(render()), /A 6° · B 0°/);
 state.angleB = 6;
 assert.doesNotMatch(text(render()), /A 6° · B/);
 state.autoAngle = false;
-state.transition = 26;
+assert.match(button(render(), "Reset grade limits").props["data-noodle-tip"], /7.5% for roads and 2% for rail/);
+for (const [label, low, high] of [["End transitions", 11, 41], ["Spiral length", 12, 104]]) {
+    const slider = cls(render(), "noodle-track").find(n => n.props["aria-label"] === label).props;
+    assert.equal(slider["aria-valuemin"], low);
+    assert.equal(slider["aria-valuemax"], high);
+    enter(label, String(low - 1));
+    enter(label, String(high + 1));
+}
+enter("Ramp angle", "86");
+enter("Roads", "23");
+expect();
+enter("Ramp angle", "85.75");
+enter("End transitions", "41");
+enter("Spiral length", "12");
+enter("Roads", "22");
+expect("set-angle:85.75", "set-transition:41", "set-spiral:12", "set-maxRoad:22");
+drag("Ramp angle", 35, 45);
+drag("Roads", 41, 43);
+expect("set-angle:5.25", "set-angle:6.75", "set-maxRoad:5", "set-maxRoad:5.2");
 click(render(), "Bloss");
 click(render(), "Clothoid");
 expect("g3", "g2");
@@ -367,6 +395,9 @@ click(pending, "Balance");
 click(cls(pending, "noodle-lane-change")[0], "Remove");
 click(cls(pending, "noodle-lane-change")[1], "Add");
 expect("balance", "set-changeA:-1", "set-changeB:1");
+state.canBalance = false;
+assert.equal(button(render(), "Balance").props["aria-disabled"], true);
+state.canBalance = true;
 {
     const saved = state;
     state = { ...state, existingA: 1, existingB: 1, alongA: false, alongB: false, road: 0, suggestedRoad: 1, snap: true };
@@ -396,6 +427,10 @@ state.changeA = -1;
 state.changeB = 1;
 state.afterA = 2;
 state.afterB = 4;
+click(render(), "Change Road after B");
+menu = cls(render(), "noodle-picker")[0];
+assert.deepEqual(cls(menu, "noodle-list-item").map(item => item.props.key), [4]);
+click(menu, "Close");
 state.mergeLane = 1;
 assert.match(connectorTip(render()), /Merge into lane 1 of 4/);
 assert.equal(button(render(), "Right"), undefined);
@@ -404,6 +439,7 @@ assert.match(connectorTip(render()), /Merge into lane 4 of 4/);
 const single = { ...state };
 Object.assign(state, { a: 1, countA: 4, b: 3, road: 2, changeA: -2, changeB: 2, mergeLane: 5,
     connectorLanes: 2, balanced: true });
+assert.equal(button(cls(render(), "noodle-lane-change")[0], "Add").props["aria-disabled"], true);
 assert.match(connectorTip(render()), /Exit lanes 1–2 of 4.*Merge lanes 4–5 of 5/);
 click(render(), "Balance");
 expect("keep");
@@ -516,7 +552,7 @@ cls(render(), "noodle-profiles")[0].props.onMouseLeave();
 assert.deepEqual(samples, [16, 48, 0, 64, -1]);
 {
     const previous = state;
-    state = { ...previous, loop: true, length: 200, entry: 0, exit: 0, gradeLimits: false,
+    state = { ...previous, loop: true, length: 200, gradeLimits: false,
         curvature: [0, .01, .01, .01, 0], elevation: [99, 99.5, 105, 99.5, 99],
         distances: [0, 15, 95, 190, 200], grades: [0, 7.3, 0, -4.2, 0] };
     const profile = () => cls(render(), "noodle-profiles")[0];
@@ -544,7 +580,7 @@ assert.deepEqual(samples, [16, 48, 0, 64, -1]);
     state = previous;
 }
 Object.assign(state, { loop: true, over: true, byHeight: false, radius: 65, clearance: 12,
-    minimumRadius: 4, entry: 2.5, firstPass: 40, secondPass: 160, canBuild: true, cost: 15432, status: "Ready", advanced: true, spiral: 39 });
+    minimumRadius: 4, firstPass: 40, secondPass: 160, canBuild: true, status: "Ready", advanced: true, spiral: 39 });
 const loop = render();
 state.autoRadius = true;
 assert.doesNotMatch(text(loop), /U-turn|switchback|385 m/);
@@ -564,7 +600,7 @@ state.autoRadius = false;
 assert.equal(input("Loop radius").props.value, "65");
 assert.equal(cls(loop, "noodle-grid").length, 3);
 assert.doesNotMatch(text(loop), /Ready|150 m/);
-assert.doesNotMatch(text(loop), /15,432|End rise|Cost|Length/);
+assert.doesNotMatch(text(loop), /End rise|Cost|Length/);
 enter("Loop radius", "605.125");
 click(loop, "Auto");
 click(loop, "Build");
@@ -632,6 +668,7 @@ click(render(), "Confirm changes");
 expect("confirm-42");
 
 state = { active: true, mode: 1, picked: true, right: true, splitLanes: 1, outbound: 5, inbound: 0,
+    rampChange: 2, rampLimit: 5, laneAction: -1, commonLanes: 5, throughLanes: 4,
     firstRoad: 4, secondRoad: 1, grade: 0, gap: 0, taper: 72, run: 76, rise: 0, practice: true };
 state.picked = false;
 state.snap = true;
@@ -656,6 +693,25 @@ assert.match(text(split), /Main road lanes 5 → 4.*Main road.*Four-Lane Highway
 assert.doesNotMatch(text(split), /40 m|Forward reach|Side reach|After the run|one-way highway/i);
 for (const label of ["Auto", "Add 1", "Keep", "Remove 1"]) click(split, label);
 expect("ramp-auto", "ramp-add", "ramp-keep", "ramp-remove");
+{
+    // Auto can widen or share instead of dropping a lane. Its resolution
+    // depends on the available road variants in the current city.
+    const saved = state;
+    state = { ...state, outbound: 3, laneAction: 1, commonLanes: 4, throughLanes: 3, rampLimit: 1 };
+    assert.match(text(render()), /Main road lanes 4 → 3/);
+    assert.equal(button(render(), "Increase Ramp lanes").props["aria-disabled"], true);
+    enter("Ramp lanes", "2");
+    expect();
+    for (const [role, expected] of [["Main road", [4]], ["Ramp road", [1, 6, 7]]]) {
+        click(render(), "Change " + role);
+        const picker = cls(render(), "noodle-picker")[0];
+        assert.deepEqual(cls(picker, "noodle-list-item").map(item => item.props.key).sort(), expected);
+        click(picker, "Close");
+    }
+    Object.assign(state, { laneAction: 0, commonLanes: 3, firstRoad: 3 });
+    assert.match(text(render()), /Main road lanes 3 → 3/);
+    state = saved;
+}
 state.splitLanes = 2;
 assert.ok(button(render(), "Add 2"));
 assert.ok(button(render(), "Remove 2"));
@@ -668,6 +724,11 @@ assert.equal(pins[0].props.style.left, "21.11vw");
 assert.equal(pins[0].props.style.top, "41vh");
 assert.ok(pins[0].props.className.includes("noodle-hot"));
 assert.equal(cls(pins[1], "noodle-icon-gap").length, 1);
+for (const glyph of ["a", "b", "center", "center-a", "center-b", "corner", "radius"]) {
+    state.markers = { count: 1, icons: [glyph], hot: [false], x: [5000], y: [5000] };
+    const pin = cls(render(), "noodle-pin-" + glyph)[0];
+    assert.equal(cls(pin, "noodle-icon-" + glyph).length, 1, glyph);
+}
 delete state.markers;
 assert.equal(button(split, "Decrease Road gap").props["aria-disabled"], true);
 withEditClock(preview => {
@@ -759,7 +820,6 @@ state.pointCount = 0;
 assert.equal(button(cls(render(), "noodle-editor")[0], "Parallel"), undefined);
 click(cls(render(), "noodle-tools")[0], "Parallel");
 state.mode = 8;
-state.copyBeside = true;
 assert.doesNotMatch(text(render()), /Smoothing length/);
 assert.match(text(render()), /Pick two nodes/);
 assert.equal(button(render(), "Build"), undefined);
@@ -787,7 +847,6 @@ enter("Edge gap", "3.75");
 click(render(), "Opposite");
 click(render(), "Draw");
 expect("parallel", "left", "set-gap:-2.5", "set-gap:3.75", "copyOpposite", "draw");
-state.copyBeside = false;
 state.advanced = true;
 state.mode = 3;
 Object.assign(state, {picked:false, canUndo:true, canRedo:true});
@@ -987,4 +1046,5 @@ enter("Rise from B", "8.75");
 click(render(), "B");
 click(render(), "Fixed ends");
 expect("slope-end", "set-rise:8.75", "hold-b", "slope-between");
+audit?.report();
 console.log("PASS panel: road filters, balanced groups, live edits, cancellation, held and duplicate keys, text to slider transitions, grade steps, profiles, tooltips, all modes and examples.");

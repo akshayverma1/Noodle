@@ -419,12 +419,6 @@ function fits(c, i, count, back) {
         back > 0 && c.counts[i] === back && c.back[i] === count;
 }
 
-function laneAction(s) { return s.laneAction ?? (s.rampChange === 2 ? -1 : s.rampChange ?? -1); }
-function throughCount(s) { return s.throughLanes ?? s.outbound - (laneAction(s) < 0 ? s.splitLanes : 0); }
-function commonCount(s) { return s.commonLanes ?? s.outbound + (laneAction(s) > 0 ? s.splitLanes : 0); }
-function rampLimit(s) {
-    return s.rampChange === 1 ? 31 - s.outbound : Math.max(1, s.outbound - (s.rampChange === -1 ? 1 : 0));
-}
 function connectorHelp(s, c) {
     if (!s.sourceA) return "Match the roads you pick. If they differ, use the one with fewer lanes." +
         (s.savedRoadChoices ? " This also resets your saved highway and street choices." : "");
@@ -475,12 +469,12 @@ function pickerSpec(s, c, id) {
         automatic: "Match both directions", accept: i => road(i) && c.back[i] > 0 && fits(c, i, s.outbound, s.inbound)
     };
     if (id === "firstRoad" || id === "secondRoad") {
-        const first = id === "firstRoad", split = s.mode === 1, wider = split && laneAction(s) > 0;
-        const count = split ? wider ? commonCount(s) : throughCount(s) : first ? s.outbound : s.inbound;
+        const first = id === "firstRoad", split = s.mode === 1;
+        const count = split ? (s.laneAction > 0 ? s.commonLanes : s.throughLanes) : first ? s.outbound : s.inbound;
         return {
             id, label: split ? (first ? "Main road" : "Ramp road") : (first ? "Outbound road" : "Inbound road"),
             index: s[id], choice: first ? s.firstChoice : s.secondChoice, automatic: "Match the main road",
-            accept: i => road(i) && (split && !first ? c.back[i] === 0 && c.counts[i] <= rampLimit(s)
+            accept: i => road(i) && (split && !first ? c.back[i] === 0 && c.counts[i] <= s.rampLimit
                 : fits(c, i, count, split ? s.inbound : 0))
         };
     }
@@ -667,8 +661,7 @@ function drawControls(s, c, open) {
 }
 function laneChanges(s, c, open) {
     if (!s.b || !s.alongA && !s.alongB) return null;
-    const n = s.connectorLanes || c.counts?.[s.road || s.sourceA] || 1;
-    const canBalance = (!s.alongA || s.countA > n) && (!s.alongB || s.countB + n <= 32);
+    const n = s.connectorLanes;
     function after(id) {
         if (!s["along" + id]) return null;
         const change = s["change" + id] || 0, count = s["count" + id];
@@ -678,12 +671,12 @@ function laneChanges(s, c, open) {
             div("noodle-label noodle-lane-result", count + " → " + value),
             toggle(option("Remove", () => adjust(-1), change < 0, "Remove a lane after " + id + ".", count <= 1),
                 option("Keep", () => adjust(0), change === 0, "Keep the main road and its lanes at " + id + "."),
-                option("Add", () => adjust(1), change > 0, "Add a lane after " + id + ".", count >= 32))),
+                option("Add", () => adjust(1), change > 0, "Add a lane after " + id + ".", count >= c.maxLanes))),
             change ? roadControl(s, c, "after" + id, open, true) : null);
     }
     return div("noodle-block", div("noodle-row noodle-section-title", div("noodle-label", "Main road lanes"),
         button(named("balance", "Balance"), s.balanced ? "keep" : "balance", "noodle-quiet noodle-balance" + (s.balanced ? " noodle-selected" : ""),
-            !canBalance && !s.balanced, s.balanced ? "The exit and merge follow the connector’s lane count. Turn off to keep the original lanes." : canBalance ?
+            !s.canBalance && !s.balanced, s.balanced ? "The exit and merge follow the connector’s lane count. Turn off to keep the original lanes." : s.canBalance ?
             s.alongA && s.alongB ? "Drop " + lanes(n) + " at the exit and add " + lanes(n) + " at the merge." :
             s.alongA ? "Give the exit " + lanes(n) + " from the main road." : "Add " + lanes(n) + " where traffic joins the main road."
             : "Choose a narrower connector to leave room for through traffic.")),
@@ -776,7 +769,7 @@ function shape(s) {
                 tip: "Drag the middle of the curve. From A to B, negative bends left and positive bends right." }) : null);
 }
 
-function advanced(s) {
+function advanced(s, c) {
     return div("noodle-advanced",
         div("noodle-section-title", "Move"),
         field("reach", "Reach", s.reach || 0, {
@@ -789,29 +782,29 @@ function advanced(s) {
             option("Clothoid", "g2", !s.eased, "Tighten the bend at a steady rate, then ease out the same way."),
             option("Bloss", "g3", s.eased, "Make the start and end of each bend more gradual."))),
         div("noodle-block noodle-section-title", "Connect"),
-        field("angle", "Ramp angle", s.angle ?? 6, {
-            unit: "°", min: 0, max: 89.99, range: [0, Math.max(15, s.angle || 0)], precision: .5,
+        field("angle", "Ramp angle", s.angle, {
+            unit: "°", min: 0, max: c.maxAngle, range: [0, Math.max(15, s.angle)], precision: c.angleStep,
             prefix: button("Auto", "angleAuto", "noodle-quiet noodle-fit" + (s.autoAngle ? " noodle-selected" : ""), false,
                 "Give shared lanes room to split. With Anarchy on, a dedicated lane can continue straight into the ramp."),
             restore: s.autoAngle ? () => command("angleAuto") : null,
             tip: "Set how sharply the ramp leaves or joins the road. At 0° it follows the lane before bending away." }),
         s.autoAngle && (s.alongA || s.existingA) && (s.alongB || s.existingB) && s.angleA !== s.angleB
             ? div("noodle-secondary", "A " + s.angleA + "° · B " + s.angleB + "°") : null,
-        field("transition", "End transitions", s.transition ?? 26, { min: 10, max: 45, whole: true,
-            range: [10, 45], precision: 1, unit: "%", tip: "Set how much of the bend to use for each transition. At 25%, the first and last quarters ease you into and out of the turn." }),
-        field("spiral", "Spiral length", s.spiral ?? 39, { min: 10, max: 125, whole: true,
-            range: [10, 125], precision: 1, unit: "%", tip: "Set how gradually the loop tightens. At 50%, a 100 m loop radius gives a 50 m transition." }));
+        field("transition", "End transitions", s.transition, { min: c.minTransition, max: c.maxTransition, whole: true,
+            range: [c.minTransition, c.maxTransition], precision: 1, unit: "%", tip: "Set how much of the bend to use for each transition. At 25%, the first and last quarters ease you into and out of the turn." }),
+        field("spiral", "Spiral length", s.spiral, { min: c.minSpiral, max: c.maxSpiral, whole: true,
+            range: [c.minSpiral, c.maxSpiral], precision: 1, unit: "%", tip: "Set how gradually the loop tightens. At 50%, a 100 m loop radius gives a 50 m transition." }));
 }
 
-function gradeSettings(s) {
+function gradeSettings(s, c) {
     function limit(rail) {
         const id = rail ? "maxRail" : "maxRoad";
         const name = rail ? "Rail" : "Roads";
         const enabled = rail ? s.limitRail : s.limitRoads;
-        const value = rail ? s.maxRail ?? 1.5 : s.maxRoad ?? 6;
+        const value = rail ? s.maxRail : s.maxRoad;
         const label = (rail ? "Rail" : "Road") + " grade limit";
-        return field(id, name, value, { unit: "%", min: 0, max: 100, range: [0, Math.max(rail ? 5 : 12, value)],
-            precision: .1, prefix: button(s.gradeLimits && enabled ? "On" : "Off", rail ? "limitRail" : "limitRoads",
+        return field(id, name, value, { unit: "%", min: 0, max: c.maxGrade, range: [0, Math.max(rail ? 5 : 12, value)],
+            precision: c.gradeStep, prefix: button(s.gradeLimits && enabled ? "On" : "Off", rail ? "limitRail" : "limitRoads",
                 "noodle-quiet noodle-fit" + (s.gradeLimits && enabled ? " noodle-selected" : ""), !s.gradeLimits,
                 !s.gradeLimits ? "Turn on grade limits above to use this setting." :
                 enabled ? "Turn off this grade limit." : "Apply this limit to climbs and descents.",
@@ -823,7 +816,8 @@ function gradeSettings(s) {
             checkbox("Enable grade limits", s.gradeLimits, "gradeLimits",
                 "Block builds that exceed your road or rail limits, even with Anarchy on."),
             div("noodle-flex"),
-            iconButton("Reset grade limits", "reset", "gradeDefaults", "Turn off limits and restore 6% for roads and 1.5% for rail.")),
+            iconButton("Reset grade limits", "reset", "gradeDefaults",
+                "Turn off limits and restore " + format(c.roadDefault) + "% for roads and " + format(c.railDefault) + "% for rail.")),
         limit(false), limit(true));
 }
 
@@ -947,9 +941,9 @@ function network(s, c, open) {
         field("across", "Side offset", s.across, { tip: "Use a negative value to move left or a positive one to move right." }),
         field("height", "Height change", s.height, { range: [-Math.max(16, Math.abs(s.height)), Math.max(16, Math.abs(s.height))],
             tip: "Raise or lower the node relative to its original height." }));
-    const n = s.splitLanes, through = throughCount(s), wide = commonCount(s);
+    const n = s.splitLanes, through = s.throughLanes, wide = s.commonLanes;
     const main = s.onRamp ? through + " → " + wide : wide + " → " + through;
-    const action = s.rampChange ?? -1, amount = n === 1 ? "a lane" : n + " lanes";
+    const action = s.rampChange, amount = n === 1 ? "a lane" : n + " lanes";
     const change = s.onRamp ? "after the merge" : "before the exit";
     const floor = split ? s.gapFloor ?? 0 : 0;
     return div("noodle-network", ramp,
@@ -961,7 +955,7 @@ function network(s, c, open) {
                 option("Keep", "ramp-keep", action === 0, "Keep the main road the same width. Through traffic can share the ramp lane."),
                 option("Remove " + n, "ramp-remove", action === -1, "Use " + amount + " for the ramp by narrowing the main road " +
                     (s.onRamp ? "before the merge." : "after the exit."), s.outbound < 2))),
-            field("lanes", "Ramp lanes", n, { min: 1, max: rampLimit(s), whole: true, unit: "",
+            field("lanes", "Ramp lanes", n, { min: 1, max: s.rampLimit, whole: true, unit: "",
                 restore: () => {
                     set("lanes", n);
                     if (s.firstChoice) set("firstRoad", s.firstChoice);
@@ -1214,8 +1208,8 @@ function Workspace({ state: s, catalog: c }) {
                     "Reset the tool settings. Your draft and grade limits stay as they are.") : null,
                 iconButton("Hide", "close", details ? "advanced" : "profiles", details ? "Close settings and return to the tool." : "Close the profile.")),
             div("noodle-content",
-                details ? advanced(s) : null,
-                details ? gradeSettings(s) : null,
+                details ? advanced(s, c) : null,
+                details ? gradeSettings(s, c) : null,
                 showPlots ? h(Profiles, { state: s, key: s.profileRevision }) : null,
                 showPlots && s.loop && s.secondPass > s.firstPass ? div("noodle-row noodle-crossing-summary",
                     div("noodle-pass-key"), div("noodle-label", s.over ? "Return above entry" : "Entry above return"),

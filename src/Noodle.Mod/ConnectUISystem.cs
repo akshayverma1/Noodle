@@ -1,7 +1,6 @@
 using System;
 using Colossal.UI.Binding;
 using Game;
-using Game.City;
 using Game.Input;
 using Game.UI;
 using Noodle.Core;
@@ -13,7 +12,6 @@ namespace Noodle.Mod
     {
         public override GameMode gameMode => GameMode.Game;
         private ConnectTool tool;
-        private CityConfigurationSystem city;
         private ValueBinding<string> preview, catalog, markers, shortcut;
         private ValueBinding<int> editKey;
         private int editor, requestedKey, sentKey;
@@ -21,7 +19,6 @@ namespace Noodle.Mod
         private const int Intervals = 64;
         private ConnectPath sampledPath;
         private double[] curvature, elevation, grades, distances, corners;
-        private double midpoint;
         private int profileRevision;
         private InputAction closeKey, enterKey;
         private ProxyAction toggleKey;
@@ -29,22 +26,25 @@ namespace Noodle.Mod
         private bool toggleRequested, closeRequested, finishRequested;
 
         [Serializable]
-        private struct RoadList
+        private struct PanelCatalog
         {
             public int ramp;
             public string[] names;
             public int[] counts, back, groups, trackKinds, trackCounts;
             public bool[] custom;
             public float[] widths;
+            // Static limits travel with the catalog, outside the live preview.
+            public int maxLanes, minTransition, maxTransition, minSpiral, maxSpiral;
+            public double maxAngle, angleStep, maxGrade, gradeStep, roadDefault, railDefault;
         }
 
         [Serializable]
         private struct PanelState
         {
-            public bool active, toolbarOnly, leftHandTraffic, straight, loop, right, comb, canBuild, snap, snapAxis, intersections;
+            public bool active, toolbarOnly, straight, loop, right, comb, canBuild, snap, snapAxis, intersections;
             public bool slide, holdingPicks, centreMoved, eased, advanced, autoAngle;
             public double angle, angleA, angleB, reach, bearing, smoothing;
-            public bool copyBeside, flipCopy, spread, evenGrade, whole, corner, canMark, adjusting, canRetune, interiorMove;
+            public bool flipCopy, spread, evenGrade, whole, corner, canMark, adjusting, canRetune, interiorMove;
             public double stiffness;
             public int affectedNodes, selectedNodes, slopeMode;
             public bool canUndo, canRedo, moveBusy;
@@ -58,12 +58,12 @@ namespace Noodle.Mod
             public double heightLimit, levelStart;
             public double ease, easeLimit, peak, peakMin, peakMax, deck, deckLimit;
             public double outboundGrade, returnGrade;
-            public bool profiles, picked, placing, interior, needsReview, dragging, onRamp;
+            public bool profiles, picked, placing, needsReview, dragging, onRamp;
             public bool alongA, alongB, byHeight, autoRadius;
 #if NOODLE_SMOKE
-            public bool practice, examples, inspect;
+            public bool practice, inspect;
 #endif
-            public int rampChange, laneAction, commonLanes, throughLanes;
+            public int rampChange, laneAction, commonLanes, throughLanes, rampLimit;
             public int mode, outbound, inbound, splitLanes, firstRoad, secondRoad, firstChoice, secondChoice;
             public int drawRoad, drawChoice, pointCount;
             public bool review, reverse, autoGrade, tiedStart, tiedEnd, closed, canClose;
@@ -73,14 +73,14 @@ namespace Noodle.Mod
             public bool over;
             public double clearance, minimumClearance, firstPass, secondPass;
             public double shiftA, shiftB, roomA, roomB, slideSpan, slideTarget;
-            public int a, b, countA, countB, cost, road, mergeLane, connectorLanes;
+            public int a, b, countA, countB, road, mergeLane, connectorLanes;
             public int existingA, existingB, suggestedRoad;
             public bool savedRoadChoices;
             public bool alignA, alignB;
             public float correctionA, correctionB;
-            public bool balanced;
+            public bool balanced, canBalance;
             public int sourceA, sourceB, changeA, changeB, afterA, afterB, choiceA, choiceB, backA, backB;
-            public double bend, grade, length, mid, radius, minimumRadius;
+            public double bend, grade, length, radius, minimumRadius;
             public double approachA, approachB, minApproach;
             public bool editedA, editedB;
             public string hint, error, status, routingNote;
@@ -94,7 +94,6 @@ namespace Noodle.Mod
         {
             base.OnCreate();
             tool = World.GetOrCreateSystemManaged<ConnectTool>();
-            city = World.GetOrCreateSystemManaged<CityConfigurationSystem>();
             AddBinding(new TriggerBinding<string>("noodle", "command", tool.Command));
             AddBinding(new TriggerBinding<int>("noodle", "cursor", SetCursor));
             AddBinding(new TriggerBinding<int>("noodle", "editing", id =>
@@ -214,7 +213,6 @@ namespace Noodle.Mod
             if (path == null)
             {
                 curvature = elevation = grades = distances = corners = null;
-                midpoint = 0;
                 return;
             }
             corners = new double[path.CornerStations.Count];
@@ -222,7 +220,6 @@ namespace Noodle.Mod
             (distances, grades) = path.SampleGrades(Intervals);
             curvature = new double[distances.Length];
             elevation = new double[distances.Length];
-            midpoint = path.At(path.Length / 2).Z;
             for (int i = 0; i < distances.Length; ++i)
             {
                 var pose = path.At(distances[i]);
@@ -276,12 +273,17 @@ namespace Noodle.Mod
             if (lastNames != types.Names)
             {
                 lastNames = types.Names;
-                catalog.Update(UnityEngine.JsonUtility.ToJson(new RoadList
+                catalog.Update(UnityEngine.JsonUtility.ToJson(new PanelCatalog
                 {
                     ramp = types.RampRecommendation?.Index ?? 0,
                     names = types.Names, counts = types.Counts, back = types.BackCounts,
                     widths = types.Widths, groups = types.Groups, custom = types.Custom,
-                    trackKinds = types.TrackKinds, trackCounts = types.TrackCounts
+                    trackKinds = types.TrackKinds, trackCounts = types.TrackCounts,
+                    maxLanes = DesignValue.MaxLanes, maxAngle = DesignValue.MaxAngle, angleStep = DesignValue.AngleStep,
+                    minTransition = DesignValue.MinTransition, maxTransition = DesignValue.MaxTransition,
+                    minSpiral = DesignValue.MinSpiral, maxSpiral = DesignValue.MaxSpiral,
+                    maxGrade = NoodleSettings.MaxPercent, gradeStep = NoodleSettings.GradeStep,
+                    roadDefault = NoodleSettings.RoadDefault, railDefault = NoodleSettings.RailDefault
                 }));
             }
             var a = tool.SourceType(s.A);
@@ -291,18 +293,18 @@ namespace Noodle.Mod
             int After(HighwayCatalog.Entry type, HighwayLanes road, int change, int choice) =>
                 change == 0 || type == null || road == null ? 0 :
                 types.Variant(type.Prefab, road.Count + change, road.Opposite, choice)?.Index ?? 0;
-            SampleProfile(tool.Active ? tool.DisplayPath : null);
+            SampleProfile(tool.DisplayPath);
             var slope = d.Mode == WorkMode.Slope && d.Chain != null ? d.Slope : null;
             var points = slope?.Shape == SlopeShape.Crest ? d.Stations : null;
             var current = new PanelState
             {
-                active = tool.Active, leftHandTraffic = city.leftHandTraffic, snap = tool.Snap, snapAxis = tool.SnapAxis,
+                active = tool.Active, snap = tool.Snap, snapAxis = tool.SnapAxis,
 #if NOODLE_SMOKE
-                practice = tool.Practice != null, examples = tool.Examples, inspect = tool.ContinueBatch != null,
+                practice = tool.Practice != null, inspect = tool.ContinueBatch != null,
 #endif
                 profiles = tool.Profiles, mode = (int)d.Mode, picked = drawing ? draft.Count > 0 : d.Pick != null,
                 placing = drawing ? !draft.Review : d.Placing || d.AwaitingEnd,
-                copyBeside = d.CopyBeside, flipCopy = d.FlipCopy,
+                flipCopy = d.FlipCopy,
                 spread = d.Spread, reach = d.Reach, smoothing = d.Smoothing, evenGrade = d.EvenGrade, bearing = d.Bearing,
                 whole = d.Whole, corner = d.Sharp, canMark = d.CanMark, adjusting = d.Adjusting,
                 interiorMove = d.Pick?.Interior == true,
@@ -330,7 +332,7 @@ namespace Noodle.Mod
                 drawChoice = drawing ? tool.DrawChoice : 0, reverse = draft.Reverse, autoGrade = draft.AutoGrade,
                 tiedStart = draft.First.Attached, tiedEnd = draft.Last.Attached,
                 elevationStep = draft.Step, canClose = draft.CanClose, closed = draft.Closed,
-                interior = d.Pick?.Interior ?? false, dragging = tool.Dragging,
+                dragging = tool.Dragging, rampLimit = d.RampLimit,
                 rampChange = d.RampChange ?? 2, laneAction = d.LaneAction, commonLanes = d.CommonCount, throughLanes = d.ThroughCount,
                 onRamp = d.Entry, splitLanes = d.SplitLanes, firstRoad = (d.Wider ?? d.First)?.Index ?? 0, secondRoad = d.Second?.Index ?? 0,
                 firstChoice = d.FirstChoice, secondChoice = d.SecondChoice,
@@ -353,7 +355,8 @@ namespace Noodle.Mod
                 correctionB = s.B?.Transition?.Correction(s.LaneB == s.B.Count) ?? 0,
                 suggestedRoad = (choice == 0 ? connector : types.AutoConnector(s, a, b))?.Index ?? 0,
                 savedRoadChoices = s.HasConnectorChoices,
-                balanced = s.BalanceCount > 0, connectorLanes = connector?.Lanes ?? 0,
+                balanced = s.BalanceCount > 0, canBalance = s.CanBalance(connector?.Lanes ?? 0),
+                connectorLanes = connector?.Lanes ?? 0,
                 hint = tool.Hint, error = drawing ? draft.Message : d.Active ? d.Message : s.Error, straight = s.Straight, comb = tool.Comb,
                 approachA = s.Path?.Crossing?.BendRadius(true) ?? 0, approachB = s.Path?.Crossing?.BendRadius(false) ?? 0,
                 editedA = s.Path?.Crossing?.BendEdited(true) ?? false, editedB = s.Path?.Crossing?.BendEdited(false) ?? false,
@@ -368,9 +371,9 @@ namespace Noodle.Mod
                 spiral = s.Spiral, transition = s.Transition,
                 bend = d.Active ? d.Bend : s.Bend, grade = drawing ? draft.Grade : d.Active ? d.Grade : s.Grade, length = sampledPath?.Length ?? 0,
                 routingNote = tool.RoutingNote, needsReview = tool.NeedsReview, reviewRevision = tool.ReviewRevision,
-                mid = midpoint, curvature = curvature, elevation = elevation, grades = grades,
+                curvature = curvature, elevation = elevation, grades = grades,
                 distances = distances, corners = corners, profileRevision = profileRevision,
-                canBuild = tool.CanBuild && !tool.Dragging, cost = tool.BuildCost, status = tool.BuildStatus
+                canBuild = tool.CanBuild && !tool.Dragging, status = tool.BuildStatus
             };
             if (!current.Equals(previous))
             {

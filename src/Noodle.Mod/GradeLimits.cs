@@ -43,7 +43,7 @@ namespace Noodle.Mod
             // Restore the exact upper stop after float storage in Cities II.
             double angle = s.RampAngle >= (float)DesignValue.MaxAngle ? DesignValue.MaxAngle : Math.Max(0, s.RampAngle);
             Session.ApplySettings(s.Bloss, s.AutoAngle ? (double?)null : angle,
-                math.clamp(s.EndTransitions, 10, 45), math.clamp(s.SpiralLength, 10, 125));
+                DesignValue.Transition(s.EndTransitions), DesignValue.Spiral(s.SpiralLength));
             Draft.Eased = Design.Eased = s.Bloss;
             Design.Reach = math.max(0, s.MoveReach);
         }
@@ -102,7 +102,7 @@ namespace Noodle.Mod
             var s = Mod.Settings;
             if (s == null) return false;
             bool set = DesignValue.Read(command, out string field, out double n);
-            double Value(double old) => set ? n : DesignValue.Step(old, command.EndsWith("+"), .1);
+            double Value(double old) => set ? n : DesignValue.Step(old, command.EndsWith("+"), NoodleSettings.GradeStep);
             float Clamp(double value) => (float)Math.Round(Math.Max(0, Math.Min(NoodleSettings.MaxPercent, value)), 2);
             if (command == "gradeLimits") s.UseGradeLimits = !s.UseGradeLimits;
             else if (command == "limitRoads") s.LimitRoads = !s.LimitRoads;

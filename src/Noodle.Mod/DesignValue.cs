@@ -6,6 +6,16 @@ namespace Noodle.Mod
     // The panel, the map handles and the test adapter share one input format.
     internal static class DesignValue
     {
+        // Shared by the game options, the in-game panel and the standalone
+        // session tests. A spiral button advances five points, but typing
+        // and both sliders accept every whole percentage.
+        internal const int MaxLanes = 32;
+        internal const int ReachStep = 10;
+        internal const int DefaultAngle = 6;
+        internal const double MaxAngle = 89.99, AngleStep = .5;
+        internal const int MinTransition = 10, DefaultTransition = 26, MaxTransition = 45;
+        internal const int MinSpiral = 10, DefaultSpiral = 39, MaxSpiral = 125;
+
         internal static bool Read(string command, out string name, out double value)
         {
             name = "";
@@ -29,11 +39,14 @@ namespace Noodle.Mod
             return interval * (up ? Math.Floor(units) + 1 : Math.Ceiling(units) - 1);
         }
 
-        internal static double StepReach(double current, bool up) => Math.Max(0, Step(current, up, 10));
+        internal static double StepReach(double current, bool up) => Math.Max(0, Step(current, up, ReachStep));
+
+        internal static int Transition(double value) => Whole(value, MinTransition, MaxTransition);
+        internal static int Spiral(double value) => Whole(value, MinSpiral, MaxSpiral);
+        internal static int LaneChange(double value) => Whole(value, 1 - MaxLanes, MaxLanes - 1);
 
         // The settings panel and a session without saved preferences must
         // interpret typed values and off-grid button steps identically.
-        internal const double MaxAngle = 89.99;
         internal static bool GeometryEdit(string command, double angle, int transition, int spiral,
             out string field, out double value)
         {
@@ -42,7 +55,7 @@ namespace Noodle.Mod
                 switch (command)
                 {
                     case "angle+": case "angle-":
-                        field = "angle"; value = Step(angle, command == "angle+", .5); break;
+                        field = "angle"; value = Step(angle, command == "angle+", AngleStep); break;
                     case "transition+": case "transition-":
                         field = "transition"; value = Step(transition, command == "transition+", 1); break;
                     case "spiral+": case "spiral-":
@@ -53,8 +66,8 @@ namespace Noodle.Mod
             switch (field)
             {
                 case "angle": value = Math.Max(0, Math.Min(MaxAngle, value)); return true;
-                case "transition": value = Whole(value, 10, 45); return true;
-                case "spiral": value = Whole(value, 10, 125); return true;
+                case "transition": value = Transition(value); return true;
+                case "spiral": value = Spiral(value); return true;
                 default: return false;
             }
         }

@@ -148,8 +148,11 @@ namespace Noodle.AdapterTests
             clearance.MatchDeck(4, 7);
             Check(Near(clearance.Clearance, 11.25), "Manual clearance survives a road change");
             var s = new ConnectSession();
+            Check(!s.CanBalance(1), "Balance needs a starting road");
             s.Pick(a);
             s.Pick(b);
+            Check(!s.CanBalance(0) && s.CanBalance(1) && s.CanBalance(2) && !s.CanBalance(3),
+                "Manual Balance requires a connector and a remaining lane at A");
             Check(a.Along && b.Along && !end.Along && s.ChangeA == 0 && s.ChangeB == 0,
                 "Wait for both road variants before changing the lane count");
             s.SuggestBalance(1, true, true);
@@ -170,6 +173,7 @@ namespace Noodle.AdapterTests
                 "Changing connector width updates both lane groups");
             Check(s.StepBack() && s.ChangeA == -2 && s.ChangeB == 0 && s.BalanceCount == 2,
                 "Undoing B keeps the exit choice");
+            Check(s.CanBalance(2), "Balance at A remains valid while reselecting B");
             var candidate = s.Candidate(b);
             Check(candidate.ChangeB == 2 && s.ChangeB == 0, "Hover balances only the proposed merge");
             s.Pick(end);
@@ -188,8 +192,11 @@ namespace Noodle.AdapterTests
             s.Balance(3);
             Check(s.ChangeA == 0 && s.ChangeB == 0 && s.BalanceCount == 0, "Never drop the entire approach");
             s.Balance(1);
+            s.Edit("set-transition:41");
+            s.Edit("set-spiral:80");
             s.Edit("defaults");
-            Check(s.ChangeA == 0 && s.ChangeB == 0 && s.BalanceCount == 0, "Reset clears automatic lane changes");
+            Check(s.ChangeA == 0 && s.ChangeB == 0 && s.BalanceCount == 0 && s.Transition == 26 && s.Spiral == 39,
+                "Reset clears automatic lane changes and restores transition defaults");
             Console.WriteLine("Lane balance, manual overrides, road changes, Back and end drags passed.");
         }
 
@@ -559,6 +566,14 @@ namespace Noodle.AdapterTests
             s.Edit("set-transition:9");
             s.Edit("set-spiral:126");
             Check(s.Angle == 89.99 && s.Transition == 10 && s.Spiral == 125, "Typed settings respect the shared limits");
+            s.Edit("set-angle:-1");
+            s.Edit("set-transition:46");
+            s.Edit("set-spiral:9");
+            Check(s.Angle == 0 && s.Transition == 45 && s.Spiral == 10, "Opposite settings limits");
+            s.Reset();
+            Check(s.Angle == 6 && s.Transition == 26 && s.Spiral == 39, "Fresh picks use stock geometry");
+            Check(DesignValue.LaneChange(32) == 31 && DesignValue.LaneChange(-32) == -31,
+                "One lane remains when changing all other lanes");
         }
 
         internal static void Run()

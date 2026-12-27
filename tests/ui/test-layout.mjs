@@ -158,7 +158,8 @@ export async function checkPicker(catalog, state, render) {
     }
     for (const picked of [false, true]) {
         Object.assign(state, { mode: 1, trackKind: 0, picked, rail: false, placing: false, onRamp: false,
-            rampChange: 2, splitLanes: 1, outbound: 2, inbound: 1, firstRoad: 6, secondRoad: 1 });
+            rampChange: 2, laneAction: 0, commonLanes: 2, throughLanes: 2, rampLimit: 2,
+            splitLanes: 1, outbound: 2, inbound: 1, firstRoad: 6, secondRoad: 1 });
         render();
         await tick();
         checkControlEdges();
@@ -178,7 +179,7 @@ export async function checkPicker(catalog, state, render) {
     }
     state.placing = false;
     for (const [balanced, countA] of [[false, 3], [true, 3], [false, 1]]) {
-        Object.assign(state, { mode: 0, alongA: true, balanced, countA, connectorLanes: 1, loop: false });
+        Object.assign(state, { mode: 0, alongA: true, balanced, canBalance: countA > 1, countA, connectorLanes: 1, loop: false });
         render();
         await tick();
         checkControlEdges();

@@ -84,7 +84,7 @@ namespace Noodle.Mod
         internal bool KeepB => B?.Transition?.Shared == true || B?.Along == true && B.Transition == null && ChangeB == 0;
         internal bool UseStockForkA => !Anarchy || KeepA;
         internal bool UseStockForkB => !Anarchy || KeepB;
-        private double StockAngle => 6 + 2 * branchRetries;
+        private double StockAngle => DesignValue.DefaultAngle + 2 * branchRetries;
         internal double AngleA => JoinAngle ?? (UseStockForkA ? StockAngle : 0);
         internal double AngleB => JoinAngle ?? (UseStockForkB ? StockAngle : 0);
         internal double Angle => Math.Max(AngleA, AngleB);
@@ -182,8 +182,8 @@ namespace Noodle.Mod
             return true;
         }
         internal bool Eased { get; private set; }
-        internal int Spiral { get; private set; } = 39;
-        internal int Transition { get; private set; } = 26;
+        internal int Spiral { get; private set; } = DesignValue.DefaultSpiral;
+        internal int Transition { get; private set; } = DesignValue.DefaultTransition;
         internal int Revision { get; private set; }
         internal double Bend { get; private set; }
         internal double Grade { get; private set; }
@@ -236,8 +236,8 @@ namespace Noodle.Mod
             ClearLaneChanges();
             ShiftA = ShiftB = RoomA = RoomB = SlideSpan = 0;
             HoldingPicks = Slide = Eased = false;
-            Spiral = 39;
-            Transition = 26;
+            Spiral = DesignValue.DefaultSpiral;
+            Transition = DesignValue.DefaultTransition;
             Grade = Bend = 0;
         }
 
@@ -361,7 +361,7 @@ namespace Noodle.Mod
         {
             if (!AutomaticBalance) return;
             int a = lanes > 0 && canDrop && A?.Along == true && A.Count > lanes ? -lanes : 0;
-            int b = lanes > 0 && canAdd && B?.Along == true && B.Count + lanes <= 32 ? lanes : 0;
+            int b = lanes > 0 && canAdd && B?.Along == true && B.Count + lanes <= DesignValue.MaxLanes ? lanes : 0;
             if (a != ChangeA) AfterA = 0;
             if (b != ChangeB) AfterB = 0;
             ChangeA = a;
@@ -377,10 +377,14 @@ namespace Noodle.Mod
             Refit();
         }
 
+        // The manual Balance button must be feasible at both selected ends.
+        // Back can temporarily clear B while retaining A's lane choice.
+        internal bool CanBalance(int lanes) => lanes > 0 && A != null && (!A.Along || A.Count > lanes) &&
+            (B == null || !B.Along || B.Count + lanes <= DesignValue.MaxLanes);
+
         private void UpdateBalance(int lanes)
         {
-            if (lanes <= 0 || A == null || A.Along && A.Count <= lanes ||
-                B != null && B.Along && B.Count + lanes > 32)
+            if (!CanBalance(lanes))
             {
                 ClearLaneChanges();
                 return;
@@ -446,8 +450,8 @@ namespace Noodle.Mod
                     case "bend": Bend = number; break;
                     case "grade": explicitGrade = true; ByHeight = false; Grade = number; break;
                     case "rise": ByHeight = true; Rise = number; break;
-                    case "changeA" when A != null: AutomaticBalance = false; ChangeA = DesignValue.Whole(number, -31, 31); AfterA = BalanceCount = 0; break;
-                    case "changeB" when B != null: AutomaticBalance = false; ChangeB = DesignValue.Whole(number, -31, 31); AfterB = BalanceCount = 0; break;
+                    case "changeA" when A != null: AutomaticBalance = false; ChangeA = DesignValue.LaneChange(number); AfterA = BalanceCount = 0; break;
+                    case "changeB" when B != null: AutomaticBalance = false; ChangeB = DesignValue.LaneChange(number); AfterB = BalanceCount = 0; break;
                     case "afterA": AfterA = DesignValue.Whole(number, 0, int.MaxValue); break;
                     case "afterB": AfterB = DesignValue.Whole(number, 0, int.MaxValue); break;
                     default: return;
@@ -525,7 +529,8 @@ namespace Noodle.Mod
                     JoinAngle = null;
                     AutomaticBalance = AutoRadius = true; alignment = null; Grade = Rise = Bend = 0; Radius = 51; ClearLaneChanges();
                     Right = Over = AlignA = AlignB = true;
-                    explicitClearance = false; Clearance = OnGrid(DeckHeight); Spiral = 39; Transition = 26; break;
+                    explicitClearance = false; Clearance = OnGrid(DeckHeight);
+                    Spiral = DesignValue.DefaultSpiral; Transition = DesignValue.DefaultTransition; break;
                 default: return;
             }
             Refit();

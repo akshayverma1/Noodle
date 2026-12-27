@@ -18,6 +18,7 @@ namespace Noodle.Mod
         internal const string Shortcuts = "Shortcuts", ToggleAction = nameof(ToggleToolbar);
         internal const float RoadDefault = 6, RailDefault = 1.5f;
         internal const float MaxPercent = 100;
+        internal const double GradeStep = .1;
 
         public NoodleSettings(IMod mod) : base(mod) => SetDefaults();
 
@@ -29,22 +30,23 @@ namespace Noodle.Mod
         public bool Bloss { get; set; }
 
         [SettingsUISection(General, Geometry)]
-        [SettingsUISlider(min = 0, max = 2000, step = 10, unit = Unit.kFloatTwoFractions, updateOnDragEnd = true)]
+        [SettingsUISlider(min = 0, max = 2000, step = DesignValue.ReachStep, unit = Unit.kFloatTwoFractions, updateOnDragEnd = true)]
         public float MoveReach { get; set; }
 
         [SettingsUISection(General, Geometry)]
         public bool AutoAngle { get; set; }
 
         [SettingsUISection(General, Geometry)]
-        [SettingsUISlider(min = 0, max = 89.99f, step = .5f, unit = Unit.kFloatTwoFractions, updateOnDragEnd = true)]
+        [SettingsUISlider(min = 0, max = (float)DesignValue.MaxAngle, step = (float)DesignValue.AngleStep,
+            unit = Unit.kFloatTwoFractions, updateOnDragEnd = true)]
         public float RampAngle { get; set; }
 
         [SettingsUISection(General, Geometry)]
-        [SettingsUISlider(min = 10, max = 45, step = 1, unit = Unit.kInteger, updateOnDragEnd = true)]
+        [SettingsUISlider(min = DesignValue.MinTransition, max = DesignValue.MaxTransition, step = 1, unit = Unit.kInteger, updateOnDragEnd = true)]
         public int EndTransitions { get; set; }
 
         [SettingsUISection(General, Geometry)]
-        [SettingsUISlider(min = 10, max = 125, step = 1, unit = Unit.kInteger, updateOnDragEnd = true)]
+        [SettingsUISlider(min = DesignValue.MinSpiral, max = DesignValue.MaxSpiral, step = 1, unit = Unit.kInteger, updateOnDragEnd = true)]
         public int SpiralLength { get; set; }
 
         [SettingsUISection(General, Grades)]
@@ -54,14 +56,14 @@ namespace Noodle.Mod
         public bool LimitRoads { get; set; }
 
         [SettingsUISection(General, Grades)]
-        [SettingsUISlider(min = 0, max = MaxPercent, step = .1f, unit = Unit.kFloatTwoFractions, updateOnDragEnd = true)]
+        [SettingsUISlider(min = 0, max = MaxPercent, step = (float)GradeStep, unit = Unit.kFloatTwoFractions, updateOnDragEnd = true)]
         public float RoadGrade { get; set; }
 
         [SettingsUISection(General, Grades)]
         public bool LimitRail { get; set; }
 
         [SettingsUISection(General, Grades)]
-        [SettingsUISlider(min = 0, max = MaxPercent, step = .1f, unit = Unit.kFloatTwoFractions, updateOnDragEnd = true)]
+        [SettingsUISlider(min = 0, max = MaxPercent, step = (float)GradeStep, unit = Unit.kFloatTwoFractions, updateOnDragEnd = true)]
         public float RailGrade { get; set; }
 
         public override void SetDefaults()
@@ -75,9 +77,9 @@ namespace Noodle.Mod
             Bloss = false;
             MoveReach = 0;
             AutoAngle = true;
-            RampAngle = 6;
-            EndTransitions = 26;
-            SpiralLength = 39;
+            RampAngle = DesignValue.DefaultAngle;
+            EndTransitions = DesignValue.DefaultTransition;
+            SpiralLength = DesignValue.DefaultSpiral;
         }
 
         internal void ResetGrades()
@@ -119,7 +121,7 @@ namespace Noodle.Mod
             Add(nameof(settings.MoveReach), "Move reach (m)",
                 "Choose how far nearby nodes follow your drag. Set 0 for the whole stretch.");
             Add(nameof(settings.AutoAngle), "Automatic ramp angle",
-                "In Connect, let shared lanes fork at 6° or more. With Anarchy on, a dedicated lane can continue straight into the ramp.");
+                $"In Connect, let shared lanes fork at {DesignValue.DefaultAngle}° or more. With Anarchy on, a dedicated lane can continue straight into the ramp.");
             Add(nameof(settings.RampAngle), "Manual ramp angle (°)",
                 "Choose how sharply the ramp leaves or joins the road in Connect. Set 0° to follow the lane before bending away.");
             Add(nameof(settings.EndTransitions), "Curve end transitions (%)",

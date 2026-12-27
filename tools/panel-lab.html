@@ -19,6 +19,8 @@ button,input{font:inherit;border:0;margin:0;background:transparent;color:inherit
 window.noodlePreviewIcons = "/icons/";
 const modes = ["connect","ramp","divide","move","draw","smooth","merge","slope","parallel"];
 const roadData = {
+    maxLanes:32,maxAngle:89.99,angleStep:.5,minTransition:10,maxTransition:45,minSpiral:10,maxSpiral:125,
+    maxGrade:100,gradeStep:.1,roadDefault:6,railDefault:1.5,
     ramp:1, names:["Auto","One-Lane One-Way Highway","Two-Lane One-Way Highway","Three-Lane One-Way Highway",
         "Four-Lane One-Way Highway","Five-Lane One-Way Highway","Oak Avenue","Custom interchange","Asymmetric Street","Four-Lane Two-Way Highway",
         "One-Way Train Track","Double Train Track","Two-Way Train Track","One-Way Tram Track","Double Tram Track",
@@ -37,18 +39,18 @@ const render = () => { for (const key of Object.keys(controls)) mounted[key].ren
 function show() {
     const name = location.hash.slice(1) || "toolbar", loop = name === "loop", mode = Math.max(0,modes.indexOf(name));
     state = { active:true, mode, practice:true, loop, snap:true, profiles:false, advanced:false, autoRadius:true,
-        toolbarOnly:name==="toolbar", autoAngle:true, angle:6, gradeLimits:false, intersections:true, copyBeside:mode===8,
-        limitRoads:true,maxRoad:6,limitRail:true,maxRail:1.5,stiffness:45,canMark:true,smoothing:160,canUndo:true,
+        toolbarOnly:name==="toolbar", autoAngle:true, angle:6, gradeLimits:false, intersections:true,
+        limitRoads:true,maxRoad:roadData.roadDefault,limitRail:true,maxRail:roadData.railDefault,stiffness:45,canMark:true,smoothing:160,canUndo:true,
         heightLimit:8.75,outboundGrade:4.86,returnGrade:-4.86,levelStart:240,slideNodes:true,
         a:loop?2:3, b:loop?2:1, countA:loop?2:3,countB:loop?2:3,backA:0,backB:0,sourceA:loop?2:3,sourceB:loop?2:3,
         road:loop?2:1, alongA:!loop, alongB:!loop, changeA:-1,changeB:1, afterA:2,afterB:4,mergeLane:4,balanced:!loop,
-        picked:true, canBuild:true, cost:loop?5340:1364, grade:0, rise:0, byHeight:false, length:loop?601.54:148,
+        picked:true, canBuild:true, canBalance:!loop, connectorLanes:1, grade:0, rise:0, byHeight:false, length:loop?601.54:148,
         curvature:samples(t=>Math.sin(t*Math.PI*2)/100),elevation:samples(t=>460+Math.sin(Math.PI*t)*12), right:true,
         clearance:8.75, minimumRadius:7.25, radius:53, over:true, firstPass:87,secondPass:474,spiral:39,bend:0,transition:26,
         splitLanes:1,outbound:mode===1?5:2,inbound:mode===1?0:2,firstRoad:mode===1?4:2,secondRoad:mode===1?1:2,
-        gap:4,taper:72,run:76, spread:true, reach:160, height:0,along:0,across:0,nodes:5, mergeRoad:9, heading:0, offset:0,
-        drawRoad:2,drawChoice:0,pointCount:4,review:false,placing:mode===4,autoGrade:true,terrain:true,step:1.25, elevationStep:1.25,
-        followTerrain:true, snapAxis:true, rampChange:2, commonLanes:5, throughLanes:4, laneAction:-1, canClose:true, affectedNodes:6, route:"", status:"Ready" };
+        gap:4,taper:72,run:76, spread:true, reach:160, height:0,along:0,across:0,
+        drawRoad:2,drawChoice:0,pointCount:4,review:false,placing:mode===4,autoGrade:true,elevationStep:1.25,
+        snapAxis:true, rampChange:2, rampLimit:5, commonLanes:5, throughLanes:4, laneAction:-1, canClose:true, affectedNodes:6, status:"Ready" };
     if(mode===7) Object.assign(state,{length:480,byHeight:true,freeA:true,freeB:true,slopeMode:1,grade:4.86,rise:8.75,
         peak:240,peakMin:80,peakMax:400,deck:0,deckLimit:160,ease:60,easeLimit:120,autoEase:true, elevationStep:1.25});
     if(loop) Object.assign(state,{changeA:0,changeB:0,approachA:40,approachB:42,minApproach:7.01,gradeLimits:true,
@@ -75,7 +77,7 @@ window["cs2/api"] = {
           curve:{loop:false,straight:false},straight:{loop:false,straight:true},byHeight:{byHeight:true,autoGrade:false},byGrade:{byHeight:false,autoGrade:false},autoGrade:{autoGrade:true},closeRoad:{closed:true,review:true,canClose:false,placing:false},
           g2:{eased:false},g3:{eased:true},finish:{review:true,placing:false},extend:{review:false,placing:true,closed:false,canClose:true},
           autoRadius:{autoRadius:true,radius:53},single:{spread:false,whole:false},spread:{spread:true,whole:false},
-          whole:{spread:false,whole:true},gradeDefaults:{gradeLimits:false,maxRoad:6,maxRail:1.5,limitRoads:true,limitRail:true},
+          whole:{spread:false,whole:true},gradeDefaults:{gradeLimits:false,maxRoad:roadData.roadDefault,maxRail:roadData.railDefault,limitRoads:true,limitRail:true},
           settingsDefaults:{reach:0,eased:false,angle:6,autoAngle:true,transition:26,spiral:39},angleAuto:{angle:6,autoAngle:true},
           reset:{picked:false,placing:false,adjusting:false,selectedNodes:0,canRetune:false},
           discardMove:{placing:true,adjusting:false,stiffness:45},copyOpposite:{flipCopy:true},copySame:{flipCopy:false},
@@ -87,11 +89,12 @@ window["cs2/api"] = {
             "hold-a":{fromEnd:false},"hold-b":{fromEnd:true},easeAuto:{autoEase:true,ease:60}});
         if(vals[action])Object.assign(state,vals[action]);
         else if(action.startsWith("ramp-")){
-            const v=({"ramp-auto":2,"ramp-add":1,"ramp-keep":0,"ramp-remove":-1})[action];
-            state.rampChange=v;state.laneAction=v===2?-1:v;
-            state.throughLanes=state.outbound-(state.laneAction<0?1:0);
-            state.commonLanes=state.outbound+(state.laneAction>0?1:0);
-            state.firstRoad=state.laneAction>0?state.commonLanes:state.throughLanes;
+            // Four sample responses for the five-lane highway in this scene.
+            const [rampChange,laneAction,rampLimit,commonLanes,throughLanes,firstRoad]={
+                "ramp-auto":[2,-1,5,5,4,4], "ramp-add":[1,1,26,6,5,0],
+                "ramp-keep":[0,0,5,5,5,5], "ramp-remove":[-1,-1,4,5,4,4]
+            }[action];
+            Object.assign(state,{rampChange,laneAction,rampLimit,commonLanes,throughLanes,firstRoad,splitLanes:1});
         }
         else if(action==="intersections-on"||action==="intersections-off")state.intersections=action==="intersections-on";
         else if(["snap","snapAxis","comb","profiles","advanced","underground","gradeLimits","limitRoads","limitRail","corner"].includes(action)) state[action]=!state[action];
