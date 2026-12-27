@@ -734,23 +734,15 @@ namespace Noodle.Mod
                 return t > 0 ? origin + direction * t : hit;
             }
             if (em.HasComponent<Node>(entity)) hit = Project(em.GetComponentData<Node>(entity).m_Position.y);
-            else if (Snap && em.HasComponent<Edge>(entity) && em.HasComponent<Road>(entity))
+            else if (Snap && em.HasComponent<Road>(entity) &&
+                HighwaySection.TryNearestEnd(em, entity, hit, out var node, out var centre, out var far))
             {
-                var ends = em.GetComponentData<Edge>(entity);
-                if (em.HasComponent<Node>(ends.m_Start) && em.HasComponent<Node>(ends.m_End))
+                var projected = Project(centre.y);
+                if (HighwayLanes.InNodeRange(centre, far, hit, projected, radius) &&
+                    HighwayLanes.TrySnapTransition(em, node, projected, first, config.leftHandTraffic, out road))
                 {
-                    var a = em.GetComponentData<Node>(ends.m_Start).m_Position;
-                    var b = em.GetComponentData<Node>(ends.m_End).m_Position;
-                    bool atStart = math.distancesq(hit.xz, a.xz) < math.distancesq(hit.xz, b.xz);
-                    var node = atStart ? ends.m_Start : ends.m_End;
-                    var centre = atStart ? a : b;
-                    var projected = Project(centre.y);
-                    if (HighwayLanes.InNodeRange(centre, atStart ? b : a, hit, projected, radius) &&
-                        HighwayLanes.TrySnapTransition(em, node, projected, first, config.leftHandTraffic, out road))
-                    {
-                        error = "";
-                        return true;
-                    }
+                    error = "";
+                    return true;
                 }
             }
             return HighwayLanes.TryPick(em, entity, hit, out road, out error, first, config.leftHandTraffic, Snap);

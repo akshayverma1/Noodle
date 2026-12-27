@@ -136,12 +136,15 @@ namespace Noodle.Mod
                 ((flags.m_Left | flags.m_Right) & CompositionFlags.Side.Raised) == 0;
         }
 
-        internal static bool Tunnel(EntityManager em, Entity edge)
+        // At a portal the end of a section can be buried before the edge is.
+        // Whole-edge inspections intentionally ignore both node compositions.
+        internal static bool Tunnel(EntityManager em, Entity edge, bool? atEnd = null)
         {
             if (!em.HasComponent<Composition>(edge)) return false;
-            var data = em.GetComponentData<Composition>(edge).m_Edge;
-            return em.HasComponent<NetCompositionData>(data) &&
-                (em.GetComponentData<NetCompositionData>(data).m_Flags.m_General & CompositionFlags.General.Tunnel) != 0;
+            var c = em.GetComponentData<Composition>(edge);
+            bool Buried(Entity part) => em.HasComponent<NetCompositionData>(part) &&
+                (em.GetComponentData<NetCompositionData>(part).m_Flags.m_General & CompositionFlags.General.Tunnel) != 0;
+            return (atEnd.HasValue && Buried(atEnd.Value ? c.m_EndNode : c.m_StartNode)) || Buried(c.m_Edge);
         }
 
         internal bool Complete(RoadPlan plan)

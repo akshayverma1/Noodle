@@ -132,15 +132,8 @@ namespace Noodle.Mod
             road = null;
             bool direct = em.HasComponent<Node>(target);
             Entity node = target;
-            if (!direct)
-            {
-                if (!em.HasComponent<Game.Net.Edge>(target)) return false;
-                var ends = em.GetComponentData<Game.Net.Edge>(target);
-                if (!em.HasComponent<Node>(ends.m_Start) || !em.HasComponent<Node>(ends.m_End)) return false;
-                var a = em.GetComponentData<Node>(ends.m_Start).m_Position;
-                var b = em.GetComponentData<Node>(ends.m_End).m_Position;
-                node = math.distancesq(hit.xz, a.xz) <= math.distancesq(hit.xz, b.xz) ? ends.m_Start : ends.m_End;
-            }
+            if (!direct && !HighwaySection.TryNearestEnd(em, target, hit, out node, out _, out _, startOnTie: true))
+                return false;
             if (HighwaySection.Degree(em, node) != 2) return false;
             var connected = em.GetBuffer<ConnectedEdge>(node, true);
             var first = connected[0].m_Edge;
@@ -173,7 +166,8 @@ namespace Noodle.Mod
             int through = otherReverse ? narrow.Backward : narrow.Forward;
             int opposite = reverse ? wide.Forward : wide.Backward;
             int returning = otherReverse ? narrow.Forward : narrow.Backward;
-            if (count <= 0 || through <= 0 || count > 32 || through > 32 || opposite > 32 || returning > 32 ||
+            if (count <= 0 || through <= 0 || count > DesignValue.MaxLanes || through > DesignValue.MaxLanes ||
+                opposite > DesignValue.MaxLanes || returning > DesignValue.MaxLanes ||
                 (opposite == 0) != (returning == 0) ||
                 !allowShared && (count <= through || opposite != returning)) return false;
             var axis = wide.Axis;

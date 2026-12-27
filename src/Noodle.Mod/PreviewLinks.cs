@@ -43,9 +43,7 @@ namespace Noodle.Mod
             if (!em.HasComponent<Game.Prefabs.PrefabRef>(e)) return false;
             Entity prefab = em.GetComponentData<Game.Prefabs.PrefabRef>(e).m_Prefab;
             if (!em.HasComponent<Game.Prefabs.CarLaneData>(prefab)) return false;
-            var data = em.GetComponentData<Game.Prefabs.CarLaneData>(prefab);
-            return (data.m_RoadTypes & RoadTypes.Car) != 0 &&
-                (data.m_RestrictedCarTypes & Game.Vehicles.CarTypes.PersonalCar) == 0;
+            return HighwayLanes.AllowsPersonalCars(em.GetComponentData<Game.Prefabs.CarLaneData>(prefab));
         }
 
         private static int Compare(Port a, Port b) => a.Side.CompareTo(b.Side);
@@ -72,7 +70,7 @@ namespace Noodle.Mod
                     Side = math.dot(right, (incoming ? path.d.xz : path.a.xz) - (start ? axis.a.xz : axis.d.xz)) });
             }
             ports.Sort(Compare);
-            return ports.Count > 0 && ports.Count <= 32;
+            return ports.Count > 0 && ports.Count <= DesignValue.MaxLanes;
         }
 
         private void ReadJunction(Entity node)

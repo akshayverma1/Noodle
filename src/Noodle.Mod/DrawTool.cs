@@ -52,14 +52,7 @@ namespace Noodle.Mod
 
         private bool TunnelEnd(Entity edge, Entity node, bool atEnd)
         {
-            bool Buried(Entity part) => EntityManager.HasComponent<NetCompositionData>(part) &&
-                (EntityManager.GetComponentData<NetCompositionData>(part).m_Flags.m_General &
-                    CompositionFlags.General.Tunnel) != 0;
-            if (EntityManager.HasComponent<Composition>(edge))
-            {
-                var c = EntityManager.GetComponentData<Composition>(edge);
-                if (Buried(atEnd ? c.m_EndNode : c.m_StartNode) || Buried(c.m_Edge)) return true;
-            }
+            if (PreviewGeometry.Tunnel(EntityManager, edge, atEnd)) return true;
             if (!EntityManager.HasComponent<Elevation>(node)) return false;
             var type = EntityManager.GetComponentData<PrefabRef>(edge).m_Prefab;
             if (!EntityManager.HasComponent<NetGeometryData>(type)) return false;

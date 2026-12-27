@@ -221,6 +221,12 @@ namespace Noodle.Mod
         internal bool IsCurrent(EntityManager em) => Rail ? track.Current(em) :
             Transition != null ? Transition.Current(em) : ReadLanes(em, Edge, null, pieces);
 
+        // The catalog, existing lane snapshots and temporary preview links
+        // must agree about the prefab. Each has its own entity checks.
+        internal static bool AllowsPersonalCars(Game.Prefabs.CarLaneData data) =>
+            (data.m_RoadTypes & RoadTypes.Car) != 0 &&
+            (data.m_RestrictedCarTypes & Game.Vehicles.CarTypes.PersonalCar) == 0;
+
         // On recheck, compare the snapshot in place. A regenerated lane must never silently
         // replace the user's selection, even when the number of lanes is unchanged.
         internal static bool ReadLanes(EntityManager em, Entity edge, List<Piece> collect,
@@ -243,11 +249,8 @@ namespace Noodle.Mod
                 if (!em.HasComponent<Game.Prefabs.PrefabRef>(lane)) return false;
                 Entity prefab = em.GetComponentData<Game.Prefabs.PrefabRef>(lane).m_Prefab;
                 if (!em.Exists(prefab) || !em.HasComponent<Game.Prefabs.CarLaneData>(prefab)) return false;
-                if ((em.GetComponentData<Game.Prefabs.CarLaneData>(prefab).m_RoadTypes & RoadTypes.Car) == 0)
-                    continue;
                 if ((flags & (CarLaneFlags.PublicOnly | CarLaneFlags.Forbidden)) != 0 ||
-                    (em.GetComponentData<Game.Prefabs.CarLaneData>(prefab).m_RestrictedCarTypes &
-                        Game.Vehicles.CarTypes.PersonalCar) != 0) continue;
+                    !AllowsPersonalCars(em.GetComponentData<Game.Prefabs.CarLaneData>(prefab))) continue;
                 if ((flags & (CarLaneFlags.Twoway | CarLaneFlags.Runway)) != 0
                     || !em.HasComponent<NetCurve>(lane)) return false;
 

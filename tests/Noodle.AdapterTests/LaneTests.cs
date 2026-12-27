@@ -65,6 +65,12 @@ namespace Noodle.AdapterTests
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void Run()
         {
+            var laneType = new Game.Prefabs.CarLaneData();
+            Check(!HighwayLanes.AllowsPersonalCars(laneType), "A lane without car access is not a driving lane");
+            laneType.m_RoadTypes = Game.Net.RoadTypes.Car;
+            Check(HighwayLanes.AllowsPersonalCars(laneType), "An unrestricted road lane carries private cars");
+            laneType.m_RestrictedCarTypes = Game.Vehicles.CarTypes.PersonalCar;
+            Check(!HighwayLanes.AllowsPersonalCars(laneType), "Personal-car restrictions override road access");
             RampGuides();
             foreach (bool inverted in new[] { false, true })
             foreach (bool start in new[] { false, true })

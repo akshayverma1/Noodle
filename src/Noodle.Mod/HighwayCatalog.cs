@@ -253,9 +253,7 @@ namespace Noodle.Mod
                             {
                                 if (!em.HasComponent<CarLaneData>(lane.m_Lane) || (laneFlags & (LaneFlags.Parking |
                                     LaneFlags.BicyclesOnly | LaneFlags.PublicOnly | LaneFlags.Twoway)) != 0) continue;
-                                var car = em.GetComponentData<CarLaneData>(lane.m_Lane);
-                                if ((car.m_RoadTypes & RoadTypes.Car) == 0 ||
-                                    (car.m_RestrictedCarTypes & Game.Vehicles.CarTypes.PersonalCar) != 0) continue;
+                                if (!HighwayLanes.AllowsPersonalCars(em.GetComponentData<CarLaneData>(lane.m_Lane))) continue;
                             }
                             float x = piece.m_Offset.x + (invert ? -lane.m_Position.x : lane.m_Position.x);
                             // A bidirectional single track has one physical
@@ -268,7 +266,7 @@ namespace Noodle.Mod
                             offsets.Add(x);
                         }
                     }
-                    if (forward + backward == 0 || Math.Max(forward, backward) > 32) continue;
+                    if (forward + backward == 0 || Math.Max(forward, backward) > DesignValue.MaxLanes) continue;
                     bool reverse = backward > forward;
                     int count = Math.Max(forward, backward), back = Math.Min(forward, backward);
                     var stock = back == 0 && name == $"Highway Oneway - {count} lane" + (count == 1 ? "" : "s");

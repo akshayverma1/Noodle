@@ -113,6 +113,26 @@ namespace Noodle.Mod
             em.GetComponentData<PrefabRef>(Id).m_Prefab == Type &&
             em.GetComponentData<Curve>(Id).m_Bezier.Equals(Axis) && em.GetComponentData<Edge>(Id).Equals(Ends);
 
+        // A lane mouth can be offset or trimmed. Use the actual node centres
+        // for snapping, and keep the opposite centre for the hover radius.
+        internal static bool TryNearestEnd(EntityManager em, Entity edge, float3 hit,
+            out Entity node, out float3 near, out float3 far, bool startOnTie = false)
+        {
+            node = Entity.Null;
+            near = far = default;
+            if (!em.HasComponent<Edge>(edge)) return false;
+            var ends = em.GetComponentData<Edge>(edge);
+            if (!em.HasComponent<Node>(ends.m_Start) || !em.HasComponent<Node>(ends.m_End)) return false;
+            var a = em.GetComponentData<Node>(ends.m_Start).m_Position;
+            var b = em.GetComponentData<Node>(ends.m_End).m_Position;
+            float da = math.distancesq(hit.xz, a.xz), db = math.distancesq(hit.xz, b.xz);
+            bool start = startOnTie ? da <= db : da < db;
+            node = start ? ends.m_Start : ends.m_End;
+            near = start ? a : b;
+            far = start ? b : a;
+            return true;
+        }
+
         internal static int Degree(EntityManager em, Entity node)
         {
             if (!em.HasBuffer<ConnectedEdge>(node) || !em.HasComponent<Node>(node) ||
@@ -217,7 +237,6 @@ namespace Noodle.Mod
         internal Entity Far => FromEnd ? First.Ends.m_Start : First.Ends.m_End;
         internal Entity Other => Second.Ends.m_Start == Node ? Second.Ends.m_End : Second.Ends.m_Start;
         internal float3 FarPosition => FromEnd ? First.Axis.a : First.Axis.d;
-        internal float3 OtherPosition => Second.Ends.m_Start == Node ? Second.Axis.d : Second.Axis.a;
 
         internal bool Current(EntityManager em) => First.Current(em) && (Second?.Current(em) ?? true) &&
             (Second == null || (HoldFirst == (HighwaySection.Degree(em, Far) != 1) &&
@@ -278,15 +297,7 @@ namespace Noodle.Mod
             pick = null;
             bool direct = em.HasComponent<Node>(target);
             Entity node = target;
-            if (!direct)
-            {
-                if (!em.HasComponent<Edge>(target)) return false;
-                var ends = em.GetComponentData<Edge>(target);
-                if (!em.HasComponent<Node>(ends.m_Start) || !em.HasComponent<Node>(ends.m_End)) return false;
-                var u = em.GetComponentData<Node>(ends.m_Start).m_Position;
-                var v = em.GetComponentData<Node>(ends.m_End).m_Position;
-                node = math.distancesq(hit.xz, u.xz) < math.distancesq(hit.xz, v.xz) ? ends.m_Start : ends.m_End;
-            }
+            if (!direct && !HighwaySection.TryNearestEnd(em, target, hit, out node, out _, out _)) return false;
             if (HighwaySection.Degree(em, node) != 2) return false;
             var links = em.GetBuffer<ConnectedEdge>(node, true);
             var edge = direct ? links[0].m_Edge : target;
