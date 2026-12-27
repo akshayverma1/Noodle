@@ -2,17 +2,11 @@
 
 [Paradox Mods](https://mods.paradoxplaza.com/mods/174557/Windows) · [Tool guide](../../guide.md) · [Report an issue](https://github.com/akshayverma1/Noodle/issues)
 
-A boulevard can pick up a turning lane, pass a tram stop and climb onto a bridge, all in one bend. You can now smooth that bend in one go. Pick a node at each end and use the green line to see how the curve will change.
-
-## Edit what you’ve already built
-
 - **Smooth** follows the arm you pick at a junction. It keeps the median aligned where a road widens and lines up each branch with its own tracks at a rail fork.
 - **Move** can grab junctions and nodes where the lane count changes. Drag sideways to keep the road at its original height. Ground sections reshape the terrain as they move.
 - **Slope** shows the current and proposed grade of each section side by side on the map. Move, Slope and Smooth keep the original road types, quays, retaining walls, elevated spans and tunnels.
 - **Undo and Redo** share one history across these three tools. Noodle returns to the tool and selection you used and brings the edit into view if it’s off screen.
 - **Parallel** copies each section’s type and structure. A curve around an outside corner takes its type from the section just before it.
-
-## Build paths and choose how curves meet
 
 All nine tools now work on standalone walking and cycling paths. With **Connect**, pick a point halfway along a path or track to start a branch, or reuse an existing junction. **Draw** snaps to junctions and points along tracks too.
 
