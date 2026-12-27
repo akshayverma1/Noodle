@@ -27,5 +27,6 @@ Fork the repository and make the change on a branch. In your pull request, descr
 - Geometry lives in [Noodle.Core](src/Noodle.Core). Run `dotnet run --project tests/Noodle.Tests -c Release` with the .NET 8 SDK.
 - The game integration and interface live in [Noodle.Mod](src/Noodle.Mod). Run `node tests/ui/test-panel.mjs` for the panel.
 - The [build and test guide](docs/testing.md) covers the full offline suite and optional in-game checks. Mention any checks you couldn’t run.
+- Before removing a helper or changing a shared rule, run the [code and panel audit](docs/testing.md#audit-unused-code-and-duplicated-rules). Check game callbacks and save tests for uses that are easy to miss.
 
 Please keep generated builds, personal settings, saves and game files out of the pull request.

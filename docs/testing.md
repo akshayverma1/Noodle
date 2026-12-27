@@ -41,6 +41,24 @@ The [corner tests](../tests/Noodle.Tests/ConnectTurnTests.cs) check left and rig
 
 The [0.9 test data](../tests/Noodle.AdapterTests/Data/Plains-0.9.routes) contains the curves, lane pairs and test labels for 155 routes on a disposable map. The [geometry check](../tools/check-junctions.mjs) measures the direction of each branch where it joins the road. It changes copies of the curves in memory to confirm it catches both the previous 2° approach and a through section bending back to the next node.
 
+### Audit unused code and duplicated rules
+
+Run the [audit](../tools/Audit-Noodle.ps1) from the repository root with the same prerequisites as the offline suites. It builds a local analysis tool using the SDK's Roslyn assemblies and runs the panel tests. It never launches the game, deploys a mod or changes source files.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Audit-Noodle.ps1
+```
+
+Use `node tests/ui/test-panel.mjs --audit` for just the panel. Findings are advisory. A failed build, unresolved C# code or failing panel test stops the audit.
+
+* **Check who calls a member.** MSBuild supplies the file lists and conditional symbols for Release, Smoke, SaveCheck and both offline test projects. The [scanner](../tools/Noodle.Audit/Program.cs) binds Core alongside each consumer that uses it. It counts writes, delegate references and `nameof`. It also follows references from callbacks and initializers to find isolated groups of helpers. Inspect reflection, settings, serialization, generated code and external consumers before deleting anything. For example, [the independent reader](../tests/game/LoopPreviewCheck.cs) accesses private members by name.
+* **Check why similar code exists.** Repeated calls and conditions of 15 or more tokens are grouped across source files even when local names differ. Calls to an existing shared helper are usually fine. Keep independent geometry measurements and historical fixtures. A reference solver used only by tests can still catch a regression in the current solver.
+* **Check the panel contract.** The [panel probe](../tests/ui/audit-panel.mjs) compares the C# payload with property reads, bindings, command keys, icons and CSS classes exercised by the mocked panel. Expand the test if a feature is missing from coverage. A matching command string alone cannot prove that the right tool handles it.
+
+Keep geometry and fitting rules in Core. The game adapter owns prefab eligibility, lane selection and settings. The panel receives resolved values and limits. When changing a release, update the shared [version](../src/Directory.Build.props) and check the [Windows file list](../tools/NoodleFiles.ps1) used by packaging and the two launchers.
+
+Run the offline suites after each related change. Batch game checks after the code settles. Preserve the order of the [game systems](../src/Noodle.Mod/Mod.cs) and check live placement, cancellation and reload separately from the offline solver. A new assembly reference may also be needed by the game postprocessor even if the scanner finds no direct use.
+
 ### Optional panel layout check
 
 With Chrome installed, run the following commands from the project root. Set `NOODLE_CHROME` to the browser executable if it’s outside the standard Windows installation folder.
