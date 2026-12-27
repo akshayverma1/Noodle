@@ -37,6 +37,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Test-Noodle.ps1
 
 This runs the reference solver, artwork checks, interface tests, four recorded sets of junction geometry, the C# geometry tests and the adapter tests. No game launch occurs without `-Game`.
 
+The [Move tests](../tests/Noodle.Tests/EditingTests.cs) exercise [TryElastic](../src/Noodle.Core/ElasticMove.cs) with free and attached ends. The [curved-parent fork fixtures](../tests/Noodle.Tests/PrototypeFork.cs) replay historical Split and Divide designs. The game uses [ParallelFork](../src/Noodle.Core/ParallelFork.cs) for the current junction geometry.
+
+If you reference `Noodle.Core.dll` directly, check for calls to the retired `ThroughSolver.TryMove` and `TryMoveChain`, `ForkSolver.Along`, `TrySplit` and `TryCarriageway`, `ConnectPath.WithGrade`, `LevelAt` and `LevelBlend`, or the three-argument `NativeSegment` constructor. Code using these members needs updating before it can use the new DLL.
+
 The [corner tests](../tests/Noodle.Tests/ConnectTurnTests.cs) check left and right turns with the extra straight on either side. They measure every Bézier control against both tangent lines, then exercise the Bend handle down to a 1 cm edit. The [profile tests](../tests/Noodle.Tests/SlopeTests.cs) cover both signs of grade, peaks between samples and a change in slope at a shared node.
 
 The [0.9 test data](../tests/Noodle.AdapterTests/Data/Plains-0.9.routes) contains the curves, lane pairs and test labels for 155 routes on a disposable map. The [geometry check](../tools/check-junctions.mjs) measures the direction of each branch where it joins the road. It changes copies of the curves in memory to confirm it catches both the previous 2° approach and a through section bending back to the next node.
