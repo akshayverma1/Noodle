@@ -40,18 +40,19 @@ namespace Noodle.Mod
             var path = draft.Path;
             if (path == null) return draft.Message;
             if (road == null || !HighwayCatalog.Available(em, road.Prefab, road.Rail))
-                return "Choose an unlocked road or track to draw.";
+                return "Choose an unlocked road, track or path to draw.";
             if (!draft.Current(em)) return "A snapped end has changed. Pick it again.";
-            if (draft.First.Attached && draft.First.Road.Track != road.Track ||
-                draft.Last.Attached && draft.Last.Road.Track != road.Track)
-                return "Match the track type at both ends, or move the point away to draw separately.";
+            if (draft.First.Attached && !road.Matches(draft.First.Road) ||
+                draft.Last.Attached && !road.Matches(draft.Last.Road))
+                return "Match the network type at both ends, or move the point away to draw separately.";
             if (!draft.First.Allows(true, draft.Reverse) || !draft.Last.Allows(false, draft.Reverse))
                 return "Traffic runs the other way here. Reverse the direction or choose another end.";
-            if (road.Rail && road.Back == 0 && (draft.First.Attached && draft.First.Allows(true, !draft.Reverse) ||
-                draft.Last.Attached && draft.Last.Allows(false, !draft.Reverse)))
+            if (road.Rail && road.Back == 0 && (draft.First.Extension && draft.First.Allows(true, !draft.Reverse) ||
+                draft.Last.Extension && draft.Last.Allows(false, !draft.Reverse)))
                 return "Choose a two-way track to match the end you picked.";
             if (road.Back > 0 && (!draft.First.Allows(true, !draft.Reverse) || !draft.Last.Allows(false, !draft.Reverse)))
-                return road.Rail ? "Choose a one-way track to match the end you picked." :
+                return road.Path ? "Choose a one-way cycle path to match the end you picked." :
+                    road.Rail ? "Choose a one-way track to match the end you picked." :
                     "The snapped road only carries traffic one way. Choose a one-way road.";
 
             var start = draft.Reverse ? draft.Last : draft.First;
@@ -65,7 +66,7 @@ namespace Noodle.Mod
             double minSpan = NativeFit.PreferredSpan(road.Width);
             if (!NativeFit.TryFitWithFallback(path, out var fit, minSpan))
                 return "The curve misses a point. Widen the tightest bend.";
-            if (draft.Intersections && !road.Rail)
+            if (draft.Intersections && (!road.Rail || draft.First.Junction || draft.Last.Junction))
             {
                 string issue = drawing.Intersect(em, terrain, draft, road, minSpan, ref fit);
                 if (issue != null) return issue;
@@ -87,7 +88,7 @@ namespace Noodle.Mod
             }
             drawing.Attach(em, ref data, road.Prefab, fit, flip, courses);
             plan = new RoadPlan(road.Prefab, courses, path) { BuildType = road, Drawing = drawing };
-            return road.Rail ? "Checking track…" : "Checking road…";
+            return road.Path ? "Checking path…" : road.Rail ? "Checking track…" : "Checking road…";
         }
     }
 }

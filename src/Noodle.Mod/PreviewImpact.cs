@@ -9,14 +9,14 @@ using Buffer = Game.Rendering.OverlayRenderSystem.Buffer;
 
 namespace Noodle.Mod
 {
-    // Only changes to real, unselected assets need a deliberate confirmation.
+    // Changes to other assets and losses on a split need confirmation.
     // Track the originals and the action, so an old button cannot consent to
     // a different demolition on a later frame.
     internal sealed class PreviewImpact
     {
-        internal enum Change { RemoveBuilding, RemoveSection, ChangeSection, MergeNode }
-        private HashSet<(Entity Id, Change Kind)> current = new HashSet<(Entity, Change)>();
-        private HashSet<(Entity Id, Change Kind)> previous = new HashSet<(Entity, Change)>();
+        internal enum Change { RemoveBuilding, RemoveSection, ChangeSection, MergeNode, RemoveDecoration }
+        private HashSet<(Entity Id, Change Kind, string Detail)> current = new HashSet<(Entity, Change, string)>();
+        private HashSet<(Entity Id, Change Kind, string Detail)> previous = new HashSet<(Entity, Change, string)>();
         internal int Revision { get; private set; }
         internal bool RequiresConsent => current.Count > 0;
         internal string UpgradeNote;
@@ -31,9 +31,23 @@ namespace Noodle.Mod
             UpgradeNote = null;
         }
 
-        internal void Note(Entity id, Change kind)
+        internal void Note(Entity id, Change kind, string detail = null)
         {
-            if (id != Entity.Null) current.Add((id, kind));
+            if (id != Entity.Null) current.Add((id, kind, detail));
+        }
+
+        internal void InspectDecoration(EntityManager em, Entity source, Entity preview, bool reversed, bool copyOnly)
+        {
+            var missing = RoadAttachments.UpgradeWarning(em, source, preview, reversed, copyOnly);
+            if (missing == null) return;
+            if (copyOnly) UpgradeNote ??= missing;
+            else
+            {
+                // Explain the loss needing confirmation even if another
+                // edge already produced a nonblocking advisory.
+                UpgradeNote = missing;
+                Note(source, Change.RemoveDecoration, missing);
+            }
         }
 
         internal void Finish()
@@ -57,6 +71,28 @@ namespace Noodle.Mod
             if (plan.Drawing != null)
                 foreach (var join in plan.Drawing.Junctions)
                     if (!End(join)) return false;
+            if (plan.CopySources != null)
+            {
+                int part = 0;
+                for (int i = 0; i < plan.CopySources.Length; ++i)
+                {
+                    int end = i + 1 == plan.CopySources.Length ? geometry.Count : geometry.First(i + 1);
+                    while (part < end)
+                        InspectDecoration(em, plan.CopySources[i], geometry.Roads[part++], plan.CopyFlipped, true);
+                }
+            }
+            if (plan.Design?.Mode == WorkMode.Smooth || plan.Move != null)
+            {
+                // Local connections along a section are regenerated from
+                // distance. Check these separately from endpoint junctions.
+                for (int i = 0; i < plan.Courses.Length; ++i)
+                {
+                    var original = plan.OriginalAt(i);
+                    if (original == Entity.Null) continue;
+                    var road = geometry.Roads[geometry.First(i)];
+                    if (!RoadAttachments.KeepsBranches(em, original, road, road)) return false;
+                }
+            }
             if (plan.Replaced != null || plan.Move?.Removed > 0)
             {
                 int start = plan.Replaced != null ? 0 : plan.Move.Cut;
@@ -67,6 +103,14 @@ namespace Noodle.Mod
                 for (int i = 0; i < count; ++i)
                 {
                     var source = plan.Replaced?.Id ?? plan.Move.Run.Sections[start + i].Id;
+                    if (plan.Move?.Removed == 1)
+                    {
+                        Access |= RoadAttachments.HasAccess(em, source);
+                        InspectDecoration(em, source, first, false, false);
+                        InspectDecoration(em, source, last, false, false);
+                        if (!RoadAttachments.KeepsBranches(em, source, first, last)) return false;
+                        continue;
+                    }
                     if (!Check(source, first, last, RoadAttachments.Reversed(em, source, plan.Courses[start]),
                         RoadAttachments.Reversed(em, source, plan.Courses[next - 1]))) return false;
                 }

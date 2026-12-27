@@ -39,13 +39,14 @@ namespace Noodle.Mod
         internal void ChooseConnector(HighwayCatalog.Entry choice, HighwayCatalog.Entry a, HighwayCatalog.Entry b)
         {
             int index = choice?.Index ?? 0;
-            if (a?.Rail == true)
+            if (a?.Road == false)
             {
-                if (choice == null || choice.Track == a.Track && choice.Lanes == a.Lanes && choice.Back == a.Back)
+                if (choice == null || choice.Path == a.Path && choice.Track == a.Track &&
+                    choice.Lanes == a.Lanes && choice.Back == a.Back)
                     draftChoice = index;
                 return;
             }
-            if (choice?.Rail == true) return;
+            if (choice?.Road == false) return;
             pendingChoice = index;
             draftChoice = a == null ? 0 : index;
             if (a == null && choice == null) { highwayChoice = streetChoice = 0; return; }
@@ -58,7 +59,7 @@ namespace Noodle.Mod
         internal int ConnectorChoice(HighwayCatalog.Entry a, HighwayCatalog.Entry b)
         {
             if (a == null) return pendingChoice;
-            if (a.Rail || b?.Rail == true) return a.Rail ? draftChoice : 0;
+            if (!a.Road || b?.Road == false) return !a.Road ? draftChoice : 0;
             if (draftChoice != 0) return draftChoice;
             if (b != null && b.Highway != a.Highway) return 0;
             return a.Highway ? highwayChoice : streetChoice;
@@ -66,6 +67,45 @@ namespace Noodle.Mod
 
         internal bool Straight { get; private set; }
         internal bool Loop { get; private set; }
+        internal bool ReversedA { get; private set; }
+        internal bool ReversedB { get; private set; }
+        // The branch heading is independent of the direction and lane
+        // order of the through network. A taper still owns its chosen lane.
+        private bool CanReverse(HighwayLanes pick, int change) =>
+            pick?.TwoWayBranch == true && change == 0 &&
+            (pick.Path || pick.Rail || pick.AtJunction || !JoinAngle.HasValue);
+        internal bool CanReverseA => B?.Opposite > 0 && CanReverse(A, ChangeA);
+        internal bool CanReverseB => A?.Opposite > 0 && CanReverse(B, ChangeB);
+        private LanePose JoinPose(bool first, bool curve, bool shared)
+        {
+            var other = first ? B.Pose(LaneB) : A.Pose(LaneA);
+            var source = first ? A : B;
+            return BranchHeading(first, source.Pose(first ? LaneA : LaneB), other, curve, shared);
+        }
+
+        // The hover guide and native courses share the same heading rule.
+        // Only the final fit knows the exact mouths and connector width.
+        internal LanePose BranchHeading(bool first, LanePose selected, LanePose other, bool curve, bool shared,
+            double clearance = 0, double inset = 0)
+        {
+            var source = first ? A : B;
+            if (curve && source.AtJunction && !source.Path && !source.Rail && !shared)
+            {
+                // A new arm needs room between the through lane and the
+                // direct chord. Pointing both ends down the chord silently
+                // made Curve identical to Straight after the first build.
+                double dx = (other.X - selected.X) * (first ? 1 : -1);
+                double dy = (other.Y - selected.Y) * (first ? 1 : -1);
+                double bearing = Math.Atan2(selected.Tx * dy - selected.Ty * dx, selected.Tx * dx + selected.Ty * dy);
+                double turn = JoinAngle.HasValue ? Math.Sign(bearing) * JoinAngle.Value * Math.PI / 180 : bearing * .5;
+                double c = Math.Cos(turn), s = Math.Sin(turn);
+                return new LanePose(selected.X, selected.Y, selected.Z,
+                    selected.Tx * c - selected.Ty * s, selected.Tx * s + selected.Ty * c);
+            }
+            return source.JoinPose(selected, other, first, curve, shared,
+                shared && (first ? ReversedA : ReversedB), Transition * .01, clearance, inset,
+                otherFixed: !(first ? B : A).TwoWayBranch, otherReverse: first ? ReversedB : ReversedA);
+        }
         internal bool Right { get; private set; } = true;
         internal double Radius { get; private set; } = 51;
         internal double MinimumRadius { get; private set; }
@@ -80,13 +120,21 @@ namespace Noodle.Mod
         // same space as a normal fork even if Anarchy permits an overlap.
         // A lane drop or gain can continue straight along the selected lane.
         // Classify the two ends independently, including partial Balance.
-        internal bool KeepA => A?.Transition?.Shared == true || A?.Along == true && A.Transition == null && ChangeA == 0;
-        internal bool KeepB => B?.Transition?.Shared == true || B?.Along == true && B.Transition == null && ChangeB == 0;
+        internal bool KeepA => A?.AtJunction == true || A?.Transition?.Shared == true || A?.Along == true && A.Transition == null && ChangeA == 0;
+        internal bool KeepB => B?.AtJunction == true || B?.Transition?.Shared == true || B?.Along == true && B.Transition == null && ChangeB == 0;
         internal bool UseStockForkA => !Anarchy || KeepA;
         internal bool UseStockForkB => !Anarchy || KeepB;
         private double StockAngle => DesignValue.DefaultAngle + 2 * branchRetries;
-        internal double AngleA => JoinAngle ?? (UseStockForkA ? StockAngle : 0);
-        internal double AngleB => JoinAngle ?? (UseStockForkB ? StockAngle : 0);
+        // At a return bend a shared branch runs beside the through lane
+        // for longer than at an ordinary exit. Open it out at both mouths.
+        private double AutoAngle(bool keep, bool stock)
+        {
+            if (!stock) return 0;
+            return keep && !Straight && !Loop && A != null && B != null && !A.Path && !A.Rail &&
+                ConnectSolver.Opposing(A.Pose(LaneA), B.Pose(LaneB)) ? StockAngle + DesignValue.DefaultAngle : StockAngle;
+        }
+        internal double AngleA => JoinAngle ?? AutoAngle(KeepA, UseStockForkA);
+        internal double AngleB => JoinAngle ?? AutoAngle(KeepB, UseStockForkB);
         internal double Angle => Math.Max(AngleA, AngleB);
         // An automatic fork can widen after a native shape rejection.
         // Never move a manual angle or a player's repositioned loop.
@@ -148,7 +196,7 @@ namespace Noodle.Mod
         internal double RoomB { get; private set; }
         internal double SlideSpan { get; private set; }
         internal double SlideTarget => Clearance * 18;
-        internal bool Over { get; private set; } = true;
+        internal bool Over { get; private set; }
         internal double ElevationStep = 10;
         // A collision-free crossing can still be solid embankment. CS2
         // selects an elevated composition at twice m_ElevationLimit.
@@ -188,6 +236,7 @@ namespace Noodle.Mod
         internal double Bend { get; private set; }
         internal double Grade { get; private set; }
         internal bool ByHeight { get; private set; }
+        internal bool AutoGrade => !explicitGrade && !ByHeight;
         internal double Rise { get; private set; }
         internal int ChangeA { get; private set; }
         internal int ChangeB { get; private set; }
@@ -219,10 +268,11 @@ namespace Noodle.Mod
             Path = null;
             Error = message;
             AutomaticBalance = true;
-            Loop = Straight = false;
+            Loop = Straight = ReversedA = ReversedB = false;
             alignment = null;
             pendingLoop = null;
-            Right = Over = AlignA = AlignB = true;
+            Right = AlignA = AlignB = true;
+            Over = false;
             explicitClearance = false;
             DeckHeight = StockDeckHeight;
             Clearance = DefaultClearance;
@@ -231,14 +281,14 @@ namespace Noodle.Mod
             AutoRadius = true;
             JoinAngle = null;
             branchRetries = supportRetries = 0;
-            ByHeight = explicitShape = explicitSide = explicitGrade = false;
-            Rise = 0;
+            explicitShape = explicitSide = false;
+            ClearGrade();
             ClearLaneChanges();
             ShiftA = ShiftB = RoomA = RoomB = SlideSpan = 0;
             HoldingPicks = Slide = Eased = false;
             Spiral = DesignValue.DefaultSpiral;
             Transition = DesignValue.DefaultTransition;
-            Grade = Bend = 0;
+            Bend = 0;
         }
 
         internal void RemapChoices(Func<int, int> remap)
@@ -263,7 +313,7 @@ namespace Noodle.Mod
         }
 
         private static bool Overlaps(HighwayLanes a, HighwayLanes b) =>
-            a != null && b != null && (a.Edge == b.Edge || a.Transition != null &&
+            a != null && b != null && (a.Edge == b.Edge || a.AtJunction && a.JunctionNode == b.JunctionNode || a.Transition != null &&
             (b.Edge == a.Transition.Narrow.Id || a.Transition.Node == b.Transition?.Node ||
              a.Transition.Narrow.Id == b.Transition?.Narrow.Id) || b.Transition?.Narrow.Id == a.Edge);
 
@@ -275,13 +325,19 @@ namespace Noodle.Mod
         internal string DestinationError(HighwayLanes road)
         {
             if (A == null) return null;
-            if (A.Track != road.Track)
-                return A.Rail ? "Pick an open end of the same track type as A." : "Pick another road to connect to A.";
+            if (A.Path != road.Path || A.Track != road.Track)
+            {
+                if (A.Path) return "Pick another path at B.";
+                return A.Rail ? "Pick the same kind of track as A." : "Pick another road to connect to A.";
+            }
             if (A.Rail && (A.Count != road.Count || A.Opposite != road.Opposite))
                 return A.Opposite == 0 ? "A is one-way. Pick a one-way track at B." :
                     "A carries traffic both ways. Pick a two-way track at B.";
+            if (A.Path && A.Opposite != road.Opposite)
+                return A.Opposite == 0 ? "Choose another one-way path at B." : "Choose a two-way path at B.";
             if (UsesStart(road))
-                return A.Rail ? "Pick B on a different track section." : "Choose a different road section for B.";
+                return A.Path ? "Pick a different path section at B." :
+                    A.Rail ? "Pick B on a different track section." : "Choose a different road section for B.";
             return null;
         }
 
@@ -294,7 +350,7 @@ namespace Noodle.Mod
             if (BalanceCount > 0) UpdateBalance(BalanceCount);
             // An outward pair can make a single sweeping return. Suggest
             // Loop for the remaining backwards picks, respecting manual choices.
-            if (!explicitShape) Loop = !CanJoinDirectly(A.Pose(LaneA), road.Pose(LaneB));
+            if (!explicitShape) Loop = !CanJoinDirectly(JoinPose(true, true, CanReverseA), JoinPose(false, true, CanReverseB));
             Error = "";
             return true;
         }
@@ -312,13 +368,14 @@ namespace Noodle.Mod
             return trial;
         }
 
-        // Rewind only the last pick. Shape, grade, radius and A's edited
-        // lane are independent choices, useful again on the next attempt.
+        // Keep shape, radius and A's edited lane. A grade or midpoint
+        // override belongs to the specific pair of picks that defined it.
         internal bool StepBack(string message = null)
         {
-            if (B != null) { B = null; LaneB = ChangeB = AfterB = 0; AlignB = true; }
-            else if (A != null) { A = null; LaneA = draftChoice = 0; AlignA = true; ClearLaneChanges(); }
+            if (B != null) { B = null; LaneB = ChangeB = AfterB = 0; AlignB = true; ReversedB = false; }
+            else if (A != null) { A = null; LaneA = draftChoice = 0; AlignA = true; ReversedA = false; ClearLaneChanges(); }
             else return false;
+            ClearGrade();
             Refit();
             if (message != null) Error = message;
             return true;
@@ -341,7 +398,7 @@ namespace Noodle.Mod
             double z = path.At(0).Z, end = path.At(path.Length).Z;
             flatStart = NativeFit.Landing(path, flatStart, false, UseStockForkA ? clearStart : null);
             flatEnd = NativeFit.Landing(path, flatEnd, true, UseStockForkB ? clearEnd : null);
-            double initial = !explicitGrade && !ByHeight ?
+            double initial = AutoGrade ?
                 VerticalCurve.CrestGrade(z, end, path.Length, flatStart, flatEnd, contactA, contactB) : Grade;
             var vertical = VerticalCurve.Crest(z, end, path.Length, initial,
                 ByHeight ? z + Rise : (double?)null, out double sustained, flatStart, flatEnd, contactA, contactB);
@@ -350,9 +407,44 @@ namespace Noodle.Mod
             return path.WithVertical(vertical);
         }
 
+        private void ClearGrade()
+        {
+            Grade = Rise = 0;
+            explicitGrade = ByHeight = false;
+        }
+
         private void ClearLaneChanges()
         {
             BalanceCount = ChangeA = ChangeB = AfterA = AfterB = 0;
+        }
+
+        // An automatic fit can have a nonzero grade, lane changes, a large
+        // radius or a left turn. Only explicit overrides need resetting.
+        internal bool CanResetValues => Bend != 0 || !AutoGrade || !AutomaticBalance ||
+            LaneA != (A?.NearestLane ?? 0) || LaneB != (B?.NearestLane ?? 0) ||
+            !AlignA || !AlignB || ReversedA || ReversedB || Over || Slide || explicitSide ||
+            explicitClearance || !AutoRadius || CentreMoved || pendingLoop.HasValue ||
+            alignment?.BendEdited(true) == true || alignment?.BendEdited(false) == true;
+
+        private void ResetOverrides()
+        {
+            ReversedA = ReversedB = Slide = explicitSide = Over = explicitClearance = false;
+            Right = AlignA = AlignB = AutomaticBalance = AutoRadius = true;
+            alignment = null;
+            Radius = 51;
+            Bend = 0;
+            Clearance = OnGrid(DeckHeight);
+            ClearGrade();
+        }
+
+        internal void ResetValues()
+        {
+            // Keep the selected shape, network type and both map contacts.
+            LaneA = A?.NearestLane ?? 0;
+            LaneB = B?.NearestLane ?? 0;
+            if (!AutomaticBalance) ClearLaneChanges();
+            ResetOverrides();
+            Refit();
         }
 
         // Balance each available mainline independently. Missing variants,
@@ -379,7 +471,7 @@ namespace Noodle.Mod
 
         // The manual Balance button must be feasible at both selected ends.
         // Back can temporarily clear B while retaining A's lane choice.
-        internal bool CanBalance(int lanes) => lanes > 0 && A != null && (!A.Along || A.Count > lanes) &&
+        internal bool CanBalance(int lanes) => lanes > 0 && A != null && !A.Path && !A.Rail && (!A.Along || A.Count > lanes) &&
             (B == null || !B.Along || B.Count + lanes <= DesignValue.MaxLanes);
 
         private void UpdateBalance(int lanes)
@@ -401,7 +493,7 @@ namespace Noodle.Mod
         {
             var prior = first ? A : B;
             // The map picker follows the connected road and stops at forks.
-            if (prior == null || road == null || road.Track != prior.Track || Overlaps(road, first ? B : A) ||
+            if (prior == null || road == null || road.Track != prior.Track || road.Path != prior.Path || Overlaps(road, first ? B : A) ||
                 prior.Edge == road.Edge && prior.Transition?.Node == road.Transition?.Node &&
                 prior.Reversed == road.Reversed && (first ? LaneA : LaneB) == road.NearestLane &&
                 Math.Abs(prior.Station - road.Station) < .0005f) return;
@@ -459,6 +551,9 @@ namespace Noodle.Mod
                 }
             }
             else if (command == "angleAuto") JoinAngle = null;
+            else if (command == "gradeAuto") ClearGrade();
+            else if (command == "reverseA" && !Straight && !Loop && CanReverseA) ReversedA = !ReversedA;
+            else if (command == "reverseB" && !Straight && !Loop && CanReverseB) ReversedB = !ReversedB;
             else if (command == "alignA" && A?.Transition != null) AlignA = !AlignA;
             else if (command == "alignB" && B?.Transition != null) AlignB = !AlignB;
             else if (command == "straight" || command == "curve" || command == "loop")
@@ -486,11 +581,7 @@ namespace Noodle.Mod
             }
             else if (Loop && (command == "autoRadius" || command == "fitGrade"))
             {
-                if (command == "fitGrade")
-                {
-                    Grade = Rise = 0;
-                    explicitGrade = ByHeight = false;
-                }
+                if (command == "fitGrade") ClearGrade();
                 AutoRadius = true;
                 alignment = null;
                 if (B == null) Radius = 51;
@@ -526,11 +617,10 @@ namespace Noodle.Mod
                     Rise = DesignValue.Step(measured.At(measured.Length / 2).Z - measured.At(0).Z, command == "mid+", ElevationStep);
                     break;
                 case "defaults":
-                    Straight = Eased = Slide = ByHeight = explicitSide = explicitGrade = false;
+                    ResetOverrides();
+                    ClearLaneChanges();
+                    Straight = Eased = false;
                     JoinAngle = null;
-                    AutomaticBalance = AutoRadius = true; alignment = null; Grade = Rise = Bend = 0; Radius = 51; ClearLaneChanges();
-                    Right = Over = AlignA = AlignB = true;
-                    explicitClearance = false; Clearance = OnGrid(DeckHeight);
                     Spiral = DesignValue.DefaultSpiral; Transition = DesignValue.DefaultTransition; break;
                 default: return;
             }
@@ -554,7 +644,8 @@ namespace Noodle.Mod
 
             ShiftA = ShiftB = RoomA = RoomB = SlideSpan = 0;
             if (B == null) return;
-            LanePose a = A.Pose(LaneA), b = B.Pose(LaneB);
+            bool curve = !Straight && !Loop;
+            LanePose a = JoinPose(true, curve, !Loop && CanReverseA), b = JoinPose(false, curve, !Loop && CanReverseB);
             if (Loop)
             {
                 if (!fitAtContacts) FitLoop(a, b, A.Runway(LaneA, true), B.Runway(LaneB, false));

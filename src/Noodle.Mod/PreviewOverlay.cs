@@ -65,24 +65,28 @@ namespace Noodle.Mod
             Arrow(buffer, path.At(station - stagger), color, true, arrows.Return, size, true);
         }
 
-        internal static void NodeTargets(Buffer buffer, EntityManager em, HighwayLanes hover)
+        internal static void NodeTargets(Buffer buffer, EntityManager em, Entity edge, HighwayLanes hover = null)
         {
-            var ends = em.GetComponentData<Edge>(hover.Edge);
+            if (!em.HasComponent<Edge>(edge)) return;
+            var ends = em.GetComponentData<Edge>(edge);
             void Target(Entity node)
             {
-                if (node == hover.Transition?.Node || HighwaySection.Degree(em, node) != 2) return;
+                if (!em.HasComponent<Node>(node)) return;
                 var point = em.GetComponentData<Node>(node).m_Position + new float3(0, .45f, 0);
                 buffer.DrawCircle(new Color(.84f, .86f, .88f, .72f), new Color(.57f, .60f, .64f, .32f),
                     .45f, 0, new float2(0, 1), point, 6f);
             }
             Target(ends.m_Start);
             Target(ends.m_End);
-            if (hover.Transition != null) Target(hover.Transition.Far);
+            if (hover?.Transition != null) Target(hover.Transition.Far);
         }
 
         private static void Lane(Buffer buffer, HighwayLanes road, int number, Color color, JoinPoint join = null)
         {
             var pose = road.Pose(number);
+            // A switch or shared path has no single selected lane. Point
+            // its arrow along the branch, including the player's flip.
+            if (join?.CanFlip == true && (road.Path || road.Rail || road.AtJunction)) pose = join.Pose;
             var lift = new float3(0, .4f, 0);
             void Highlight(Bezier4x3 c) =>
                 buffer.DrawCurve(color, new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), 1.1f);
@@ -171,7 +175,13 @@ namespace Noodle.Mod
                         buffer.DrawCurve(branchTint, new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), 1.2f);
                     }
                 }
-                if (display.Mode == WorkMode.Slope)
+                // Smooth changes an existing alignment. Keep the translucent
+                // selection and trace the proposed centre without painting
+                // another road surface or a uniform set of lanes over it.
+                if (display.Mode == WorkMode.Smooth && display.SmoothGuide != null)
+                    foreach (var c in display.SmoothGuide)
+                        buffer.DrawCurve(Route, new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), 1.1f);
+                if (display.Mode == WorkMode.Slope || display.Mode == WorkMode.Smooth)
                     Trace(buffer, display.Path, Route, Scale(comb, display.Path), cursor, default);
             }
             if (hover != null && hover.Node != display.Pick.Node && hover.Node != display.EndPick?.Node)
@@ -249,7 +259,7 @@ namespace Noodle.Mod
                 split && design.Entry;
             bool otherReverse = !split || design.Entry;
             Pavement(buffer, design.Other, other, Finish, native, otherReverse);
-            Pavement(buffer, design.Path, main, Route, native, reverse);
+            if (design.Mode != WorkMode.Move) Pavement(buffer, design.Path, main, Route, native, reverse);
             Pavement(buffer, design.Stem, design.First, Route, native);
             if (design.EditingRun)
             {
@@ -311,14 +321,14 @@ namespace Noodle.Mod
             if (design.Mode == WorkMode.Move)
             {
                 if (design.MovePreview != null)
-                    for (int i = 1; i < design.MovePreview.Length; ++i)
+                    for (int i = 0; i < design.MovePreview.Length; ++i)
                     {
                         var edit = design.MovePreview[i];
+                        foreach (var c in edit.Target.Axes)
+                            buffer.DrawCurve(Route, new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), 1.1f);
+                        if (i == 0) continue;
                         foreach (var c in edit.Source.Axes)
                             buffer.DrawDashedCurve(Hover, new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), .6f, 3, 2);
-                        var type = catalog.Find(edit.Source.Type);
-                        Trace(buffer, edit.Path, Route, 0, -1,
-                            new PreviewArrows(type, type != null && edit.Run.Reverse[0] != type.Reverse), design);
                     }
                 foreach (var selected in design.Selection)
                 {
@@ -345,7 +355,7 @@ namespace Noodle.Mod
             }
             comb = Scale(comb, design.Path, design.Other, design.Stem);
             Trace(buffer, design.Other, Finish, comb, -1, new PreviewArrows(other, otherReverse));
-            Trace(buffer, design.Path, Route, comb, cursor, new PreviewArrows(main, reverse), design);
+            Trace(buffer, design.Path, Route, comb, cursor, design.Mode == WorkMode.Move ? default : new PreviewArrows(main, reverse), design);
             Trace(buffer, design.Stem, Route, comb, -1, new PreviewArrows(design.First));
         }
 

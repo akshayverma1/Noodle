@@ -12,6 +12,7 @@ using Unity.Entities;
 using Unity.Jobs;
 using Unity.Mathematics;
 using ConnectedBuilding = Game.Buildings.ConnectedBuilding;
+using SubLane = Game.Net.SubLane;
 
 namespace Noodle.Mod
 {
@@ -82,9 +83,27 @@ namespace Noodle.Mod
                 impact.Finish();
                 if (!impact.Message().Contains("lighting") || !impact.Access || impact.RequiresConsent)
                     throw new Exception("Upgrades and access must warn without a second click.");
+                impact.Begin();
+                impact.InspectDecoration(em, edge, preview, false, true);
+                impact.Finish();
+                if (impact.RequiresConsent || !impact.Message().Contains("copy") ||
+                    !RoadAttachments.KeepsFunctionalUpgrades(em, edge, preview, false))
+                    throw new Exception("A missing light on a parallel copy should only warn.");
+                impact.Begin();
+                impact.InspectDecoration(em, edge, preview, false, false);
+                impact.Finish();
+                int lightRevision = impact.Revision;
+                if (!impact.RequiresConsent || !impact.Message().Contains("lighting"))
+                    throw new Exception("Splitting a road without its lights requires consent.");
                 em.SetComponentData(edge, new Upgraded { m_Flags = new CompositionFlags { m_Left = CompositionFlags.Side.PrimaryBeautification } });
-                if (RoadAttachments.UpgradeWarning(em, edge, preview, false)?.Contains("Tree") != true)
-                    throw new Exception("Missing planting advisory");
+                impact.Begin();
+                impact.InspectDecoration(em, edge, preview, false, false);
+                impact.Finish();
+                if (!impact.RequiresConsent || !impact.Message().Contains("Tree") || impact.Revision == lightRevision)
+                    throw new Exception("Consent for lost lighting carried over to planting.");
+                em.SetComponentData(edge, new Upgraded { m_Flags = new CompositionFlags { m_Left = CompositionFlags.Side.SoundBarrier } });
+                if (RoadAttachments.KeepsFunctionalUpgrades(em, edge, preview, false))
+                    throw new Exception("A lost noise barrier is not a cosmetic change.");
                 em.SetComponentData(edge, default(Upgraded));
                 var item = new SubReplacement { m_Prefab = other, m_Side = SubReplacementSide.Left };
                 em.GetBuffer<SubReplacement>(edge).Add(item);
@@ -104,6 +123,18 @@ namespace Noodle.Mod
                 if (RoadAttachments.HasAccess(em, edge) || !RoadAttachments.KeepsBranches(em, edge, Entity.Null, Entity.Null))
                     throw new Exception("A deleted connection blocked the edit");
                 if (em.GetBuffer<ConnectedNode>(edge).Length != 1) throw new Exception("Modified game-owned connection data");
+
+                em.AddComponentData(branch, default(Edge));
+                var lanes = em.AddBuffer<SubLane>(branch);
+                lanes.Add(new SubLane { m_SubLane = other });
+                foreach (var link in em.GetBuffer<SubLane>(GradeEdge(retryBend.a, true), true)) lanes.Add(link);
+                var live = new List<HighwayLanes.Piece>();
+                if (!HighwayLanes.ReadLanes(em, branch, live, null) || !HighwayLanes.ReadLanes(em, branch, null, live))
+                    throw new Exception("Deleted auxiliary lanes blocked a live highway.");
+                lanes.Clear();
+                lanes.Add(new SubLane { m_SubLane = other });
+                if (HighwayLanes.ReadLanes(em, branch, null, live))
+                    throw new Exception("A missing selection survived lane revalidation.");
 
                 impact.Begin();
                 impact.Note(Entity.Null, PreviewImpact.Change.RemoveSection);
@@ -234,6 +265,24 @@ namespace Noodle.Mod
                 {
                     if (!tool.CanBuild) throw new Exception("Restored ramp with Anarchy off. " + tool.BuildStatus);
                     anarchy(true);
+                    tool.Command("set-rampAngle:16.25");
+                    tool.Command("rampAngle+");
+                }
+                if (step == 92)
+                {
+                    if (!tool.CanBuild || d.Path == null || d.RampAngle != 16.5)
+                        throw new Exception("Rotated ramp preview. " + tool.BuildStatus);
+                    var tip = d.Path.At(d.Path.Length);
+                    var heading = new float2((float)tip.Tx, -(float)tip.Ty);
+                    float expected = math.sin(math.radians(16.5f)) * (d.Right != d.Entry ? 1 : -1);
+                    if (math.abs(math.dot(heading, MathUtils.Right(d.Pick.Direction)) - expected) > .0001f)
+                        throw new Exception("Wrong exit heading on the rotated ramp.");
+                    tool.Command("tangentRamp");
+                    if (d.RampAngle != 0) throw new Exception("Tangent left an angled departure.");
+                    tool.Command("tangentRamp");
+                    if (d.RampAngle != 16.5) throw new Exception("Lost departure angle leaving tangent mode.");
+                    tool.Command("set-rampAngle:0");
+                    Mod.Log.Info("PASS rotated ramp preview, step and tangent reset on a restored bend");
                 }
                 if (step == 101)
                 {

@@ -2,6 +2,7 @@
 # Only include current source icons. Old build folders can contain stale SVGs.
 function Get-NoodleFiles {
     'Noodle.dll', 'Noodle.Core.dll', 'Noodle_win_x86_64.dll', 'Noodle.mjs', 'Noodle.css', 'NOTICE.txt'
+    'Icons/logo-animation.png'
     Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..\src\Noodle.Mod\Icons') -File |
         Where-Object Extension -In '.svg', '.txt' | ForEach-Object { "Icons/$($_.Name)" }
 }

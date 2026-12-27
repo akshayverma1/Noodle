@@ -23,6 +23,9 @@ namespace Noodle.Mod
         internal float Width;
         internal TrackTypes Track;
         internal bool Rail => Track != TrackTypes.None;
+        internal bool Path;
+        internal bool SameNetwork(HighwaySection other) => other != null && Track == other.Track && Path == other.Path;
+        internal string NextHint => Path ? "Pick another path." : Rail ? "Pick another track of the same kind." : "Pick another road.";
         private bool geometryOnly;
         internal readonly List<HighwayLanes.Piece> Snapshot = new List<HighwayLanes.Piece>();
 
@@ -52,6 +55,9 @@ namespace Noodle.Mod
             if (!em.HasComponent<NetGeometryData>(type)) return false;
             if (em.HasComponent<Road>(edge)) return true;
             if (!tracks) return false;
+            if (em.HasComponent<PathwayData>(type))
+                return em.HasComponent<PlaceableNetData>(type) &&
+                    (em.GetComponentData<NetGeometryData>(type).m_Flags & GeometryFlags.Marker) == 0;
             track = TrackGeometry.Kind(em, type);
             return TrackGeometry.Supported(track);
         }
@@ -65,10 +71,30 @@ namespace Noodle.Mod
             if (!TryGeometry(em, edge, tracks, out var type, out var track)) return null;
             var source = new HighwaySection
             {
-                Id = edge, Type = type, Track = track, geometryOnly = heightOnly,
+                Id = edge, Type = type, Track = track, Path = em.HasComponent<PathwayData>(type), geometryOnly = heightOnly,
                 Ends = em.GetComponentData<Edge>(edge), Axis = em.GetComponentData<Curve>(edge).m_Bezier,
                 Width = em.GetComponentData<NetGeometryData>(type).m_DefaultWidth
             };
+            if (source.Path)
+            {
+                var composition = em.HasComponent<Composition>(edge) ? em.GetComponentData<Composition>(edge).m_Edge : Entity.Null;
+                // CompositionState road direction flags omit dedicated cycle lanes.
+                // Inspect the same active lane types as the prefab catalog.
+                bool forward = false, backward = false;
+                if (em.HasBuffer<NetCompositionLane>(composition))
+                    foreach (var lane in em.GetBuffer<NetCompositionLane>(composition, true))
+                    {
+                        var flags = lane.m_Flags;
+                        if ((flags & (LaneFlags.Master | LaneFlags.Secondary | LaneFlags.Virtual)) != 0) continue;
+                        if ((flags & LaneFlags.Pedestrian) != 0) { forward = backward = true; break; }
+                        if (!Pathway.IsCycleLane(em, lane.m_Lane)) continue;
+                        if ((flags & LaneFlags.Twoway) != 0) { forward = backward = true; break; }
+                        if ((flags & LaneFlags.Invert) != 0) backward = true;
+                        else forward = true;
+                    }
+                source.SetPathAxis(forward, backward);
+                return source;
+            }
             if (heightOnly) return source;
             if (!HighwayLanes.ReadLanes(em, edge, source.Snapshot, null, source.Rail)) return null;
             int fStart = 0, fEnd = 0, bStart = 0, bEnd = 0;
@@ -86,15 +112,26 @@ namespace Noodle.Mod
             return source;
         }
 
+        // A path is a shared surface. Pick the physical centreline from either
+        // end, independently of how many walking/cycling lanes the game cut.
+        // PreviewLinks checks the actual path nodes before allowing a build.
+        internal void SetPathAxis(bool forward = true, bool backward = true)
+        {
+            geometryOnly = true;
+            Forward = forward || !backward ? 1 : 0;
+            Backward = backward || !forward ? 1 : 0;
+            if (Forward > 0) Snapshot.Add(new HighwayLanes.Piece(Axis, new float2(0, 1)));
+            if (Backward > 0) Snapshot.Add(new HighwayLanes.Piece(MathUtils.Invert(Axis), new float2(1, 0)));
+        }
+
         // A node can touch a road, a track and an uneditable service edge.
         // Use the same eligibility rule for a direct hit and for the path out of A.
-        internal static HighwaySection ReadStretch(EntityManager em, Entity id, bool copy, TrackTypes? track)
+        internal static HighwaySection ReadStretch(EntityManager em, Entity id, bool copy, TrackTypes? track, bool? path = null)
         {
-            var road = Read(em, id, true);
-            if (road == null || track.HasValue && road.Track != track.Value) return null;
-            bool editable = copy ? HighwayCatalog.Available(em, road.Type, road.Rail) :
-                em.HasComponent<PlaceableNetData>(road.Type);
-            return editable ? road : null;
+            var road = ReadHeight(em, id);
+            if (road == null || track.HasValue && road.Track != track.Value || path.HasValue && road.Path != path.Value)
+                return null;
+            return !copy || HighwayCatalog.Available(em, road.Type, road.Rail) ? road : null;
         }
 
         internal bool Current(EntityManager em) => (geometryOnly ? HeightEdge(em, Id) :
@@ -135,6 +172,7 @@ namespace Noodle.Mod
     {
         internal HighwaySection First, Second;
         internal LaneTransition Transition;
+        internal bool SharedRamp => Transition?.Continuous == true;
         internal Entity Node;
         internal bool FromEnd, Interior, Entry;
         internal bool FollowEdge;
@@ -278,6 +316,27 @@ namespace Noodle.Mod
             Position = FromEnd ? First.Axis.d : First.Axis.a;
         }
 
+        // Prefer the actual lane drop/gain. At a change of prefab with
+        // the same lanes both ways, share the selected outside lane.
+        internal static bool RampTransition(Entity node, float3 pos, HighwaySection a, HighwaySection b,
+            float3 hit, bool entry, bool leftHand, bool direct, out HighwayLanes lanes)
+        {
+            bool Dedicated(bool exit, out HighwayLanes match) =>
+                HighwayLanes.TryTransition(node, pos, a, b, hit, exit, leftHand, direct, out match) ||
+                HighwayLanes.TryTransition(node, pos, b, a, hit, exit, leftHand, direct, out match);
+            if (Dedicated(!entry, out lanes) || Dedicated(entry, out lanes)) return true;
+
+            // On a two-way street either arm can supply the shared lane.
+            // Follow the carriageway under the cursor in both storage orders.
+            bool Shared(HighwaySection from, HighwaySection to, out HighwayLanes match) =>
+                HighwayLanes.TryTransition(node, pos, from, to, hit, !entry, leftHand, direct,
+                    out match, allowShared: true) && match.Transition.Continuous;
+            if (!Shared(a, b, out lanes)) lanes = null;
+            if (Shared(b, a, out var other) &&
+                (lanes == null || other.SnapDistance(hit, !entry) < lanes.SnapDistance(hit, !entry))) lanes = other;
+            return lanes != null;
+        }
+
         // An ordinary edge boundary is a valid ramp contact. Reuse the
         // existing node instead of trying to cut off a zero-length piece.
         private static bool AtRoadJoin(EntityManager em, Entity target, float3 hit, bool leftHand,
@@ -296,17 +355,13 @@ namespace Noodle.Mod
             if (!direct && !snap && math.distance(pos.xz, hit.xz) > .01f) return false;
             var a = HighwaySection.Read(em, edge, true);
             var b = HighwaySection.Read(em, second, true);
-            if (a == null || b == null) return false;
+            if (a == null || !a.SameNetwork(b)) return false;
             if ((a.Rail || b.Rail) && (a.Type != b.Type || !TrackGeometry.Through(em, edge, node, second))) return false;
             bool right;
             LaneTransition transition = null;
-            if (a.Type != b.Type)
+            if (!a.Path && a.Type != b.Type)
             {
-                // Use the same lane-end magnet and side selection as Connect.
-                bool TransitionAt(bool exit, out HighwayLanes match) =>
-                    HighwayLanes.TryTransition(node, pos, a, b, hit, exit, leftHand, direct, out match) ||
-                    HighwayLanes.TryTransition(node, pos, b, a, hit, exit, leftHand, direct, out match);
-                if (!TransitionAt(!entry, out var lanes) && !TransitionAt(entry, out lanes)) return false;
+                if (!RampTransition(node, pos, a, b, hit, entry, leftHand, direct, out var lanes)) return false;
                 transition = lanes.Transition;
                 a = transition.Wide;
                 b = transition.Narrow;
@@ -347,43 +402,48 @@ namespace Noodle.Mod
         }
 
         internal static bool TryPick(EntityManager em, Entity hitObject, float3 hit, WorkMode mode, bool leftHand,
-            out HighwayPick pick, out string message, bool entry = false, bool snap = true, TrackTypes? track = null)
+            out HighwayPick pick, out string message, bool entry = false, bool snap = true, TrackTypes? track = null,
+            bool? path = null)
         {
             pick = null;
             entry &= mode == WorkMode.Split;
             if (mode == WorkMode.Split && AtRoadJoin(em, hitObject, hit, leftHand, entry, snap, out pick))
             {
-                message = (pick.First.Rail ? pick.Entry ? "Join the track" : "Branch off" : pick.Entry ? "On-ramp" : "Off-ramp") +
-                    (pick.Transition == null ? " at this node" : pick.Entry ? " where the lanes begin" : " where the lanes end");
+                message = (pick.First.Path ? "Branch the path" : pick.First.Rail ? pick.Entry ? "Join the track" : "Branch off" : pick.Entry ? "On-ramp" : "Off-ramp") +
+                    (pick.SharedRamp ? " sharing the outside lane" : pick.Transition == null ? " at this node" :
+                    pick.Entry ? " where the lanes begin" : " where the lanes end");
                 return true;
             }
             bool stretch = mode == WorkMode.Smooth || mode == WorkMode.Slope || mode == WorkMode.Parallel;
             message = mode == WorkMode.Slope ? "Choose two connected nodes." :
-                stretch ? "Choose two nodes on one stretch of road or track." :
-                mode == WorkMode.Merge ? "Choose the open end of a one-way road or track." :
+                stretch ? "Choose two nodes on one road, track or path." :
+                mode == WorkMode.Merge ? "Choose an open path end or a one-way road or track end." :
                 mode == WorkMode.Move ? "Drag a node, an open end or a point between nodes." :
-                mode == WorkMode.Divide ? "Choose an open end of a two-way road or track." :
-                "Pick a point along a road or track, or an open end.";
+                mode == WorkMode.Divide ? "Choose an open path end or a two-way road or track end." :
+                "Pick a point along a road, track or path, or an open end.";
             Entity node = Entity.Null;
             Entity edge = hitObject;
-            HighwaySection Approach(Entity id) => mode == WorkMode.Slope ? HighwaySection.ReadHeight(em, id) :
-                stretch ? HighwaySection.ReadStretch(em, id, mode == WorkMode.Parallel, track) :
+            bool move = mode == WorkMode.Move;
+            HighwaySection Approach(Entity id) => mode == WorkMode.Slope || move ? HighwaySection.ReadHeight(em, id) :
+                stretch ? HighwaySection.ReadStretch(em, id, mode == WorkMode.Parallel, track, path) :
                 HighwaySection.Read(em, id, true);
             HighwaySection road;
             if (em.HasComponent<Node>(hitObject))
             {
                 node = hitObject;
                 int degree = HighwaySection.Degree(em, node);
-                if (stretch ? degree < 1 : degree != 1 && (mode != WorkMode.Move || degree != 2)) return false;
+                if (stretch || move ? degree < 1 : degree != 1) return false;
                 var connected = em.GetBuffer<ConnectedEdge>(node, true);
                 edge = connected[0].m_Edge;
                 road = Approach(edge);
-                for (int i = 1; stretch && road == null && i < connected.Length; ++i)
-                    road = Approach(connected[i].m_Edge);
+                for (int i = 1; (stretch || move) && road == null && i < connected.Length; ++i)
+                {
+                    edge = connected[i].m_Edge;
+                    road = Approach(edge);
+                }
             }
             else road = Approach(edge);
             if (road == null) return false;
-            bool move = mode == WorkMode.Move;
             var axis = road.Axis;
             bool fromEnd = node != Entity.Null ? node == road.Ends.m_End :
                 math.distancesq(hit.xz, axis.d.xz) <= math.distancesq(hit.xz, axis.a.xz);
@@ -397,7 +457,7 @@ namespace Noodle.Mod
                 if (math.distance(axis.a.xz, onRoad) > allowance && math.distance(axis.d.xz, onRoad) > allowance)
                 {
                     t = along;
-                    fromEnd = road.Forward > 0;
+                    fromEnd = true;
                     interior = true;
                 }
             }
@@ -433,12 +493,12 @@ namespace Noodle.Mod
                 }
             }
             if (mode == WorkMode.Divide && (road.Forward == 0 || road.Backward == 0)) return false;
-            if (mode == WorkMode.Merge && road.Forward > 0 && road.Backward > 0) return false;
+            if (mode == WorkMode.Merge && !road.Path && road.Forward > 0 && road.Backward > 0) return false;
             if (node == Entity.Null)
             {
                 node = fromEnd ? road.Ends.m_End : road.Ends.m_Start;
                 if (stretch && HighwaySection.Degree(em, node) < 1) return false;
-                if (move && !interior && (HighwaySection.Degree(em, node) < 1 || HighwaySection.Degree(em, node) > 2)) return false;
+                if (move && !interior && HighwaySection.Degree(em, node) < 1) return false;
                 if (!move && !stretch && !interior && HighwaySection.Degree(em, node) != 1)
                 {
                     if (mode == WorkMode.Split) { message = "Choose a point away from this junction."; return false; }
@@ -449,21 +509,21 @@ namespace Noodle.Mod
                 }
             }
             HighwaySection second = null;
-            if (move && !interior && HighwaySection.Degree(em, node) == 2)
+            if (move && !interior)
             {
                 var edges = em.GetBuffer<ConnectedEdge>(node, true);
-                var other = edges[0].m_Edge == edge ? edges[1].m_Edge : edges[0].m_Edge;
-                second = HighwaySection.Read(em, other, true);
-                if (second == null || road.Type != second.Type) return false;
-                bool otherStarts = second.Ends.m_Start == node;
-                if ((fromEnd ? road.Forward : road.Backward) != (otherStarts ? second.Forward : second.Backward) ||
-                    (fromEnd ? road.Backward : road.Forward) != (otherStarts ? second.Backward : second.Forward)) return false;
-                if ((fromEnd ? road.Forward : road.Backward) == 0)
+                // A junction moves only as a unit. Even a single fixed or
+                // building-owned arm must keep its shared node in place.
+                foreach (var adjacent in edges)
                 {
-                    var previous = road; road = second; second = previous;
-                    fromEnd = road.Ends.m_End == node;
-                    axis = road.Axis;
-                    t = fromEnd ? 1 : 0;
+                    if (adjacent.m_Edge == edge) continue;
+                    var arm = HighwaySection.ReadHeight(em, adjacent.m_Edge);
+                    if (arm == null)
+                    {
+                        message = "One of the connections at this junction can’t move. Pick a node along the approach.";
+                        return false;
+                    }
+                    if (edges.Length == 2 && road.SameNetwork(arm)) second = arm;
                 }
             }
             float3 position = interior ? MathUtils.Position(axis, t) : em.GetComponentData<Node>(node).m_Position;
@@ -485,7 +545,7 @@ namespace Noodle.Mod
             }
             pick = new HighwayPick { First = road, Second = second, Node = interior ? Entity.Null : node,
                 FromEnd = fromEnd, Interior = interior, T = t, Position = position, Direction = direction,
-                BoundaryDegree = stretch ? HighwaySection.Degree(em, node) : 0,
+                BoundaryDegree = stretch || move && !interior ? HighwaySection.Degree(em, node) : 0,
                 Entry = entry, Out = fromEnd != entry ? road.Forward : road.Backward,
                 In = fromEnd != entry ? road.Backward : road.Forward, Right = onRight };
             if (mode == WorkMode.Split && interior && math.abs(side) < 1)
@@ -501,7 +561,8 @@ namespace Noodle.Mod
                 pick.HoldFirst = HighwaySection.Degree(em, pick.Far) != 1;
                 pick.HoldLast = HighwaySection.Degree(em, pick.Other) != 1;
             }
-            message = stretch ? "Select this node" : mode == WorkMode.Merge ?
+            message = stretch ? "Select this node" : road.Path && mode != WorkMode.Move ?
+                mode == WorkMode.Split ? "Branch off this path" : "Select this path end" : mode == WorkMode.Merge ?
                 (pick.Out > 0 ? "Traffic enters the merge" : "Traffic leaves the merge") :
                 move ? interior ? "Drag here to adjust the curve." : "Drag to move. Shift-click to add or remove this node." : mode == WorkMode.Divide ?
                 $"{pick.Out} outbound · {pick.In} inbound" : road.Rail ? entry ? "Join the main track" : "Branch off the main track" :

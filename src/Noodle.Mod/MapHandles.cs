@@ -15,11 +15,12 @@ namespace Noodle.Mod
     public sealed partial class ConnectTool
     {
         private CameraUpdateSystem cameras;
-        private enum Grip { None, A, B, Bend, Radius, Centre, Gap, Taper, Run, Move, Peak, Deck, CentreA, CentreB }
+        private enum Grip { None, A, B, Bend, Radius, Centre, Gap, Taper, Run, Move, Peak, Deck, CentreA, CentreB, Rotate, Across }
         private struct Handle
         {
             internal Grip Kind;
             internal float3 Point;
+            internal float3 Guide;
             internal float2 Direction;
             internal double Value;
             internal double CopyWidth;
@@ -42,9 +43,12 @@ namespace Noodle.Mod
             public int[] x = new int[MaxHandles], y = new int[MaxHandles];
             public bool[] hot = new bool[MaxHandles];
             public int count;
+            public int gradeCount;
+            public int[] gradeX = Array.Empty<int>(), gradeY = Array.Empty<int>();
+            public float[] before = Array.Empty<float>(), after = Array.Empty<float>();
         }
         private readonly MarkerSet shown = new MarkerSet();
-        private static readonly string[] Symbols = { "", "a", "b", "bend", "radius", "center", "gap", "taper", "run", "move", "slope", "run", "center-a", "center-b" };
+        private static readonly string[] Symbols = { "", "a", "b", "bend", "radius", "center", "gap", "taper", "run", "move", "slope", "run", "center-a", "center-b", "rotate", "offset" };
 
         internal string ChangedMarkers()
         {
@@ -70,10 +74,66 @@ namespace Noodle.Mod
                     ++count;
                 }
             }
+            changed |= UpdateGradeLabels(count);
             if (!changed && count == shown.count) return null;
             shown.count = count;
             return JsonUtility.ToJson(shown);
         }
+
+        // The centres stay on the proposed sections as Slide redistributes
+        // nodes. Always sign both grades in pick order, even on reversed edges.
+        private bool UpdateGradeLabels(int pins)
+        {
+            int previous = shown.gradeCount;
+            shown.gradeCount = 0;
+            if (!Active || Design.Mode != WorkMode.Slope || plan?.Design != Design ||
+                Design.Chain == null || !cameras.TryGetViewer(out var viewer)) return previous != 0;
+            var run = Design.Chain;
+            int capacity = math.min(64, run.Count);
+            if (shown.gradeX.Length < capacity)
+            {
+                Array.Resize(ref shown.gradeX, capacity);
+                Array.Resize(ref shown.gradeY, capacity);
+                Array.Resize(ref shown.before, capacity);
+                Array.Resize(ref shown.after, capacity);
+            }
+            bool changed = false;
+            var camera = viewer.camera;
+            float aspect = math.max(.1f, camera.aspect);
+            bool Overlap(int x, int y)
+            {
+                for (int j = 0; j < pins; ++j)
+                    if (math.abs(x - shown.x[j]) * aspect < 900 && math.abs(y - shown.y[j]) < 300) return true;
+                for (int j = 0; j < shown.gradeCount; ++j)
+                    if (math.abs(x - shown.gradeX[j]) * aspect < 1450 && math.abs(y - shown.gradeY[j]) < 280) return true;
+                return false;
+            }
+            for (int i = 0; i < run.Count && shown.gradeCount < capacity; ++i)
+            {
+                var c = plan.Courses[i].m_Curve;
+                var p = camera.WorldToViewportPoint(MathUtils.Position(c, .5f) + new float3(0, 1, 0));
+                if (p.z <= 0 || p.x < 0 || p.y < 0 || p.x > 1 || p.y > 1) continue;
+                int x = (int)math.round(10000 * p.x), y = (int)math.round(10000 * (1 - p.y));
+                if (Overlap(x, y))
+                {
+                    y -= 340;
+                    if (Overlap(x, y)) continue;
+                }
+                int k = shown.gradeCount++;
+                float before = SectionGrade(run.Sections[i].Axis, run.Reverse[i]);
+                float after = SectionGrade(c, run.Reverse[i]);
+                changed |= shown.gradeX[k] != x || shown.gradeY[k] != y ||
+                    shown.before[k] != before || shown.after[k] != after;
+                shown.gradeX[k] = x;
+                shown.gradeY[k] = y;
+                shown.before[k] = before;
+                shown.after[k] = after;
+            }
+            return changed || previous != shown.gradeCount;
+        }
+
+        internal static float SectionGrade(Bezier4x3 c, bool reverse) =>
+            (reverse ? -100f : 100f) * (c.d.y - c.a.y) / math.max(.001f, MathUtils.Length(c.xz));
         private int handleCount;
         private Grip over;
         private Handle dragging;
@@ -164,10 +224,21 @@ namespace Noodle.Mod
             // available later when the UI system publishes the positions.
             var camera = viewer.camera;
             float3 eye = camera.transform.position;
-            void Add(Grip kind, float3 p, float2 axis = default, double value = 0, double copyWidth = 0)
+            void Add(Grip kind, float3 p, float2 axis = default, double value = 0, double copyWidth = 0, float3 guide = default)
             {
                 handles[handleCount++] = new Handle { Kind = kind, Point = p, Viewport = camera.WorldToViewportPoint(p), Direction = axis, Value = value,
-                    CopyWidth = copyWidth, Size = math.clamp(math.distance(eye, p) * .016f, 2.8f, 24) };
+                    CopyWidth = copyWidth, Guide = guide, Size = math.clamp(math.distance(eye, p) * .016f, 2.8f, 24) };
+            }
+            float Clearance(float3 p) => math.max(12, math.distance(eye, p) * .045f);
+            void Align(float3 end, float2 heading, float2 pivot, float3 centre, float width, int side)
+            {
+                var right = MathUtils.Right(heading);
+                float clear = math.max(width * .5f + 6, Clearance(centre));
+                var shift = centre + new float3(right.x, 0, right.y) * (clear * side);
+                Add(Grip.Across, shift, right, Design.Across, guide: centre);
+                var marker = end + new float3(heading.x, 0, heading.y) * Clearance(end);
+                // Freeze the actual radius, including any sideways shift.
+                Add(Grip.Rotate, marker, marker.xz - pivot, Design.Bearing, guide: end);
             }
             var path = DisplayPath;
             if (Design.Active)
@@ -205,7 +276,7 @@ namespace Noodle.Mod
                     {
                         // Freeze the orientation and offset at mouse-down. Rebuilding the
                         // preview on the other side must not reverse the drag axis.
-                        double width = Design.Chain.Sections[0].Width;
+                        double width = -Design.GapFloor;
                         Add(Grip.Gap, At(middle), normal, (Design.Right ? 1 : -1) * (width + Design.Gap), width);
                     }
                     else Add(Grip.Bend, At(middle), normal, Design.Bend);
@@ -217,19 +288,43 @@ namespace Noodle.Mod
                     var junction = Design.Stem.At(0);
                     float2 heading = new float2((float)junction.Tx, -(float)junction.Ty);
                     Add(Grip.Taper, At(junction), heading, Design.Taper);
-                    Add(Grip.Run, At(Design.Stem.At(Design.Stem.Length)), heading, Design.Run);
+                    var finish = At(Design.Stem.At(Design.Stem.Length));
+                    Add(Grip.Run, finish, heading, Design.Run);
+                    Align(finish, heading, (Design.Inlet.Position.xz + Design.Outlet.Position.xz) * .5f,
+                        At(Design.Stem.At(Design.Stem.Length * .5)), Design.First.Width, 1);
                     return;
                 }
                 float2 forward = Design.Pick.Direction;
                 bool divide = Design.Mode == WorkMode.Divide;
-                float2 side = MathUtils.Right(forward) * (Design.Right != Design.Entry ? 1 : -1);
+                int sign = (divide ? Design.Pick.Right : Design.Right != Design.Entry) ? 1 : -1;
+                float2 side = MathUtils.Right(forward) * sign;
                 var taper = At(path.At(Design.Mark));
-                var end = At(path.At(path.Length));
-                Add(Grip.Run, end, forward, Design.Run);
-                Add(Grip.Taper, taper, forward, Design.Taper);
+                var tip = path.At(path.Length);
+                var end = At(tip);
+                var direction = new float2((float)tip.Tx, -(float)tip.Ty);
+                Add(Grip.Run, end, direction, Design.Run);
+                // Changing the taper moves its end along both headings.
+                var step = math.lerp(forward, direction, (float)ParallelFork.TurnFraction);
+                Add(Grip.Taper, taper, step / math.lengthsq(step), Design.Taper);
                 float clear = (divide ? Design.First : Design.Second).Width * .5f + 6;
-                var gap = math.lerp(taper, end, .5f) + new float3(side.x, 0, side.y) * clear;
-                Add(Grip.Gap, gap, side * (divide ? 2 : 1), Design.Gap);
+                if (divide) clear = math.max(clear, Clearance(taper));
+                var branchNormal = MathUtils.Right(direction) * sign;
+                var gap = math.lerp(taper, end, .5f) + new float3(branchNormal.x, 0, branchNormal.y) * clear;
+                Add(Grip.Gap, gap, divide ? branchNormal * 2 : side, Design.Gap);
+                if (divide)
+                {
+                    var pivot = Design.Pick.Position.xz + forward * (float)(Design.Taper * (1 - ParallelFork.TurnFraction));
+                    var opposite = At(Design.Other.At(Design.Other.Length - Design.Run * .5));
+                    Align(end, direction, pivot, opposite, Design.Second.Width, -sign);
+                }
+                else
+                {
+                    float beyond = Clearance(end);
+                    var marker = end + new float3(direction.x, 0, direction.y) * beyond;
+                    // Keep the radius from the original pivot for the entire drag.
+                    float radius = beyond + (float)(Design.Run + Design.Taper * ParallelFork.TurnFraction);
+                    Add(Grip.Rotate, marker, direction * radius, Design.RampAngle, guide: end);
+                }
                 return;
             }
             if (Session.A == null) return;
@@ -291,13 +386,21 @@ namespace Noodle.Mod
         {
             switch (kind)
             {
-                case Grip.A: return Session.A?.Rail == true ? "The connection starts at this open track end." :
+                case Grip.A: return Session.A?.Path == true ? "Drag A along the path to move the start." :
+                    Session.A?.Rail == true ? "Drag A along the track to move the start." :
                     "Drag A along the road to move the start, or across it to change lanes.";
-                case Grip.B: return Session.B?.Rail == true ? "The connection ends here. Go back to pick a different track." :
+                case Grip.B: return Session.B?.Path == true ? "Drag B along the path to move the end." :
+                    Session.B?.Rail == true ? "Drag B along the track to move the end." :
                     "Drag B along the road to move the end, or across it to change lanes.";
                 case Grip.Taper: return "Drag away from the junction for a gentler split or merge.";
                 case Grip.Run: return "Drag to make the straight section longer or shorter.";
-                case Grip.Gap: return Design.CopyBeside ? "Drag across the original road or track to switch sides." :
+                case Grip.Rotate: return Design.Mode == WorkMode.Merge ? "Drag to turn the two-way section." :
+                    Design.Mode == WorkMode.Divide ? "Drag to turn both arms together without changing their gap." :
+                    "Drag to turn the ramp outwards. At 0° it runs parallel to the main road.";
+                case Grip.Across: return Design.Mode == WorkMode.Merge ? "Drag sideways to shift the junction and the two-way section." :
+                    "Drag sideways to shift both arms without changing their gap.";
+                case Grip.Gap: return Design.CopyBeside ? "Drag across the original to switch sides." :
+                    Design.Pick?.First.Path == true ? "Drag sideways to set the gap between path edges." :
                     Design.Pick?.First.Rail == true ? "Drag sideways to move the tracks closer together or farther apart." :
                     Design.Mode == WorkMode.Split ? "Drag sideways to set the gap. With Snap on, the ramp can follow the outside lane straight ahead." : "Drag sideways to set the gap between road edges.";
                 case Grip.Bend: return "Drag sideways to reshape the bend.";
@@ -407,6 +510,8 @@ namespace Noodle.Mod
                 {
                     DragParallel(drag, delta);
                 }
+                else if (travelled && (drag.Kind == Grip.Rotate || drag.Kind == Grip.Across))
+                    DragAlignment(drag, delta);
                 else if (travelled)
                 {
                     double raw = drag.Value + math.dot(delta, drag.Direction);
@@ -414,7 +519,8 @@ namespace Noodle.Mod
                     if (drag.Kind == Grip.Gap)
                     {
                         value = Math.Max(Design.GapFloor, value);
-                        if (Snap && Design.Mode == WorkMode.Split && !Design.Pick.First.Rail && Math.Abs(value - Design.TangentGap) <= .25)
+                        if (Snap && Design.Mode == WorkMode.Split && !Design.Pick.First.Rail && !Design.Pick.First.Path &&
+                            Math.Abs(value - Design.TangentGap) <= .25)
                             value = Design.TangentGap;
                     }
                     if (drag.Kind == Grip.Run) value = Math.Max(0, value);
@@ -444,6 +550,29 @@ namespace Noodle.Mod
                     else ReleaseMove(travelled, validCursor);
                 }
             }
+        }
+
+        private void DragAlignment(Handle drag, float2 delta)
+        {
+            double Step(double n) => Snap ? Math.Round(n * 2) * .5 : Math.Round(n, 2);
+            if (drag.Kind == Grip.Across)
+            {
+                double shift = Step(drag.Value + math.dot(delta, drag.Direction));
+                if (Math.Abs(Design.Across - shift) > .001)
+                    Command("set-across:" + shift.ToString(CultureInfo.InvariantCulture));
+                return;
+            }
+            var radial = drag.Direction + delta;
+            if (math.lengthsq(radial) <= 1) return;
+            var heading = math.normalize(drag.Direction);
+            double change = math.degrees(math.atan2(math.dot(MathUtils.Right(heading), radial), math.dot(heading, radial)));
+            bool ramp = Design.Mode == WorkMode.Split;
+            double degrees = Step(drag.Value + (ramp && Design.Right == Design.Entry ? -change : change));
+            if (ramp) degrees = math.clamp(degrees, 0, 90);
+            else if (Design.Mode == WorkMode.Divide) degrees = math.clamp(degrees, -90, 90);
+            double current = ramp ? Design.RampAngle : Design.Bearing;
+            if (Math.Abs(current - degrees) > .001)
+                Command((ramp ? "set-rampAngle:" : "set-bearing:") + degrees.ToString(CultureInfo.InvariantCulture));
         }
 
         private void DragContact(Handle drag, float2 delta)
@@ -489,6 +618,13 @@ namespace Noodle.Mod
             for (int i = 0; i < handleCount; ++i)
             {
                 var grip = handles[i];
+                if (grip.Kind == Grip.Rotate || grip.Kind == Grip.Across)
+                {
+                    buffer.DrawDashedLine(new Color(.22f, .82f, 1),
+                        new Line3.Segment(grip.Guide, grip.Point),
+                        grip.Size * .09f, grip.Size * .4f, grip.Size * .2f);
+                    continue;
+                }
                 if (grip.Kind == Grip.CentreA || grip.Kind == Grip.CentreB)
                 {
                     bool first = grip.Kind == Grip.CentreA;

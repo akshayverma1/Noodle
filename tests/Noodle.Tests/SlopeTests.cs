@@ -92,6 +92,24 @@ namespace Noodle.Tests
             Near(joined.At(30.1).Y, 3);
             Near(joined.At(30.1).X, 30.1);
             Near(joined.GradeAt(45), -5);
+            // The survey used to veto an otherwise valid horizontal drag
+            // if the next physical mouth differed by more than one cm.
+            foreach (double difference in new[] { -.35, .011, 1.25 })
+            {
+                var adjacent = new[] { offset[0], new[] { Pt(30, 3, 2 + difference), Pt(40, 3, 2 + difference),
+                    Pt(50, 3, 1 + difference), Pt(60, 3, 1 + difference) } };
+                if (ConnectPath.TrySurveyConnected(adjacent, out _)) throw new Exception("Height check for new geometry lost");
+                var graph = ConnectPath.ExistingProfile(adjacent) ?? throw new Exception("Offset join lost the Move graph");
+                Near(graph.Length, 60);
+                Near(graph.At(30).Z, 2);
+                Near(graph.At(45).Z, 1.5 + difference);
+                Near(graph.GradeAt(45), -5);
+            }
+            var longRun = Enumerable.Range(0, 128).Select(i => new[] { Pt(300*i, 0, 0), Pt(300*i+100, 0, 0),
+                Pt(300*i+200, 0, 0), Pt(300*i+300, 0, 0) }).ToArray();
+            var longGraph = ConnectPath.ExistingProfile(longRun);
+            if (longGraph == null || longGraph.Points.Count >= 65536) throw new Exception("Unbounded Move samples");
+            Near(longGraph.Length, 38400);
 
             // Extra points must stay on their own side of a junction or
             // type boundary. This also checks that Slide still moves them.

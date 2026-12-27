@@ -18,6 +18,7 @@ const resources = new Map([
     ["/dom.js", ["text/javascript", join(pkg, "react-dom/umd/react-dom.production.min.js")]],
 ]);
 const icons = join(root, "src/Noodle.Mod/Icons");
+resources.set("/icons/logo-animation.png", ["image/png", join(icons, "logo-animation.png")]);
 for (const name of readdirSync(icons)) if (name.endsWith(".svg")) {
     resources.set("/icons/" + name, ["image/svg+xml", join(icons, name)]);
 }

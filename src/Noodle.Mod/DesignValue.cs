@@ -10,9 +10,32 @@ namespace Noodle.Mod
         // session tests. A spiral button advances five points, but typing
         // and both sliders accept every whole percentage.
         internal const int MaxLanes = 32;
-        internal const int ReachStep = 10;
+        internal const int ReachStep = 10, DefaultReach = 300;
+        internal const double MinReach = .01;
         internal const int DefaultAngle = 6;
         internal const double MaxAngle = 89.99, AngleStep = .5;
+        private static readonly double[] ElevationSteps = { 1.25, 2.5, 5, 10 };
+
+        internal static bool EditStep(string command, string field, double current, out double value)
+        {
+            if (command == field + "+")
+            {
+                foreach (double preset in ElevationSteps)
+                    if (preset > current) { value = preset; return true; }
+                value = ElevationSteps[0];
+                return true;
+            }
+            if (command == field + "-")
+            {
+                for (int i = ElevationSteps.Length - 1; i >= 0; --i)
+                    if (ElevationSteps[i] < current) { value = ElevationSteps[i]; return true; }
+                value = ElevationSteps[ElevationSteps.Length - 1];
+                return true;
+            }
+            if (!Read(command, out var name, out value) || name != field || value < .001) return false;
+            value = Math.Round(value, 3, MidpointRounding.AwayFromZero);
+            return true;
+        }
         internal const int MinTransition = 10, DefaultTransition = 26, MaxTransition = 45;
         internal const int MinSpiral = 10, DefaultSpiral = 39, MaxSpiral = 125;
 
@@ -39,7 +62,8 @@ namespace Noodle.Mod
             return interval * (up ? Math.Floor(units) + 1 : Math.Ceiling(units) - 1);
         }
 
-        internal static double StepReach(double current, bool up) => Math.Max(0, Step(current, up, ReachStep));
+        internal static double StepReach(double current, bool up) =>
+            current <= 0 ? (up ? 0 : DefaultReach) : Math.Max(MinReach, Step(current, up, ReachStep));
 
         internal static int Transition(double value) => Whole(value, MinTransition, MaxTransition);
         internal static int Spiral(double value) => Whole(value, MinSpiral, MaxSpiral);

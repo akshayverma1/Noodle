@@ -9,6 +9,112 @@ namespace Noodle.Mod
 {
     public sealed partial class MapSmokeTest
     {
+        // The mixed one-way/two-way join intentionally lacks a return
+        // movement. Cross another track away from its nodes without
+        // splitting it or changing its existing two-way connection.
+        private void QueueParallelTrackCheck()
+        {
+            var em = EntityManager;
+            float3 P(float x, float z) => origin + new float3(x, 0, z);
+            var a = P(448, -510);
+            var b = P(528, -510);
+            var c = P(608, -510);
+            var crossing = P(574, -544);
+            var middle = P(574, -606);
+            var end = P(574, -644);
+            var shift = new float3(0, 0, -80);
+            HighwaySection from = null, to = null, first = null, last = null;
+            int previewSections = 0;
+            void Require(bool result, string reason)
+            {
+                if (!result) throw new Exception(reason + ". " + tool.BuildStatus + " " + tool.RoutingNote);
+            }
+            void Pick(HighwaySection track, float3 at)
+            {
+                Require(HighwayPick.TryPick(em, track.Id, at, WorkMode.Parallel, left, out var pick, out var why), why);
+                tool.PickNetwork(pick);
+            }
+            editorChecks.Enqueue(("Parallel across an existing track under Anarchy", 80, step =>
+            {
+                if (step == 0)
+                {
+                    tool.Command("connect");
+                    tool.Command("reset");
+                    SetTestAnarchy(true);
+                }
+                if (step == 3)
+                {
+                    var single = tool.Highways.TrackVariant(TrackTypes.Train, false, 0).Prefab;
+                    var pair = tool.Highways.TrackVariant(TrackTypes.Train, true, 0).Prefab;
+                    NetCourse Line(float3 x, float3 y) =>
+                        RoadPlan.Course(NetUtils.StraightCurve(x, y), Entity.Null, Entity.Null, 0, 1);
+                    tool.TestPlan = new RoadPlan(single,
+                        new[] { Line(a, b), Line(b, c), Line(crossing, middle), Line(middle, end) },
+                        types: new[] { single, pair, pair, pair });
+                }
+                if (step == 16) Apply("Seed parallel track crossing");
+                if (step == 31)
+                {
+                    from = HighwaySection.ReadHeight(em, GradeEdge(a, true));
+                    to = HighwaySection.ReadHeight(em, GradeEdge(c, false));
+                    first = HighwaySection.ReadHeight(em, GradeEdge(crossing, true));
+                    last = HighwaySection.ReadHeight(em, GradeEdge(end, false));
+                    Require(TrackGeometry.Through(em, first.Id, first.Ends.m_End, last.Id), "Missing existing rail route");
+                    tool.Command("parallel");
+                    tool.Command("reset");
+                    SetTestAnarchy(false);
+                    Pick(from, a);
+                    Pick(to, c);
+                    tool.Command("copySame");
+                    tool.Command("left");
+                    tool.Command("set-gap:8");
+                }
+                if (step == 46)
+                {
+                    Require(!tool.CanBuild && (!tool.NativeAllowed || tool.BuildStatus.Contains("track connection")),
+                        "A missing return movement must block without Anarchy");
+                    SetTestAnarchy(true);
+                    tool.Command("right");
+                    float gap = -shift.z - math.max(from.Width, to.Width);
+                    tool.Command("set-gap:" + gap.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+                if (step == 61)
+                {
+                    Require(tool.CanBuild && !tool.NeedsReview && tool.RoutingNote.Contains("copied sections"),
+                        "Expected a buildable track overlap with a connection warning");
+                    previewSections = tool.Pending.NativeCount;
+                    Apply("Parallel track crossing with Anarchy");
+                }
+                if (step != 80) return;
+                var leftEdge = GradeEdge(a + shift, true);
+                var rightEdge = GradeEdge(c + shift, false);
+                // Cities II can subdivide the copy near the crossing. Walk
+                // the physical chain independently of the missing return
+                // movement and require a separate, two-edge node at each cut.
+                var chain = RouteProbe.Chain(em, leftEdge, rightEdge, track: true);
+                Require(chain.Count == 2 * previewSections - 1, "Built track differs from the validated preview");
+                var point = a + shift;
+                bool changedType = false;
+                for (int i = 0; i < chain.Count; i += 2)
+                {
+                    var part = HighwaySection.ReadHeight(em, chain[i]);
+                    Require(part != null && part.Type == (changedType ? to.Type : from.Type) &&
+                        math.distance(part.Axis.a, point) < .025f && part.Axis.d.x > point.x &&
+                        math.distance(part.Axis.d.yz, point.yz) < .025f, "Unexpected copied track section " + i / 2);
+                    if (i > 0)
+                        Require(part.Ends.m_Start == chain[i - 1] && HighwaySection.Degree(em, chain[i - 1]) == 2,
+                            "The copy lost its join or merged with the crossing");
+                    if (i + 1 < chain.Count) Require(part.Ends.m_End == chain[i + 1], "Reversed copied track");
+                    point = part.Axis.d;
+                    changedType |= math.distance(point, b + shift) < .025f;
+                }
+                Require(changedType && math.distance(point, c + shift) < .025f, "Missing transition or far end");
+                Require(from.Current(em) && to.Current(em) && first.Current(em) && last.Current(em) &&
+                    TrackGeometry.Through(em, first.Id, first.Ends.m_End, last.Id),
+                    "Copy changed an existing track or interrupted its route");
+            }));
+        }
+
         private sealed class CopyCase
         {
             internal RoadPlan Smoothed, Copy;

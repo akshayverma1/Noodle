@@ -3,7 +3,6 @@ using Colossal.Mathematics;
 using Game.Common;
 using Game.Net;
 using Game.Prefabs;
-using Game.Simulation;
 using Game.Tools;
 using Noodle.Core;
 using Unity.Entities;
@@ -15,21 +14,19 @@ namespace Noodle.Mod
     // individual edge backwards. Do not change its traffic direction.
     internal sealed class MoveFrame
     {
-        internal readonly Entity Type;
-        internal readonly int Forward, Backward;
-        internal readonly bool Rail;
-        internal readonly Entity[] Ids, Nodes;
+        internal readonly Entity[] Ids, Nodes, Types;
+        internal readonly float[] Widths;
+        internal readonly int[] Degrees;
         internal readonly float3[] Positions;
         internal readonly bool[] Reverse, Corner;
         internal readonly Bezier4x3[] Axes;
         internal int Count => Ids.Length;
 
-        private MoveFrame(Entity type, int forward, int backward, bool rail, int count)
+        private MoveFrame(int count)
         {
-            Type = type;
-            Forward = forward;
-            Backward = backward;
-            Rail = rail;
+            Types = new Entity[count];
+            Widths = new float[count];
+            Degrees = new int[count + 1];
             Ids = new Entity[count];
             Nodes = new Entity[count + 1];
             Positions = new float3[count + 1];
@@ -39,15 +36,18 @@ namespace Noodle.Mod
         }
 
         internal MoveFrame(EntityManager em, RoadRun run, HashSet<Entity> sharp)
-            : this(run.Sections[0].Type, run.Forward, run.Backward, run.Sections[0].Rail, run.Count)
+            : this(run.Count)
         {
             for (int i = 0; i <= Count; i++)
             {
                 Nodes[i] = run.NodeAt(i);
+                Degrees[i] = HighwaySection.Degree(em, Nodes[i]);
                 Positions[i] = em.GetComponentData<Node>(Nodes[i]).m_Position;
                 Corner[i] = sharp.Contains(Nodes[i]);
                 if (i == Count) break;
                 Ids[i] = run.Sections[i].Id;
+                Types[i] = run.Sections[i].Type;
+                Widths[i] = run.Sections[i].Width;
                 Reverse[i] = run.Reverse[i];
                 Axes[i] = run.Axis(i);
             }
@@ -55,17 +55,26 @@ namespace Noodle.Mod
 
         internal MoveFrame Copy(int insert = -1)
         {
-            var copy = new MoveFrame(Type, Forward, Backward, Rail, Count + (insert >= 0 ? 1 : 0));
+            var copy = new MoveFrame(Count + (insert >= 0 ? 1 : 0));
             for (int i = 0; i <= Count; i++)
             {
                 int j = insert >= 0 && i > insert ? i + 1 : i;
                 copy.Nodes[j] = Nodes[i];
+                copy.Degrees[j] = Degrees[i];
                 copy.Positions[j] = Positions[i];
                 copy.Corner[j] = Corner[i];
                 if (i == Count) break;
                 copy.Ids[j] = i == insert ? Entity.Null : Ids[i];
+                copy.Types[j] = Types[i];
+                copy.Widths[j] = Widths[i];
                 copy.Reverse[j] = Reverse[i];
-                if (i == insert) copy.Reverse[j + 1] = Reverse[i];
+                if (i == insert)
+                {
+                    copy.Degrees[j + 1] = 2;
+                    copy.Types[j + 1] = Types[i];
+                    copy.Widths[j + 1] = Widths[i];
+                    copy.Reverse[j + 1] = Reverse[i];
+                }
                 copy.Axes[j] = Axes[i];
             }
             return copy;
@@ -78,23 +87,22 @@ namespace Noodle.Mod
             for (int i = 0; i <= Count; i++) if (Nodes[i] == old) Nodes[i] = next;
         }
 
-        internal RoadRun Read(EntityManager em, int pivot, int newAt = -1, int created = 0)
+        internal RoadRun Read(EntityManager em, int pivot, int newAt = -1, int created = 0, bool confirming = false)
         {
-            var run = new RoadRun { Pivot = pivot, Forward = Forward, Backward = Backward };
+            var run = new RoadRun { Pivot = pivot, Degrees = Degrees };
             Entity at = Nodes[0];
-            bool AtPosition(Entity node, int index) => em.HasComponent<Node>(node) &&
-                math.distance(em.GetComponentData<Node>(node).m_Position, Positions[index]) <= .025f;
+            bool AtPosition(Entity node, int index) => HighwaySection.Degree(em, node) == Degrees[index] &&
+                em.HasComponent<Node>(node) &&
+                (confirming || math.distance(em.GetComponentData<Node>(node).m_Position, Positions[index]) <= .025f);
             if (!AtPosition(at, 0)) return null;
             for (int i = 0; i < Count; ++i)
             {
-                int degree = HighwaySection.Degree(em, at);
-                if (degree < 1 || i != 0 && degree != 2) return null;
                 bool fresh = i >= newAt && i < newAt + created;
                 Entity id = Ids[i];
                 bool Match(Entity edge)
                 {
                     if (!em.HasComponent<Edge>(edge) || em.HasComponent<Deleted>(edge) ||
-                        !em.HasComponent<PrefabRef>(edge) || em.GetComponentData<PrefabRef>(edge).m_Prefab != Type ||
+                        !em.HasComponent<PrefabRef>(edge) || em.GetComponentData<PrefabRef>(edge).m_Prefab != Types[i] ||
                         !em.HasComponent<Curve>(edge)) return false;
                     var ends = em.GetComponentData<Edge>(edge);
                     var curve = em.GetComponentData<Curve>(edge).m_Bezier;
@@ -115,9 +123,8 @@ namespace Noodle.Mod
                     if (id == Entity.Null) return null;
                 }
                 else if (!Match(id)) return null;
-                var road = HighwaySection.Read(em, id, Rail);
-                if (road == null || (Reverse[i] ? road.Backward : road.Forward) != Forward ||
-                    (Reverse[i] ? road.Forward : road.Backward) != Backward) return null;
+                var road = HighwaySection.ReadHeight(em, id);
+                if (road == null || road.Width != Widths[i]) return null;
                 run.Sections.Add(road);
                 run.Reverse.Add(Reverse[i]);
                 at = run.To(i);
@@ -189,8 +196,8 @@ namespace Noodle.Mod
             }
         }
 
-        internal static string Prepare(EntityManager em, TerrainSystem terrain, NetworkDesign design,
-            MoveEdit[] edits, out RoadPlan plan)
+        internal static string Prepare(EntityManager em, NetworkDesign design,
+            MoveEdit[] edits, out RoadPlan plan, bool replay = false)
         {
             plan = null;
             int count = 0;
@@ -201,31 +208,36 @@ namespace Noodle.Mod
             int start = 0;
             foreach (var edit in edits)
             {
-                string issue = edit.Append(em, terrain, start, courses, originals, types);
+                string issue = edit.Append(em, start, courses, originals, types, replay);
                 if (issue != null) return issue;
                 start += edit.Target.Count;
             }
             design.MovePreview = edits;
             design.Path = edits[0].Path;
             plan = new RoadPlan(types[0], courses, types: types, originals: originals) { Design = design, Moves = edits };
-            plan.Heights = HeightEdits.For(em, terrain, plan);
+            plan.Heights = HeightEdits.For(em, plan);
             return "Checking the move…";
         }
 
-        private string Append(EntityManager em, TerrainSystem terrain, int start,
-            NetCourse[] courses, Entity[] originals, Entity[] types)
+        private string Append(EntityManager em, int start,
+            NetCourse[] courses, Entity[] originals, Entity[] types, bool replay)
         {
-            var curves = new LanePose[Target.Count][];
-            float threshold = em.GetComponentData<NetGeometryData>(Target.Type).m_ElevationLimit;
-            var heights = terrain.GetHeightData(true);
+            // Only the first run supplies the optional chart. All arms are
+            // checked individually and sent to the game in their native form.
+            var curves = start == 0 ? new LanePose[Target.Count][] : null;
             for (int i = 0; i < Target.Count; ++i)
             {
                 var c = Target.Axes[i];
-                // A lane transition may have two offset physical mouths at
-                // one logical node. Survey a continuous path for the panel,
-                // but replay the exact original cubics and node positions.
+                // Test each physical mouth, without bending the approach
+                // through the logical node in the middle of a lane drop.
                 float3 from = Target.Positions[i], to = Target.Positions[i + 1];
-                curves[i] = NetworkDesign.Points(new Bezier4x3(from, c.b + (from - c.a), c.c + (to - c.d), to));
+                if (!math.all(math.isfinite(from)) || !math.all(math.isfinite(to)) ||
+                    !math.all(math.isfinite(c.x.abcd)) || !math.all(math.isfinite(c.y.abcd)) || !math.all(math.isfinite(c.z.abcd)))
+                    return $"Section {start + i + 1} has an invalid position. Cancel the move and select it again.";
+                var points = NetworkDesign.Points(c);
+                if (curves != null) curves[i] = points;
+                if (!replay && !Seed.Whole && ThroughSolver.IntroducesFold(Seed.Survey[i], points, Target.Widths[i]))
+                    return "This drag would fold the inside edge of a bend. Move a nearby node too or shorten the drag.";
                 bool fresh = i >= Cut && i < Cut + Added;
                 Entity a = fresh && i > Cut ? Entity.Null : Target.Nodes[i];
                 Entity b = fresh && i + 1 < Cut + Added ? Entity.Null : Target.Nodes[i + 1];
@@ -235,12 +247,10 @@ namespace Noodle.Mod
                 courses[index].m_StartPosition.m_Position = from;
                 courses[index].m_EndPosition.m_Position = to;
                 originals[index] = fresh ? Entity.Null : Target.Ids[i];
-                types[index] = Target.Type;
-                ElevationProfile.SetOffsets(ref heights, ref courses[index], threshold);
+                types[index] = Target.Types[i];
+                ElevationProfile.KeepOffsets(em, ref courses[index], fresh ? Run.Sections[Cut].Id : originals[index]);
             }
-            if (!ConnectPath.TrySurvey(curves, out Path)) return "The road would fold back on itself. Shorten the drag.";
-            if (Path.FoldsInsideEdge(Run.Sections[0].Width))
-                return "This bend is tighter than the road. Reduce stiffness or shorten the drag.";
+            if (curves != null) Path = ConnectPath.ExistingProfile(curves);
             return null;
         }
     }

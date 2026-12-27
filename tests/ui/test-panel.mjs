@@ -3,8 +3,8 @@ const audit = process.argv.includes("--audit") ? await import("./audit-panel.mjs
 
 // Exercise the shipped React components against simulated game bindings. The
 // interactive Plains check covers Cohtml sizing, hit tests and native meshes.
-const bindings = {}, commands = [], samples = [], edits = [], listeners = new Map();
-const slots = new Map();
+const bindings = {}, commands = [], samples = [], edits = [], aboutTokens = [], listeners = new Map();
+const slots = new Map(), links = [];
 let context, state = {}, flush = [];
 // Deliberately different catalog limits catch a panel that second-guesses
 // the game. Keep ordinary settings populated even in sparse tool fixtures.
@@ -14,13 +14,14 @@ const roadData = {
     minSpiral: 12, maxSpiral: 104, maxGrade: 22, gradeStep: .2, roadDefault: 7.5, railDefault: 2,
     ramp: 1, names: ["Auto", "One-Lane Highway", "Two-Lane Highway", "Three-Lane Highway", "Four-Lane Highway",
         "Oak Avenue", "Custom interchange", "Bus stop street", "Asymmetric Street",
-        "Double Train Track", "Two-Way Train Track", "One-Way Train Track", "Double Tram Track", "One-Way Subway Track"],
-    counts: [0, 1, 2, 3, 4, 2, 1, 1, 2, 1, 1, 1, 1, 1],
-    back: [0, 0, 0, 0, 0, 2, 0, 0, 1, 1, 1, 0, 1, 0], groups: [0, 1, 1, 1, 1, 2, 1, 2, 2, 3, 3, 3, 3, 3],
+        "Double Train Track", "Two-Way Train Track", "One-Way Train Track", "Double Tram Track", "One-Way Subway Track",
+        "Paved Path", "Gravel Path"],
+    counts: [0, 1, 2, 3, 4, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1],
+    back: [0, 0, 0, 0, 0, 2, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1], groups: [0, 1, 1, 1, 1, 2, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4],
     trackKinds: [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 4],
     trackCounts: [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 1, 2, 1],
     custom: [false, false, false, false, false, false, true, true, false],
-    widths: [0, 8, 12, 16, 20, 24, 7.5, 13, 18, 12, 8, 8, 8, 8]
+    widths: [0, 8, 12, 16, 20, 24, 7.5, 13, 18, 12, 8, 8, 8, 8, 4, 3]
 };
 const slot = () => context.key + ":" + context.index++;
 const events = {
@@ -66,6 +67,7 @@ globalThis.window = {
         useValue([group, name]) {
             assert.equal(group, "noodle");
             if (name === "editKey") return state.editKey || 0;
+            if (name === "version") return "1.2.3";
             if (name === "shortcut") return state.shortcut ?? "Ctrl + Shift + N";
             if (name === "markers") return JSON.stringify(state.markers || {});
             assert.ok(["preview", "catalog"].includes(name));
@@ -74,7 +76,8 @@ globalThis.window = {
         trigger(group, name, value) {
             assert.equal(group, "noodle");
             audit?.binding("Trigger", name, value);
-            ({ command: commands, cursor: samples, editing: edits })[name].push(value);
+            if (name === "openLink") return links.push(value);
+            ({ command: commands, cursor: samples, editing: edits, about: aboutTokens })[name].push(value);
         }
     }
 };
@@ -211,6 +214,11 @@ function typeThenSlide(start, target, draft, x, y, expected, finalValue, acknowl
     assert.equal(input("Road gap").props.value, String(finalValue));
 }
 assert.equal(render(), null);
+assert.equal(cls(bindings.GameTopLeft(), "noodle-icon-logo-small").length, 1);
+window["cs2/ui"] = { Button: "native-button", Tooltip: "native-tooltip" };
+const launcher = cls(bindings.GameTopLeft(), "noodle-launcher-bowl")[0];
+assert.equal(launcher.props.style.backgroundImage, "url('coui://noodle-icons/logo-small.svg')");
+delete window["cs2/ui"];
 assert.equal(button(bindings.GameTopLeft(), "Noodle").props.title, "Noodle · Ctrl + Shift + N");
 state.shortcut = "Alt + F8";
 assert.equal(button(bindings.GameTopLeft(), "Noodle").props.title, "Noodle · Alt + F8");
@@ -220,7 +228,44 @@ delete state.shortcut;
 click(bindings.GameTopLeft(), "Noodle");
 expect("open");
 state = { active: true, toolbarOnly: true };
+// Open from the toolbar, allow slow frames, then dismiss and reopen.
+{
+    const clip = { style: {}, getBoundingClientRect: () => ({ width: 31, height: 31 }) };
+    const texture = { style: {}, parentNode: clip };
+    const now = Date.now;
+    let frame, time = 100;
+    Date.now = () => time;
+    globalThis.requestAnimationFrame = callback => { frame = callback; return 1; };
+    globalThis.cancelAnimationFrame = () => { frame = null; };
+    function show(active) {
+        state.active = active;
+        cls(bindings.GameTopLeft(), "noodle-sheet")[0].props.ref.current = texture;
+        render();
+    }
+    show(true);
+    frame();
+    assert.equal(clip.style.backgroundImage, "none");
+    assert.deepEqual(texture.style, { width: "372px", height: "329.375px", opacity: "1", left: "0px", top: "0px" });
+    time = 2480;
+    frame();
+    assert.equal(texture.style.left, "-341px");
+    assert.equal(texture.style.top, "-296.4375px");
+    time = 2500;
+    frame();
+    assert.equal(clip.style.backgroundImage, launcher.props.style.backgroundImage);
+    assert.equal(texture.style.opacity, "0");
+    show(false);
+    show(true);
+    assert.equal(frame, null, "A second activation must not replay the animation");
+    Date.now = now;
+    delete globalThis.requestAnimationFrame;
+    delete globalThis.cancelAnimationFrame;
+}
 const palette = render();
+listeners.get("keydown")({ key: "Escape", preventDefault() { assert.fail("Passive toolbar intercepted Escape"); } });
+expect();
+click(bindings.GameTopLeft(), "Noodle");
+expect("cancel");
 assert.equal(cls(palette, "noodle-panel").length, 1);
 assert.equal(cls(palette, "noodle-editor").length, 0);
 const tools = cls(palette, "noodle-tool");
@@ -239,7 +284,49 @@ palette.props.onMouseLeave();
 click(palette, "Move");
 expect("move");
 state = { active: true, mode: 0, a: 0, b: 0, road: 0, status: "", right: true };
+const prompts = () => cls(cls(render(), "noodle-editor")[0], "noodle-prompt").map(text);
+assert.deepEqual(prompts(), ["Pick point A on a road, track or path."]);
+state.canReset = true;
+assert.equal(cls(render(), "noodle-actions").length, 0, "Do not show Reset for hidden controls");
+state.canReset = false;
+{
+    const original = state;
+    state = { ...state, a: 1, countA: 1, sourceA: 1 };
+    assert.deepEqual(prompts(), ["Point A selected. Pick the destination lane at B."]);
+    assert.equal(cls(render(), "noodle-actions").length, 0);
+    Object.assign(state, { rail: true, sourceA: 9 });
+    assert.match(prompts()[0], /Point A selected.*B.*one-way track/);
+    state.backA = 1;
+    assert.match(prompts()[0], /Point A selected.*B.*two-way track/);
+    Object.assign(state, { rail: false, path: true, sourceA: 14 });
+    assert.match(prompts()[0], /Point A selected.*B.*path/);
+    Object.assign(state, { b: 1, countB: 1, sourceB: 15, grade: 0, bend: 0 });
+    assert.deepEqual(prompts(), []);
+    state = original;
+}
 const empty = render();
+{
+    click(empty, "About Noodle");
+    const about = cls(render(), "noodle-about")[0];
+    assert.match(text(about), /Akshay Verma.*v1\.2\.3.*Credits.*Luca Rager.*macsergey.*Heroicons/);
+    assert.match(text(about), /Buy me a bowl of noodles$/);
+    assert.equal(cls(about, "noodle-icon-noodles").length, 1);
+    for (const label of ["Documentation", "Feedback", "Buy me a bowl of noodles"]) click(about, label);
+    assert.deepEqual(links.splice(0), ["guide", "feedback", "support"]);
+    listeners.get("keydown")({key: "Escape", preventDefault() {}});
+    assert.equal(cls(render(), "noodle-about").length, 0);
+    assert.deepEqual(aboutTokens, [aboutTokens[0], -aboutTokens[0]]);
+    click(render(), "About Noodle");
+    render();
+    state.editKey = -aboutTokens.at(-1);
+    render();
+    state.editKey = 0;
+    assert.equal(cls(render(), "noodle-about").length, 0);
+    click(render(), "About Noodle");
+    click(render(), "Close About");
+    assert.equal(cls(render(), "noodle-about").length, 0);
+    expect();
+}
 assert.match(text(empty), /Match the first pick.*Automatic/);
 assert.doesNotMatch(text(empty), /Match A|Pick a lane|Right-click/);
 click(empty, "Help");
@@ -321,17 +408,17 @@ assert.doesNotMatch(text(menu), /2 out · 1 back/);
 // At an open one-way end, direction takes priority over the tie-break.
 for (const [sourceA, sourceB, end] of [[5, 4, "B"], [4, 5, "A"]]) {
     Object.assign(state, { sourceA, sourceB, alongA: end !== "A", alongB: end !== "B", suggestedRoad: 4 });
-    const auto = button(render(), "Auto");
+    const auto = button(cls(render(), "noodle-picker")[0], "Auto");
     assert.equal(auto.props["data-noodle-title"], "Auto · Four-Lane Highway");
     assert.match(auto.props["data-noodle-tip"], new RegExp("one-way road at " + end));
 }
 Object.assign(state, { sourceA: 5, sourceB: 4, alongA: true, alongB: true, suggestedRoad: 5 });
-assert.match(button(render(), "Auto").props["data-noodle-tip"], /same number of lanes.*road at A/);
+assert.match(button(cls(render(), "noodle-picker")[0], "Auto").props["data-noodle-tip"], /same number of lanes.*road at A/);
 Object.assign(state, { sourceA: 8, sourceB: 4, alongB: false, suggestedRoad: 4 });
-assert.match(button(render(), "Auto").props["data-noodle-tip"], /one-way road at B/);
+assert.match(button(cls(render(), "noodle-picker")[0], "Auto").props["data-noodle-tip"], /one-way road at B/);
 Object.assign(state, { sourceA: 4, sourceB: 0, alongA: false });
-assert.match(button(render(), "Auto").props["data-noodle-tip"], /one-way road at A/);
-click(render(), "Auto");
+assert.match(button(cls(render(), "noodle-picker")[0], "Auto").props["data-noodle-tip"], /one-way road at A/);
+click(cls(render(), "noodle-picker")[0], "Auto");
 expect("road-0");
 Object.assign(state, { rail: true, sourceA: 9, sourceB: 10, countA: 1, countB: 1, suggestedRoad: 9 });
 assert.match(text(button(render(), "Change Connector track")), /Double Train Track/);
@@ -344,6 +431,15 @@ assert.equal(button(menu, "Auto").props["data-noodle-title"], "Auto · Double Tr
 click(menu, "Auto");
 expect("road-0");
 state.rail = false;
+Object.assign(state, { path: true, sourceA: 14, sourceB: 15, backA: 1, suggestedRoad: 14 });
+click(render(), "Change Connector path");
+menu = cls(render(), "noodle-picker")[0];
+assert.match(text(menu), /Paved Path.*Gravel Path/);
+assert.doesNotMatch(text(menu), /Highway|Track|Oak Avenue|lane/);
+assert.equal(cls(menu, "noodle-list-item").length, 2);
+cls(menu, "noodle-list-item")[1].props.onClick();
+expect("road-15");
+state.path = false;
 Object.assign(state, {
     a: 3, countA: 3, b: 1, countB: 3, backA: 0, backB: 0, sourceA: 3, sourceB: 3, road: 1,
     alongA: true, alongB: true, changeA: 0, changeB: 0, grade: 1.2, rise: 1.19,
@@ -360,9 +456,62 @@ click(pending, "Settings");
 expect("advanced");
 state.advanced = true;
 Object.assign(state, { autoAngle: true, angle: 6, angleA: 6, angleB: 0 });
+state.defaultStep = .375;
+assert.equal(input("Default step").props.value, "0.375");
+enter("Default step", "3.125");
+click(render(), "Increase Default step");
+click(render(), "Decrease Default step");
+expect("set-defaultStep:3.125", "defaultStep+", "defaultStep-");
 assert.match(text(render()), /A 6° · B 0°/);
 state.angleB = 6;
 assert.doesNotMatch(text(render()), /A 6° · B/);
+{
+    const field = name => cls(render(), "noodle-field").find(n => n.props["data-noodle-title"] === name);
+    const muted = name => cls(field(name), "noodle-preset").length === 1;
+    const reachSlider = () => cls(field("Reach"), "noodle-track")[0].props;
+    state.angle = 0;
+    assert.ok(muted("Ramp angle") && muted("Reach"));
+    assert.equal(input("Ramp angle").props.value, "0");
+    assert.equal(input("Ramp angle").props["aria-description"], "Automatic, 0°");
+    assert.equal(button(field("Ramp angle"), "Auto").props["aria-pressed"], true);
+    assert.equal(input("Reach").props.value, "∞");
+    assert.equal(button(field("Reach"), "Full stretch").props["aria-pressed"], true);
+    assert.equal(reachSlider()["aria-valuetext"], "Full stretch");
+    assert.equal(reachSlider()["aria-valuenow"], reachSlider()["aria-valuemax"]);
+    assert.ok(reachSlider()["aria-valuemin"] > 0);
+    assert.equal(button(render(), "Increase Reach").props["aria-disabled"], true);
+    for (const name of ["Reach", "Ramp angle"]) {
+        const p = input(name).props;
+        const e = { currentTarget: { value: p.value }, key: "Enter", stopPropagation() {}, preventDefault() {} };
+        p.onFocus(e);
+        assert.equal(input(name).props["aria-invalid"], false);
+        p.onKeyDown(e);
+        const token = edits[0];
+        assert.deepEqual(edits.splice(0), [token, -token]);
+        assert.ok(muted(name));
+    }
+    enter("Reach", "0");
+    expect();
+    liveEdit("Reach", "125", "Escape", "set-reach:125", ["reachFull"]);
+    liveEdit("Ramp angle", "8", "Escape", "set-angle:8", ["angleAuto"]);
+    enter("Ramp angle", "0");
+    enter("Reach", "125.5");
+    expect("set-angle:0", "set-reach:125.5");
+    drag("Ramp angle", 0, 0);
+    drag("Reach", 0, 100);
+    expect("set-angle:0", "set-reach:1", "set-reach:300");
+    state.reach = 125.5;
+    state.autoAngle = false;
+    assert.ok(!muted("Ramp angle") && !muted("Reach"));
+    assert.equal(input("Reach").props.value, "125.5");
+    assert.equal(button(field("Reach"), "Full stretch").props["aria-pressed"], false);
+    assert.equal(button(field("Ramp angle"), "Auto").props["aria-pressed"], false);
+    click(field("Reach"), "Full stretch");
+    click(field("Ramp angle"), "Auto");
+    expect("reachFull", "angleAuto");
+    state.reach = 0;
+    state.angle = 6;
+}
 state.autoAngle = false;
 assert.match(button(render(), "Reset grade limits").props["data-noodle-tip"], /7.5% for roads and 2% for rail/);
 for (const [label, low, high] of [["End transitions", 11, 41], ["Spiral length", 12, 104]]) {
@@ -491,8 +640,16 @@ liveEdit("Bend", "0.5", "Enter", "set-bend:0.5", []);
 liveEdit("Bend", "5.2", null, "set-bend:5.2", ["set-bend:0"], "5.2.3");
 drag("Entry grade", 50, 75);
 expect("set-grade:0", "set-grade:5");
+assert.equal(input("Elevation step"), undefined);
+click(render(), "Automatic grade");
+expect("gradeAuto");
+state.autoGrade = true;
+assert.equal(button(render(), "Automatic grade").props["aria-pressed"], true);
+liveEdit("Entry grade", "4", "Escape", "set-grade:4", ["gradeAuto"]);
+state.autoGrade = false;
 click(render(), "Height m");
 state.byHeight = true;
+assert.match(text(render()), /Grade % Height m Elevation step m Midpoint rise/);
 enter("Midpoint rise", "−3.15");
 expect("byHeight", "set-rise:-3.15");
 state.advanced = true;
@@ -514,9 +671,12 @@ expect("set-maxRoad:4.5", "set-maxRail:1.25", "limitRail", "gradeDefaults");
 click(render(), "Road profile");
 expect("profiles");
 state.profiles = true;
+assert.equal(cls(render(), "noodle-profile-panel").length, 0, "Settings retain the normal panel style");
 const hover = (plot, clientX) => cls(render(), "noodle-grid")[plot].props.onMouseMove({
     currentTarget: { getBoundingClientRect: () => ({ left: 50, width: 280 }) }, clientX });
 state.advanced = false;
+assert.equal(cls(render(), "noodle-profile-panel").length, 1);
+assert.equal(cls(render(), "noodle-profile-divider").length, 2);
 assert.equal(cls(render(), "noodle-segment").length, 192);
 {
     const original = state;
@@ -537,7 +697,9 @@ assert.equal(cls(render(), "noodle-segment").length, 192);
 Object.assign(state, {gradeStation:104, exceedsGrade:true, steepest:6.78});
 assert.equal(cls(render(), "noodle-limit-mark").length, 1);
 assert.equal(cls(render(), "noodle-limit-line").length, 2);
+assert.equal(text(cls(render(), "noodle-grade-limit")[0]), "Peak 6.78% · Limit 6%");
 Object.assign(state, {exceedsGrade:false, gradeStation:-1});
+assert.equal(text(cls(render(), "noodle-grade-limit")[0]), "Limit 6%");
 assert.equal(button(render(), "Anarchy"), undefined);
 click(render(), "Curvature comb");
 expect("comb");
@@ -556,21 +718,39 @@ assert.deepEqual(samples, [16, 48, 0, 64, -1]);
         curvature: [0, .01, .01, .01, 0], elevation: [99, 99.5, 105, 99.5, 99],
         distances: [0, 15, 95, 190, 200], grades: [0, 7.3, 0, -4.2, 0] };
     const profile = () => cls(render(), "noodle-profiles")[0];
-    const ends = () => cls(profile(), "noodle-extreme");
-    assert.match(text(profile()), /Min\s+-4\.2%\s+Max\s+\+7\.3%/);
+    const heading = () => cls(cls(profile(), "noodle-grade")[0], "noodle-plot-heading")[0];
+    const ends = () => cls(heading(), "noodle-extreme");
+    const reading = () => text(cls(heading(), "noodle-grade-value")[0]);
+    assert.match(text(heading()), /^Grade\s+Min\s+-4\.2%\s+Max\s+\+7\.3%$/);
+    assert.equal(cls(profile(), "noodle-grade-limit").length, 0);
     assert.equal(cls(render(), "noodle-profile-summary").length, 0);
     ends()[0].props.onMouseEnter();
+    assert.equal(reading(), "-4.2%");
     assert.match(text(profile()), /190 m from A/);
     assert.deepEqual(cls(profile(), "noodle-probe").map(n => n.props.style.left), Array(3).fill("303.5rem"));
     ends()[0].props.onMouseLeave();
     ends()[1].props.onMouseEnter();
+    assert.equal(reading(), "+7.3%");
     assert.match(text(profile()), /15 m from A/);
     assert.equal(cls(profile(), "noodle-probe")[0].props.style.left, "23.5rem");
     ends()[1].props.onMouseLeave();
     hover(1, 71); // 15 metres into the 200 m route on a 280 px graph.
+    assert.equal(reading(), "+7.3%");
     assert.match(text(profile()), /15 m from A/);
     profile().props.onMouseLeave();
     assert.deepEqual(samples.slice(-6), [3, -1, 1, -1, 1, -1]);
+    hover(2, 316);
+    assert.equal(reading(), "-4.2%");
+    hover(0, 183);
+    assert.equal(reading(), "0%");
+    cls(profile(), "noodle-grid")[0].props.onMouseLeave();
+    assert.equal(cls(heading(), "noodle-inspecting").length, 0);
+    assert.equal(reading(), "");
+    assert.equal(ends()[0].props["aria-label"], "Minimum grade -4.2% at 190 m from A");
+    ends()[0].props.onFocus();
+    assert.equal(reading(), "-4.2%");
+    ends()[0].props.onBlur();
+    assert.deepEqual(samples.slice(-5), [3, 2, -1, 3, -1]);
     state.grades = [-1, -2, -3, -4, -2];
     assert.match(text(profile()), /Min\s+-4%\s+Max\s+-1%/);
     state.grades = [3, 2, 1, 2, 3];
@@ -592,6 +772,7 @@ click(loop, "Under");
 state.over = false;
 assert.match(text(render()), /Entry above return/);
 assert.ok(input("Exit grade"));
+assert.ok(input("Elevation step"));
 click(render(), "Over");
 expect("set-clearance:14.75", "under", "over");
 state.over = true;
@@ -641,6 +822,14 @@ click(render(), "Increase Bend A radius");
 expect("set-approachB:4.01", "approachBAuto", "approachA+");
 Object.assign(state, { approachA: 0, approachB: 0, editedB: false });
 const limited = render();
+assert.equal(button(limited, "Reset"), undefined);
+state.canReset = true;
+assert.equal(text(cls(render(), "noodle-footer")[0]), "Reset Build");
+click(render(), "Reset");
+expect("resetValues");
+state.dragging = true;
+assert.equal(button(render(), "Reset"), undefined);
+Object.assign(state, {dragging:false, canReset:false});
 assert.equal(cls(limited, "noodle-stats").length, 0);
 assert.match(button(limited, "Build").props["data-noodle-tip"], /trees/);
 assert.match(text(limited), /trees or other upgrades/);
@@ -679,8 +868,21 @@ state.snap = false;
 assert.equal(button(render(), "Snap").props["aria-pressed"], false);
 state.picked = true;
 const split = render();
+assert.ok(cls(split, "noodle-icon-rotate").length);
+const roadGap = tree => cls(tree, "noodle-field").find(n => n.props["data-noodle-title"] === "Road gap");
+assert.ok(button(roadGap(split), "Tangent"));
+assert.equal(cls(roadGap(split), "noodle-icon-gap").length, 1);
+enter("Branch angle", "16.5");
+click(render(), "Increase Branch angle");
+expect("set-rampAngle:16.5", "rampAngle+");
+state.sharedRamp = true;
+assert.doesNotMatch(text(render()), /Main road lanes/);
+assert.ok(input("Ramp lanes"));
+assert.equal(button(render(), "Add 1"), undefined);
+state.sharedRamp = false;
 click(split, "On-ramp");
 state.onRamp = true;
+assert.deepEqual(cls(render(), "noodle-road-link").map(n => n.props["aria-label"]), ["Change Ramp road", "Change Main road"]);
 assert.match(text(render()), /Main road lanes 4 → 5/);
 enter("Ramp lanes", "2");
 click(render(), "Off-ramp");
@@ -689,7 +891,7 @@ state.onRamp = false;
 state.firstChoice = 4;
 state.secondChoice = 1;
 liveEdit("Ramp lanes", "2", "Escape", "set-lanes:2", ["set-lanes:1", "set-firstRoad:4", "set-secondRoad:1"]);
-assert.match(text(split), /Main road lanes 5 → 4.*Main road.*Four-Lane Highway.*Ramp.*One-Lane Highway/);
+assert.match(text(split), /Off-ramp.*Ramp.*One-Lane Highway.*Main road.*Four-Lane Highway.*Ramp lanes.*Main road lanes 5 → 4/);
 assert.doesNotMatch(text(split), /40 m|Forward reach|Side reach|After the run|one-way highway/i);
 for (const label of ["Auto", "Add 1", "Keep", "Remove 1"]) click(split, label);
 expect("ramp-auto", "ramp-add", "ramp-keep", "ramp-remove");
@@ -754,6 +956,61 @@ assert.ok(cls(render(), "noodle-picker").length);
 assert.doesNotMatch(text(cls(render(), "noodle-picker")[0]), /Track/);
 click(cls(render(), "noodle-picker")[0], "Close");
 const savedRamp = state;
+for (const kind of ["road", "rail", "path"]) {
+    state = { ...savedRamp, mode: 0, a: 1, b: 1, countA: 1, countB: 1, backA: 1, backB: 1,
+        connectorLanes: 1, alongA: true, alongB: true, path: kind === "path",
+        rail: kind === "rail", canReverseA: true, canReverseB: true, reversedB: true, bend: 0 };
+    assert.equal(button(render(), "Flip A").props["aria-pressed"], false);
+    assert.equal(button(render(), "Flip B").props["aria-pressed"], true);
+    if (kind !== "road") assert.doesNotMatch(text(render()), /Main road lanes/);
+    click(render(), "Flip A");
+    click(render(), "Flip B");
+    expect("reverseA", "reverseB");
+    state.canReverseA = false;
+    assert.equal(button(render(), "Flip A"), undefined);
+    state.straight = true;
+    assert.equal(button(render(), "Flip B"), undefined);
+}
+state = savedRamp;
+for (const [mode, first, next] of [
+    [1, /point.*road, track or path.*branch/],
+    [2, /open end.*two-way road, track or path/],
+    [5, /two nodes.*road, track or path.*smooth/, /at least one node between A and B/],
+    [6, /open end.*one-way road or track.*path/, /one-way road.*other way/],
+    [7, /two nodes.*road, track or path.*slope/, /connected node.*other end/],
+    [8, /two nodes.*road, track or path.*copy/, /other end.*copy/]
+]) {
+    state = { ...savedRamp, mode, picked: false, placing: false, smoothing: 160, bend: 0, bearing: 0, across: 0 };
+    const initial = prompts();
+    assert.equal(initial.length, 1, "One starting instruction in mode " + mode);
+    assert.equal(cls(render(), "noodle-actions").length, 0, "No empty footer in mode " + mode);
+    assert.match(initial[0], first);
+    state.picked = true;
+    if (next) {
+        state.placing = true;
+        assert.equal(cls(render(), "noodle-actions").length, 0, "No empty footer while choosing B");
+        assert.match(prompts()[0], next);
+        if (mode === 6) {
+            state.rail = true;
+            assert.match(prompts()[0], /matching one-way track.*other way/);
+            state.rail = false;
+            state.path = true;
+            assert.match(prompts()[0], /open end on another path/);
+            state.path = false;
+        }
+        state.placing = false;
+    }
+    assert.deepEqual(prompts(), [], "The instruction clears after the last pick in mode " + mode);
+}
+for (const [mode, label] of [[1, "Branch path"], [2, "First path"], [2, "Second path"], [6, "Merged path"]]) {
+    state = { ...savedRamp, mode, path: true, firstRoad: 14, secondRoad: 15, placing: false, bearing: 0, across: 0 };
+    assert.doesNotMatch(text(render()), /Main road lanes|Ramp lanes|Tangent|outbound|inbound/);
+    click(render(), "Change " + label);
+    menu = cls(render(), "noodle-picker")[0];
+    assert.equal(cls(menu, "noodle-list-item").length, 2);
+    assert.match(text(menu), /Paved Path.*Gravel Path/);
+    click(menu, "Close");
+}
 state = { ...savedRamp, rail: true, trackKind: 1, firstRoad: 9, secondRoad: 11, outbound: 1, inbound: 1 };
 assert.match(text(render()), /Branch off.*Join.*One-Way Train Track.*Track gap/);
 assert.doesNotMatch(text(render()), /Main road lanes|Ramp lanes|Main road|Add 1|Remove 1|Tangent/);
@@ -780,6 +1037,22 @@ state.mode = 2;
 state.outbound = state.inbound = 2;
 state.firstRoad = state.secondRoad = 2;
 state.byHeight = true;
+state.bearing = state.across = 0;
+function checkForkControls() {
+    for (const [label, glyph] of [["Turn", "rotate"], ["Side offset", "offset"]]) {
+        const control = cls(render(), "noodle-field").find(n => n.props["data-noodle-title"] === label);
+        assert.equal(cls(control, "noodle-icon-" + glyph).length, 1);
+        assert.equal(cls(control, "noodle-track").length, 1);
+    }
+    drag("Side offset", 40, 60);
+    enter("Side offset", "-3.25");
+    expect("set-across:-6", "set-across:6", "set-across:-3.25");
+}
+checkForkControls();
+enter("Turn", "91");
+enter("Turn", "-90");
+drag("Turn", 25, 75);
+expect("set-bearing:-90", "set-bearing:-45", "set-bearing:45");
 assert.match(text(render()), /Outbound.*Inbound.*Median gap.*End rise/);
 drag("Median gap", 50, 0);
 enter("End rise", "-4");
@@ -792,6 +1065,7 @@ assert.doesNotMatch(text(render()), /First road|Second road|No selection/);
 assert.equal(button(render(), "Build"), undefined);
 state.placing = false;
 assert.match(text(render()), /Two-way road.*Oak Avenue/);
+checkForkControls();
 enter("Turn", "-7.5");
 enter("Merge length", "168");
 enter("Two-way length", "90");
@@ -848,13 +1122,52 @@ click(render(), "Opposite");
 click(render(), "Draw");
 expect("parallel", "left", "set-gap:-2.5", "set-gap:3.75", "copyOpposite", "draw");
 state.advanced = true;
+for (const [mode, label] of [[5, "Apply smoothing"], [7, "Apply slope"]]) {
+    Object.assign(state, {mode, picked:false, canUndo:true, canRedo:true});
+    const switches = cls(render(), "noodle-switches")[0];
+    for (const action of ["Undo", "Redo"]) {
+        assert.ok(button(switches, action));
+        assert.equal(text(button(switches, action)).trim(), "");
+    }
+    click(render(), "Undo");
+    click(render(), "Redo");
+    expect("undoMove", "redoMove");
+    Object.assign(state, {picked:true, placing:false, canBuild:true});
+    state.canReset = true;
+    assert.equal(text(cls(render(), "noodle-footer")[0]), "Reset " + label);
+    click(render(), "Reset");
+    expect("resetValues");
+    state.canReset = false;
+    click(render(), label);
+    expect("build");
+    state.moveBusy = true;
+    assert.ok(button(render(), "Undo").props["aria-disabled"]);
+    state.moveBusy = false;
+}
+state.markers = { count: 0, gradeCount: 1, gradeX: [3300], gradeY: [4560], before: [-1.25], after: [3.5] };
+const gradeLabel = cls(render(), "noodle-section-grade")[0];
+assert.equal(gradeLabel.props["aria-label"], "Before -1.25%, after +3.5%");
+assert.equal(gradeLabel.props.style.left, "33vw");
+delete state.markers;
 state.mode = 3;
 Object.assign(state, {picked:false, canUndo:true, canRedo:true});
+Object.assign(state, {historyReview:-1, reviewRevision:23, canBuild:true, needsReview:true, routingNote:"Existing tree"});
+assert.match(text(render()), /Existing tree/);
+listeners.get("keydown")({ key: "Escape", preventDefault() {} });
+expect();
+click(render(), "Confirm undo");
+state.historyReview = 1;
+click(render(), "Confirm redo");
+click(render(), "Cancel");
+expect("confirm-23", "confirm-23", "cancelHistory");
+Object.assign(state, {historyReview:0, needsReview:false, routingNote:""});
 click(render(), "Undo");
 click(render(), "Redo");
 expect("undoMove", "redoMove");
 Object.assign(state, {picked:true, placing:false, canBuild:true});
 assert.equal(button(render(), "Build"), undefined);
+listeners.get("keydown")({ key: "Escape", preventDefault() {} });
+expect();
 click(render(), "Apply move");
 expect("build");
 Object.assign(state, {selectedNodes:3, placing:true, canRetune:true, spread:true});
@@ -890,7 +1203,7 @@ enter("Height change", "-0.25");
 expect("set-along:192.8", "set-across:11.125", "set-height:-0.25");
 state = { active: true, mode: 4, drawRoad: 2, drawChoice: 0, pointCount: 0, picked: false, review: false, placing: true,
     snap: true, autoGrade: true, height: 0, rise: 0, grade: 0, practice: true };
-assert.match(text(render()), /Road or track.*Two-Lane Highway/);
+assert.match(text(render()), /Road, track or path.*Two-Lane Highway/);
 const intersections = () => button(render(), "Create intersections");
 assert.equal(intersections().props.role, "checkbox");
 assert.equal(intersections().props["aria-checked"], true);
@@ -906,36 +1219,45 @@ click(render(), "Create intersections");
 state.intersections = true;
 expect("intersections-off", "intersections-on");
 state.rail = true;
-assert.equal(intersections(), undefined);
+assert.match(intersections().props["data-noodle-tip"], /track.*junction/);
 state.rail = false;
 assert.doesNotMatch(text(render()), /points|Back|Clear|Reset/);
 assert.equal(button(render(), "Build").props["aria-disabled"], true);
 listeners.get("keydown")({ key: "Return" });
 expect();
 assert.equal(button(render(), "Finish"), undefined);
-click(render(), "Change Road or track");
+click(render(), "Change Road, track or path");
+click(render(), "Paths");
+menu = cls(render(), "noodle-picker")[0];
+assert.equal(cls(menu, "noodle-list-item").length, 2);
+assert.match(text(menu), /Paved Path Path · 4 m wide/);
+cls(menu, "noodle-list-item")[0].props.onClick();
+expect("set-drawRoad:14");
+click(render(), "Change Road, track or path");
 click(render(), "Tracks");
 menu = cls(render(), "noodle-picker")[0];
 assert.equal(cls(menu, "noodle-list-item").length, 5);
 assert.match(text(menu), /Double Train Track Double · Two-way · 12 m wide/);
 assert.match(text(menu), /Two-Way Train Track Single · Two-way · 8 m wide/);
 assert.doesNotMatch(text(menu), /Oak Avenue|One-Lane Highway/);
-input("Search roads and tracks").props.onInput({ currentTarget: { value: "metro" } });
+input("Search roads, tracks and paths").props.onInput({ currentTarget: { value: "metro" } });
 assert.equal(cls(render(), "noodle-list-item").length, 1);
 cls(render(), "noodle-list-item")[0].props.onClick();
 expect("set-drawRoad:13");
-click(render(), "Change Road or track");
+click(render(), "Change Road, track or path");
 click(render(), "Highways");
-input("Search roads and tracks").props.onInput({ currentTarget: { value: "builder" } });
+input("Search roads, tracks and paths").props.onInput({ currentTarget: { value: "builder" } });
 cls(render(), "noodle-list-item")[0].props.onClick();
 expect("set-drawRoad:6");
 assert.equal(button(render(), "Follow terrain").props["aria-pressed"], true);
 assert.equal(input("Grade"), undefined);
-click(render(), "Elevation step");
-click(render(), "1.25 m");
+assert.match(text(render()), /Follow terrain Grade % Height m Elevation step m Next elevation/);
+enter("Elevation step", "0.375");
+click(render(), "Increase Elevation step");
+click(render(), "Decrease Elevation step");
 click(render(), "Angles");
 enter("Next elevation", "3.75");
-expect("set-step:1.25", "snapAxis", "set-height:3.75");
+expect("set-step:0.375", "step+", "step-", "snapAxis", "set-height:3.75");
 state.canClose = true;
 state.pointCount = 4;
 click(render(), "Join ends");
@@ -957,7 +1279,12 @@ expect();
 finishDraft();
 expect("finish");
 assert.equal(prevented, 1);
-click(render(), "Ends");
+click(render(), "About Noodle");
+render();
+finishDraft();
+expect("finish");
+click(render(), "Close About");
+click(render(), "Snap");
 click(render(), "Reverse");
 state.advanced = true;
 click(render(), "Bloss");
@@ -977,7 +1304,7 @@ click(render(), "Extend");
 finishDraft();
 expect("extend");
 finishDraft({ key: "Escape", target: { tagName: "BUTTON" } });
-expect("cancel");
+expect("collapse");
 click(render(), "Build");
 expect("build");
 state.closed = true;

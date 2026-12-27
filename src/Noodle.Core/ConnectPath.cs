@@ -116,8 +116,15 @@ namespace Noodle.Core
         public static bool TrySurveyConnected(IReadOnlyList<LanePose[]> curves, out ConnectPath path) =>
             ReadBeziers(curves, true, out path, true);
 
+        // A display profile for existing, topologically connected geometry.
+        // The two physical mouths at a single node can be offset on all
+        // three axes. Never insert an artificial grade between those mouths.
+        // A missing graph does not invalidate the native edit.
+        public static ConnectPath ExistingProfile(IReadOnlyList<LanePose[]> curves) =>
+            ReadBeziers(curves, true, out var path, true, profileOnly: true) ? path : null;
+
         private static bool ReadBeziers(IReadOnlyList<LanePose[]> curves, bool survey, out ConnectPath path,
-            bool connected = false)
+            bool connected = false, bool profileOnly = false)
         {
             path = null;
             var points = new List<LanePose>();
@@ -131,6 +138,8 @@ namespace Noodle.Core
                 var segment = new NativeSegment(controls);
                 double steps = Math.Max(16, Math.Ceiling((controls[0].DistanceTo(controls[1]) +
                     controls[1].DistanceTo(controls[2]) + controls[2].DistanceTo(controls[3])) / .5));
+                if (profileOnly) steps = Math.Min(steps, (ConnectSolver.MaxSamples - 2) / curves.Count);
+                if (steps < 1) return false;
                 if (!(steps < ConnectSolver.MaxSamples - points.Count)) return false;
                 for (int j = 0; j <= steps; ++j)
                 {
@@ -141,7 +150,7 @@ namespace Noodle.Core
                         var prev = connected && j == 1 ? segment.At(0) : points[points.Count - 1];
                         if (j == 0)
                         {
-                            if ((!connected && prev.DistanceTo(p) > .01) || Math.Abs(prev.Z - p.Z) > .01 ||
+                            if ((!connected && prev.DistanceTo(p) > .01) || (!profileOnly && Math.Abs(prev.Z - p.Z) > .01) ||
                                 !survey && prev.Tx * p.Tx + prev.Ty * p.Ty < .99999) return false;
                             if (prev.Tx * p.Tx + prev.Ty * p.Ty < .99999) corners.Add(points.Count - 1);
                             continue;

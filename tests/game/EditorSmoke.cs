@@ -273,6 +273,7 @@ namespace Noodle.Mod
                 Select(Site(672, 212), true, Site(672, 212), 1);
                 if (tool.Session.B == null || tool.Session.Loop) throw new Exception("Clothoid lost second pick");
                 tool.Command("loop");
+                tool.Command("over");
                 return;
             }
             if (index == 5)

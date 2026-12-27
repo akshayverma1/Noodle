@@ -14,6 +14,9 @@ for (const tool of ["move", "draw", "connect", "ramp", "divide", "merge", "slope
     assert.match(svg, /<svg\b[^>]*\bviewBox=/, tool);
     assert.doesNotMatch(svg, /<script\b|(?:href|src)=["'](?:https?:|file:|\/\/)/i, tool);
 }
+const animation = read("src/Noodle.Mod/Icons/logo-animation.png");
+assert.equal(animation.readUInt32BE(16), 12 * 96);
+assert.equal(animation.readUInt32BE(20), 10 * 102);
 const cover = "assets/Paradox-Mods/Gallery.jpg";
 assert.ok(read("README.md", "utf8").includes('src="' + cover + '"'));
 assert.equal(read(cover).readUInt16BE(0), 0xffd8);

@@ -38,27 +38,18 @@ namespace Noodle.Mod
             targetMode = Design.Mode;
             if (!runTargets.IsCreated) runTargets = new NativeParallelHashSet<Entity>(128, Allocator.Persistent);
             else runTargets.Clear();
-            if (targetStart == null) return;
-            if (targetMode == WorkMode.Slope)
-            {
-                foreach (var node in Design.Route.Targets(EntityManager))
-                    if (node != targetStart.Node) runTargets.Add(node);
-            }
-            else
-            {
-                var ends = new HashSet<Entity>();
-                RoadRun.Between(EntityManager, targetStart, null, Design.CopyBeside, ends);
-                foreach (var node in ends) runTargets.Add(node);
-            }
+            if (targetStart == null || Design.Route == null) return;
+            foreach (var node in Design.Route.Targets(EntityManager))
+                if (node != targetStart.Node) runTargets.Add(node);
         }
 
         internal bool CanEndRun(HighwayPick candidate)
         {
             if (!Design.EditingRun || Design.Pick == null) return true;
             if (candidate == null || candidate.Node == Design.Pick.Node ||
-                Design.Mode != WorkMode.Slope && candidate.First.Track != Design.Pick.First.Track) return false;
+                Design.Mode != WorkMode.Slope && !candidate.First.SameNetwork(Design.Pick.First)) return false;
             UpdateTargets();
-            return runTargets.Contains(candidate.Node);
+            return candidate.FollowEdge ? Design.Route.FitsApproach(candidate) : runTargets.Contains(candidate.Node);
         }
 
         private void CreateSlopeOverlay()
@@ -91,6 +82,7 @@ namespace Noodle.Mod
             [ReadOnly] public ComponentLookup<Road> Roads;
             [ReadOnly] public ComponentLookup<PrefabRef> Types;
             [ReadOnly] public ComponentLookup<TrackData> Tracks;
+            [ReadOnly] public ComponentLookup<PathwayData> Paths;
             [ReadOnly] public ComponentLookup<Composition> Compositions;
             [ReadOnly] public ComponentLookup<NetCompositionData> Shapes;
             [ReadOnly] public ComponentLookup<Owner> Owners;
@@ -104,7 +96,8 @@ namespace Noodle.Mod
                 {
                     if (!Types.HasComponent(id)) return false;
                     var type = Types[id].m_Prefab;
-                    if (!Tracks.HasComponent(type) || !TrackGeometry.Supported(Tracks[type].m_TrackType)) return false;
+                    if (!Paths.HasComponent(type) &&
+                        (!Tracks.HasComponent(type) || !TrackGeometry.Supported(Tracks[type].m_TrackType))) return false;
                 }
                 if (!Compositions.HasComponent(id)) return !Underground;
                 var shape = Compositions[id].m_Edge;
@@ -168,6 +161,7 @@ namespace Noodle.Mod
                 Roads = GetComponentLookup<Road>(true),
                 Types = GetComponentLookup<PrefabRef>(true),
                 Tracks = GetComponentLookup<TrackData>(true),
+                Paths = GetComponentLookup<PathwayData>(true),
                 Compositions = GetComponentLookup<Composition>(true),
                 Shapes = GetComponentLookup<NetCompositionData>(true),
                 Owners = GetComponentLookup<Owner>(true),
@@ -190,7 +184,7 @@ namespace Noodle.Mod
             {
                 var c = EntityManager.GetComponentData<Curve>(hit).m_Bezier;
                 var position = target == ends.m_Start ? c.a : c.d;
-                if (!HighwayPick.TryPick(EntityManager, hit, position, WorkMode.Slope,
+                if (!HighwayPick.TryPick(EntityManager, hit, position, Design.Mode,
                     config.leftHandTraffic, out var other, out _)) return nearest;
                 nearest = other;
             }

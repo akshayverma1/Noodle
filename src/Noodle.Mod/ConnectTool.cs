@@ -22,7 +22,7 @@ namespace Noodle.Mod
         public override PrefabBase GetPrefab() => null;
         public override bool TrySetPrefab(PrefabBase prefab)
         {
-            if (!Active || !(prefab is RoadPrefab || prefab is TrackPrefab) ||
+            if (!Active || !(prefab is RoadPrefab || prefab is TrackPrefab || prefab is PathwayPrefab) ||
                 !prefabs.TryGetEntity(prefab, out var entity)) return false;
             if (Drawing && Highways.Find(entity) != null)
             {
@@ -32,8 +32,9 @@ namespace Noodle.Mod
                 return true;
             }
             var choice = Highways.Find(entity);
-            if (Design.Active || choice == null || choice.Track != (Session.A?.Track ?? TrackTypes.None)) return false;
-            if (choice.Rail && (Session.A.Count != choice.Lanes || Session.A.Opposite != choice.Back)) return false;
+            if (Design.Active || choice == null || choice.Track != (Session.A?.Track ?? TrackTypes.None) ||
+                choice.Path != (Session.A?.Path == true)) return false;
+            if (!choice.Road && (Session.A.Count != choice.Lanes || Session.A.Opposite != choice.Back)) return false;
             ChooseConnector(choice);
             return true;
         }
@@ -49,6 +50,7 @@ namespace Noodle.Mod
         internal bool ToolbarOnly { get; private set; }
         internal bool Visible => ToolbarOnly || Active;
         internal bool Editing;
+        internal int AboutToken;
         internal string Hint { get; private set; } = "";
         internal bool Comb { get; private set; }
         private float CombHeight(ConnectPath path)
@@ -91,13 +93,13 @@ namespace Noodle.Mod
         private string aimHint;
         private RoadPlan plan;
         internal RoadPlan Submitted => Active ? plan ?? (hoverSubmitted ? hoverPlan : null) : null;
-        internal HeightEdits AppliedHeights;
         private readonly PreviewGeometry geometry = new PreviewGeometry();
         private readonly PreviewLinks links = new PreviewLinks();
         internal string RoutingNote { get; private set; } = "";
         private readonly PreviewImpact impact = new PreviewImpact();
         internal bool NeedsReview => CanBuild && impact.RequiresConsent;
-        internal int ReviewRevision => NeedsReview ? impact.Revision : 0;
+        internal int HistoryReview => replay != null && CanBuild && !commitOnValidation ? (replayForward ? 1 : -1) : 0;
+        internal int ReviewRevision => NeedsReview || HistoryReview != 0 ? impact.Revision : 0;
         private int confirmedRevision;
         internal ConnectPath DisplayPath => Drawing ? Draft.Path : Design.Active ? Design.Path :
             plan?.Reference != null && preview == Session.Path ? plan.Reference : Session.Path;
@@ -105,6 +107,19 @@ namespace Noodle.Mod
             ? Highways.Find(EntityManager.GetComponentData<PrefabRef>(road.Edge).m_Prefab) : null;
         internal HighwayCatalog.Entry Connector => Highways.Connector(Session, SourceType(Session.A), SourceType(Session.B));
         internal int MergeLane => plan?.End?.ReceivingLane ?? 0;
+        // The live step is shared. Leave it alone when resetting a tool
+        // without an elevation control, such as Smooth or Parallel.
+        private bool StepEdited => Draft.Step != DefaultElevationStep && (Design.Mode switch
+        {
+            WorkMode.Connect => Session.Loop || Session.B != null && Session.ByHeight,
+            WorkMode.Draw => Draft.AutoGrade || !Draft.First.Attached || Draft.ByHeight,
+            WorkMode.Move => Design.Pick != null && !Design.Adjusting,
+            WorkMode.Slope => Design.SlopeMode != SlopeShape.Between && (Design.ByHeight || Design.LimitActive),
+            WorkMode.Split or WorkMode.Divide or WorkMode.Merge => Design.Pick != null && !Design.AwaitingEnd && Design.ByHeight,
+            _ => false
+        });
+        internal bool CanReset => !MoveBusy && (StepEdited ||
+            (Drawing ? Draft.CanResetValues : Design.Active ? Design.CanResetValues : Session.CanResetValues));
         private bool buildRequested, cancelRequested, initialClear;
         // Only a deliberate action can commit a not-yet-submitted shape.
         // This flag travels through exactly one preparation and validation.
@@ -138,7 +153,8 @@ namespace Noodle.Mod
             roadTypes = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<NetGeometryData>(), ComponentType.ReadOnly<PlaceableNetData>() },
-                Any = new[] { ComponentType.ReadOnly<RoadData>(), ComponentType.ReadOnly<TrackData>() },
+                Any = new[] { ComponentType.ReadOnly<RoadData>(), ComponentType.ReadOnly<TrackData>(),
+                    ComponentType.ReadOnly<PathwayData>() },
                 None = new[] { ComponentType.ReadOnly<Deleted>() }
             });
             definitions = GetDefinitionQuery();
@@ -146,7 +162,7 @@ namespace Noodle.Mod
             rejectedSupports = GetEntityQuery(ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Game.Tools.Error>(),
                 ComponentType.ReadOnly<Game.Objects.Pillar>(), ComponentType.Exclude<Deleted>());
             toolErrors = GetEntityQuery(ComponentType.ReadOnly<Game.Notifications.Icon>(), ComponentType.ReadOnly<PrefabRef>(),
-                ComponentType.Exclude<Deleted>());
+                ComponentType.ReadOnly<Owner>(), ComponentType.Exclude<Deleted>());
             city = World.GetOrCreateSystemManaged<CitySystem>();
             config = World.GetOrCreateSystemManaged<Game.City.CityConfigurationSystem>();
             CreateModifiedClick();
@@ -188,6 +204,11 @@ namespace Noodle.Mod
             if (ToolbarOnly && nextMode.HasValue) ActivateEditor();
             if (command == "cancel") ToolbarOnly = false;
             if (!Active || cancelRequested) return;
+            if (replay != null && command != "cancel" && command != "collapse")
+            {
+                if (command == "back" || command == "cancelHistory") { RefreshDesign(); return; }
+                if (HistoryReview == 0 || !command.StartsWith("confirm-")) return;
+            }
             if (command == "collapse")
             {
                 ToolbarOnly = true;
@@ -195,6 +216,24 @@ namespace Noodle.Mod
             }
             if (EditGrades(command)) return;
             if (EditPreferences(command)) return;
+            if (command == "resetValues")
+            {
+                if (!CanReset || Dragging) return;
+                bool resetStep = StepEdited;
+                if (Drawing) Draft.ResetValues();
+                else if (!Design.Active) Session.ResetValues();
+                else
+                {
+                    Design.ResetValues(Highways);
+                    if (Design.Mode == WorkMode.Move) { retuneLast = false; hoverMove = null; }
+                    MoveNote = "";
+                }
+                // Restoring automatic elevation or leaving Move adjustment
+                // can make the step field visible again.
+                if (resetStep || StepEdited) Draft.Step = Session.ElevationStep = Design.ElevationStep = DefaultElevationStep;
+                RefreshDesign();
+                return;
+            }
             if (command == "discardMove" && Design.Mode == WorkMode.Move)
             {
                 if (!MoveBusy && (Design.Placed || Dragging)) DiscardMove();
@@ -202,13 +241,12 @@ namespace Noodle.Mod
             }
             if (command == "undoMove" || command == "redoMove")
             {
-                ReplayMove(command == "redoMove");
+                ReplayEdit(command == "redoMove");
                 return;
             }
-            if (command.StartsWith("set-step:"))
+            if (DesignValue.EditStep(command, "step", Draft.Step, out var step))
             {
-                Draft.Edit(command);
-                Session.ElevationStep = Design.ElevationStep = Draft.Step;
+                Session.ElevationStep = Design.ElevationStep = Draft.Step = step;
                 return;
             }
             if (command == "finish" && (!Drawing || Draft.Count < 2 || Draft.Review || Dragging || Editing)) return;
@@ -241,7 +279,7 @@ namespace Noodle.Mod
             bool confirm = command.StartsWith("confirm-");
             if (confirm)
             {
-                if (!NeedsReview || !int.TryParse(command.Substring(8), out int revisionShown) || revisionShown != ReviewRevision) return;
+                if ((!NeedsReview && HistoryReview == 0) || !int.TryParse(command.Substring(8), out int revisionShown) || revisionShown != ReviewRevision) return;
                 command = Drawing && !Draft.Review ? "buildDraw" : "build";
             }
             if (command == "buildDraw")
@@ -444,7 +482,7 @@ namespace Noodle.Mod
             base.OnGamePreload(purpose, mode);
             ChangeView(false);
             // An ECS entity is only meaningful in the city that supplied it.
-            ClearMoves();
+            ClearHistory();
             ToolbarOnly = false;
             Session.Reset();
             Design.Switch(WorkMode.Connect);
@@ -475,12 +513,15 @@ namespace Noodle.Mod
                 GetComponentLookup<NetVertexMatchData>(true), config.leftHandTraffic);
             // A paused draft can outlive road edits made with other tools.
             // Recompute reachability when the player comes back to the draft.
-            if (Design.Mode == WorkMode.Slope && Design.Pick != null)
-                Design.Route = new SlopeRoute(Design.Pick.Node);
+            if (Design.EditingRun && Design.Pick != null)
+            {
+                Design.Route = new SlopeRoute(Design.Pick, Design.Mode);
+                targetStart = null;
+            }
             Session.RemapChoices(Remap);
             Design.FirstChoice = Remap(Design.FirstChoice);
             Design.SecondChoice = Remap(Design.SecondChoice);
-            if (!resume && Drawing && (priorSelection is RoadPrefab || priorSelection is TrackPrefab)) TrySetPrefab(priorSelection);
+            if (!resume && Drawing) TrySetPrefab(priorSelection);
             priorSelection = null;
             roadChanged = true;
             initialClear = true;
@@ -509,6 +550,7 @@ namespace Noodle.Mod
             applyMode = ApplyMode.Clear;
             cancelRequested = false;
             Editing = false;
+            AboutToken = 0;
             preview = null;
             dragging = default;
             drawGrip = -1;
@@ -551,8 +593,25 @@ namespace Noodle.Mod
             base.InitializeRaycast();
             m_ToolRaycastSystem.typeMask = Drawing ? TypeMask.Terrain | (Snap || Draft.Intersections ? TypeMask.Net : 0) :
                 TypeMask.Net;
-            m_ToolRaycastSystem.netLayerMask = Layer.Road | Layer.TrainTrack | Layer.SubwayTrack | Layer.TramTrack;
+            m_ToolRaycastSystem.netLayerMask = Layer.Road | Layer.TrainTrack | Layer.SubwayTrack | Layer.TramTrack | Layer.Pathway;
             if (Underground) m_ToolRaycastSystem.collisionMask = Game.Common.CollisionMask.Underground;
+        }
+
+        // Return true when a pending edit consumed the key and the tool
+        // should refresh its preview without handling another map click.
+        internal bool HandleCancel(bool escape)
+        {
+            if (!Active || Editing || cancelRequested || escape && AboutToken != 0) return false;
+            if (replay != null && (escape || m_HasFocus)) RefreshDesign();
+            else if (Design.Mode == WorkMode.Move && (Dragging || Design.Placed)) DiscardMove();
+            else
+            {
+                if (escape) Command("collapse");
+                else if (m_HasFocus) Command("back");
+                return false;
+            }
+            pressed = false;
+            return true;
         }
 
         protected override JobHandle OnUpdate(JobHandle inputDeps)
@@ -560,22 +619,15 @@ namespace Noodle.Mod
             applyMode = ApplyMode.None;
             handleCount = 0;
             if (!Active) return inputDeps;
-            ConfirmMove();
+            ConfirmEdit();
             CheckSettings();
             RefreshAnarchy();
             SamplePointer();
             bool escape = !Editing && Keyboard.current?.escapeKey.wasPressedThisFrame == true &&
                           !Game.Input.InputManager.instance.hasInputFieldFocus;
-            if (!Editing && !cancelRequested && Design.Mode == WorkMode.Move &&
-                (escape || cancelAction.WasPressedThisFrame()) && (Dragging || Design.Placed))
-            {
-                DiscardMove();
-                pressed = false;
+            if ((escape || cancelAction.WasPressedThisFrame()) && HandleCancel(escape))
                 return UpdatePlan(inputDeps);
-            }
-            if (m_HasFocus && !Editing && !cancelRequested && !escape && cancelAction.WasPressedThisFrame())
-                Command("back");
-            if (cancelRequested || escape)
+            if (cancelRequested)
             {
                 Invalidate();
                 applyMode = ApplyMode.Clear;
@@ -615,10 +667,10 @@ namespace Noodle.Mod
             }
 
             if (commitOnValidation || replay != null) return UpdatePlan(inputDeps);
-            if (Design.Mode == WorkMode.Move && !Editing && !Dragging && Keyboard.current != null && m_HasFocus &&
+            if (HistoryTool && !Editing && !Dragging && Keyboard.current != null && !Game.Input.InputManager.instance.hasInputFieldFocus &&
                 Keyboard.current.ctrlKey.isPressed && (Keyboard.current.zKey.wasPressedThisFrame || Keyboard.current.yKey.wasPressedThisFrame))
             {
-                ReplayMove(Keyboard.current.shiftKey.isPressed || Keyboard.current.yKey.wasPressedThisFrame);
+                ReplayEdit(Keyboard.current.shiftKey.isPressed || Keyboard.current.yKey.wasPressedThisFrame);
                 return UpdatePlan(inputDeps);
             }
             if (Drawing) return UpdateDrawing(inputDeps);
@@ -645,7 +697,8 @@ namespace Noodle.Mod
                     if (Session.UsesStart(hover))
                     {
                         hover = null;
-                        Hint = Session.A.Rail ? "A · Selected track end" : "A · Selected exit";
+                        Hint = Session.A.AtJunction ? "A · Selected junction" :
+                            Session.A.Path ? "A · Selected path point" : Session.A.Rail ? "A · Selected track point" : "A · Selected exit";
                     }
                     else
                     {
@@ -669,7 +722,7 @@ namespace Noodle.Mod
             if (Session.A == null && hover == null) return inputDeps;
             var buffer = overlay.GetBuffer(out var writers);
             writers.Complete();
-            if (Snap && hover != null && !hover.Rail) PreviewOverlay.NodeTargets(buffer, EntityManager, hover);
+            if (hover != null) PreviewOverlay.NodeTargets(buffer, EntityManager, hover.Edge, hover);
             PreviewOverlay.Draw(buffer, Session, hover, CombHeight(DisplayPath), CursorFraction, DisplayPath, hover != null ? guide : null,
                 Connector, guideType, plan != null && frames >= 2, hoverSubmitted && stillFrames >= 4, plan);
             DrawHandles(buffer);
@@ -734,12 +787,13 @@ namespace Noodle.Mod
                 return t > 0 ? origin + direction * t : hit;
             }
             if (em.HasComponent<Node>(entity)) hit = Project(em.GetComponentData<Node>(entity).m_Position.y);
-            else if (Snap && em.HasComponent<Road>(entity) &&
+            else if (Snap && em.HasComponent<Edge>(entity) &&
                 HighwaySection.TryNearestEnd(em, entity, hit, out var node, out var centre, out var far))
             {
                 var projected = Project(centre.y);
                 if (HighwayLanes.InNodeRange(centre, far, hit, projected, radius) &&
-                    HighwayLanes.TrySnapTransition(em, node, projected, first, config.leftHandTraffic, out road))
+                    (HighwayLanes.TrySnapTransition(em, node, projected, first, config.leftHandTraffic, out road) ||
+                    HighwayLanes.TryJunction(em, node, projected, first, out road)))
                 {
                     error = "";
                     return true;
@@ -780,7 +834,7 @@ namespace Noodle.Mod
                 tree.Iterate(ref query);
                 foreach (var edge in list)
                     if (EntityManager.HasComponent<Edge>(edge) &&
-                        (EntityManager.HasComponent<Road>(edge) || EntityManager.HasComponent<PrefabRef>(edge) &&
+                        (EntityManager.HasComponent<Road>(edge) || Pathway.IsEdge(EntityManager, edge) || EntityManager.HasComponent<PrefabRef>(edge) &&
                          TrackGeometry.Supported(TrackGeometry.Kind(EntityManager, EntityManager.GetComponentData<PrefabRef>(edge).m_Prefab))) &&
                         !EntityManager.HasComponent<Temp>(edge) && !EntityManager.HasComponent<Deleted>(edge)) visit(edge);
             }
@@ -797,7 +851,8 @@ namespace Noodle.Mod
                     ? road.NearestLane > 1 && road.NearestLane < road.Count ? "Use an outside lane for a ramp" : "Along road"
                     : road.FreeNode(EntityManager, true) != Entity.Null ? "Open exit" : "Pick the exit end for A";
                 guide = null;
-                Hint = road.Rail ? "Start at this track end" : $"Lane {road.NearestLane} of {road.Count} · {location}";
+                Hint = road.AtJunction ? "Start at this junction" : road.Path ? "Start here on the path" : road.Rail ? "Start here on the track" :
+                    $"Lane {road.NearestLane} of {road.Count} · {location}";
                 return;
             }
             if (aimed != null && aimed.Edge == road.Edge && aimed.NearestLane == road.NearestLane &&
@@ -812,12 +867,12 @@ namespace Noodle.Mod
             stillFrames = 0;
             hoverPlan = null;
             var trial = Session.Candidate(road);
-            trial.AutoGradeLimit = GradeLimit(road.Rail);
+            trial.AutoGradeLimit = road.Path ? double.PositiveInfinity : GradeLimit(road.Rail);
             guide = null;
             string error = trial.B == null || !trial.Loop && trial.Path == null ? trial.Error :
                 RoadPlan.Align(EntityManager, trial, Highways, out guideType, out _, out _, out guide);
             aimSession = string.IsNullOrEmpty(error) ? trial : null;
-            string target = road.Rail ? "Track end" : road.Transition?.Continuous == true ?
+            string target = road.AtJunction ? "Junction" : road.Path ? "Path point" : road.Rail ? "Track point" : road.Transition?.Continuous == true ?
                 $"Snapped to node · Lane {road.NearestLane}" : road.Transition == null ? $"Lane {road.NearestLane}" :
                 $"Snapped to {road.Transition.Through} → {road.Count} lanes · Lane {road.NearestLane}";
             Hint = aimHint = aimSession == null ? error :
@@ -930,29 +985,32 @@ namespace Noodle.Mod
                 GetRaycastResult(out Entity entity, out RaycastHit hit))
             {
                 HighwayPick.TryPick(EntityManager, entity, hit.m_HitPosition, Design.Mode,
-                    config.leftHandTraffic, out hover, out var message, Design.Entry, Snap, Design.Pick?.First.Track);
+                    config.leftHandTraffic, out hover, out var message, Design.Entry, Snap, Design.Pick?.First.Track,
+                    Design.Pick?.First.Path);
                 if (hover != null && run && Design.Pick != null)
                 {
-                    if (Design.Mode == WorkMode.Slope) hover = SlopeEnd(entity, hover);
+                    hover = SlopeEnd(entity, hover);
                     if (!CanEndRun(hover))
                     {
-                        hover = null;
-                        message = Design.Mode == WorkMode.Slope ? "Choose a highlighted node connected to A." :
-                            Design.CopyBeside ? "Choose a highlighted node on the same road or track." :
+                    message = Design.Route?.TooLong(hover?.Node ?? Entity.Null) == true ?
+                        $"Select up to {Noodle.Core.NativeFit.MaxSegments} sections at a time." :
+                        Design.Mode == WorkMode.Slope ? "Choose a highlighted node connected to A." :
+                            Design.CopyBeside ? "Choose a highlighted node on the same road, track or path." :
                             "Choose a highlighted node. Leave at least one node between A and B.";
+                        hover = null;
                     }
                     else message = Design.AwaitingEnd ? "Click to set B." : "Click to move B here.";
                 }
-                if (hover != null && Design.AwaitingEnd && !run && hover.First.Track != Design.Pick.First.Track)
+                if (hover != null && Design.AwaitingEnd && !run && !hover.First.SameNetwork(Design.Pick.First))
                 {
                     hover = null;
-                    message = Design.Pick.First.Rail ? "Pick another track of the same kind." : "Pick another road.";
+                    message = Design.Pick.First.NextHint;
                 }
                 if (hover != null && Design.AwaitingEnd && hover.Node == Design.Pick.Node)
                 {
                     hover = null;
                     message = pressed ? "Choose a different node for the other end." :
-                        Design.Mode == WorkMode.Merge ? "Select the other one-way approach." : "Select the other end of the stretch.";
+                        Design.Mode == WorkMode.Merge ? "Select the other approach." : "Select the other end of the stretch.";
                 }
                 Hint = message;
                 if (hover != null && pressed) PressNetwork(hover);
@@ -960,9 +1018,10 @@ namespace Noodle.Mod
             hoverMove = Design.Mode == WorkMode.Move && (Design.Pick == null || Design.Placing) ? hover : null;
             inputDeps = UpdatePlan(inputDeps);
             bool slope = Design.Mode == WorkMode.Slope;
+            bool chooseEnd = Design.AwaitingEnd || run && Design.Pick != null;
             bool ghost = hover != null && Design.Mode != WorkMode.Move &&
-                (!run && Design.Pick == null || Design.AwaitingEnd && hover.Node != Design.Pick.Node);
-            var lastHover = Design.AwaitingEnd ? aimDesign?.EndPick : aimDesign?.Pick;
+                (!run && Design.Pick == null || chooseEnd && hover.Node != Design.Pick.Node && hover.Node != Design.EndPick?.Node);
+            var lastHover = chooseEnd ? aimDesign?.EndPick : aimDesign?.Pick;
             if (ghost && (lastHover == null || lastHover.First.Id != hover.First.Id ||
                 hover.FollowEdge != lastHover.FollowEdge || hover.Node != lastHover.Node ||
                 !slope && (hover.Right != lastHover.Right || hover.Entry != lastHover.Entry) ||
@@ -970,20 +1029,24 @@ namespace Noodle.Mod
             {
                 aimDesign = Design.Candidate(hover);
                 string message = aimDesign.Prepare(EntityManager, terrain, Highways, out hoverPlan);
-                if (Design.AwaitingEnd && hoverPlan == null && message.Length != 0) Hint = message;
+                if (chooseEnd && hoverPlan == null && message.Length != 0) Hint = message;
                 stillFrames = 0;
             }
-            inputDeps = HoverPreview(inputDeps, ghost);
+            inputDeps = HoverPreview(inputDeps, ghost && Design.Mode != WorkMode.Smooth);
             var pick = Design.Placing && hover != null ? hover : Design.Pick ?? hover;
             if (pick == null && !run) return inputDeps;
             var buffer = overlay.GetBuffer(out var writers);
             writers.Complete();
             var display = ghost ? aimDesign : Design;
+            if (run && ghost && display.Path != null)
+                Hint = $"{display.Path.Length:0.#} m · {display.Chain.Count} sections. Click to set B.";
+            if (hover != null && (Design.Mode == WorkMode.Move || Design.Mode == WorkMode.Split))
+                PreviewOverlay.NodeTargets(buffer, EntityManager, hover.First.Id);
             if (run)
             {
                 PreviewOverlay.DrawSelection(buffer, display, slope ? ghost ? hoverPlan : plan : null, hover, ghost,
                     CombHeight(display.Path), CursorFraction);
-                if (!slope && display.Path != null)
+                if (display.CopyBeside && display.Path != null)
                     PreviewOverlay.DrawNetwork(buffer, display, display.Pick, CombHeight(display.Path), CursorFraction,
                         Highways, ghost ? hoverSubmitted && stillFrames >= 4 : plan != null && frames >= 2);
                 DrawHandles(buffer);
@@ -1011,14 +1074,14 @@ namespace Noodle.Mod
                 applyMode = ApplyMode.Clear;
                 inputDeps = DestroyDefinitions(definitions, output, inputDeps);
                 bool commit = commitOnValidation;
-                var history = replay;
+                var recorded = replay;
                 Invalidate();
                 plan = null;
                 frames = 0;
-                if (history != null)
+                if (recorded != null)
                 {
-                    BuildStatus = history.Prepare(EntityManager, terrain, replayForward, Anarchy.Enabled, out plan);
-                    if (plan != null) replay = history;
+                    BuildStatus = recorded.Prepare(EntityManager, replayForward, Anarchy.Enabled, out plan);
+                    if (plan != null) replay = recorded;
                     else MoveNote = BuildStatus;
                 }
                 else if (Drawing)
@@ -1030,7 +1093,7 @@ namespace Noodle.Mod
                 else if (Design.Active) BuildStatus = Design.Prepare(EntityManager, terrain, Highways, out plan);
                 else if (Session.B != null && (Session.Path != null || Session.Loop))
                 {
-                    Session.AutoGradeLimit = GradeLimit(Session.A?.Rail == true);
+                    Session.AutoGradeLimit = Session.A?.Path == true ? double.PositiveInfinity : GradeLimit(Session.A?.Rail == true);
                     BuildStatus = RoadPlan.Prepare(EntityManager, terrain, Session, Highways, out plan);
                     if (plan == null && Session.UseOriginalPicks())
                     {
@@ -1052,7 +1115,11 @@ namespace Noodle.Mod
             if (++frames < 3) return inputDeps;
             // A stable preview needs only occasional refreshes. Always recheck
             // on the frame of a Build request, including cash and side effects.
-            if (!buildRequested && !commitOnValidation && (frames - 3) % 8 != 0) return inputDeps;
+            if (!buildRequested && !commitOnValidation && (frames - 3) % 8 != 0)
+            {
+                if (HistoryReview != 0) HighlightHistory();
+                return inputDeps;
+            }
             bool request = buildRequested;
             int approved = confirmedRevision;
             confirmedRevision = 0;
@@ -1074,6 +1141,15 @@ namespace Noodle.Mod
             }
             BuildCost = cost;
             BuildStatus = status;
+            if (replay != null && CanBuild &&
+                (deferred ? NeedsReview : !request || approved != ReviewRevision))
+            {
+                // Keep this exact snapshot and its effects alive until the
+                // player accepts the current revision or cancels the replay.
+                if (deferred) FrameHistoryEdit(plan);
+                HighlightHistory();
+                return inputDeps;
+            }
             // Advisory text can change on this frame without eating a click.
             // Only consent for exactly these extra changes may authorize them.
             if (!CanBuild || !(request || deferred) || NeedsReview && (!request || approved != ReviewRevision))
@@ -1082,23 +1158,24 @@ namespace Noodle.Mod
                     Mod.Log.Info($"Move awaiting review: {status} {RoutingNote}");
                 if (replay != null)
                 {
-                    MoveNote = CanBuild ? RoutingNote : status;
+                    MoveNote = status;
                     RefreshDesign();
                 }
                 return inputDeps;
             }
 
             applyMode = ApplyMode.Apply;
-            AppliedHeights = plan.Heights;
             Mod.Log.Info($"Apply {plan.NativeCount} courses, cost {cost}");
             inputDeps = DestroyDefinitions(definitions, output, inputDeps);
-            bool graded = Design.Mode == WorkMode.Slope;
+            bool graded = plan.Design?.Mode == WorkMode.Slope;
+            bool smoothed = plan.Design?.Mode == WorkMode.Smooth;
             bool moving = plan.Design?.Mode == WorkMode.Move && plan.Originals != null;
-            string kind = plan.BuildType?.Rail == true || plan.Design?.Pick?.First.Rail == true ? "track" : "road";
-            string notice = impact.Upgrades || impact.Access ? RoutingNote : "";
-            if (moving)
+            string kind = plan.BuildType?.Path == true || plan.Design?.Pick?.First.Path == true ? "path" :
+                plan.BuildType?.Rail == true || plan.Design?.Pick?.First.Rail == true ? "track" : "road";
+            string notice = impact.Upgrades || impact.Access || links.TrackWarning != null ? RoutingNote : "";
+            if (moving || graded || smoothed)
             {
-                RecordMove();
+                RecordEdit();
                 MoveNote = impact.Upgrades || impact.Access || links.NeedsUnsafe ? RoutingNote : "";
             }
             Session.Reset();
@@ -1108,7 +1185,7 @@ namespace Noodle.Mod
             drawMagnet = default;
             revision = Session.Revision;
             Invalidate();
-            BuildStatus = moving ? "" : graded ? "Built the new slope." :
+            BuildStatus = moving ? "" : graded ? "Built the new slope." : smoothed ? "Built the smoothed curve." :
                 $"Built {plan.NativeCount} {kind} " + (plan.NativeCount == 1 ? "section." : "sections.");
             if (!moving && notice.Length > 0) BuildStatus += " " + notice;
 #if NOODLE_SMOKE
@@ -1226,7 +1303,7 @@ namespace Noodle.Mod
                     if (!node && plan.Replaced != null && temp.m_Original == plan.Replaced.Id &&
                         (temp.m_Flags & (TempFlags.Delete | TempFlags.Combine | TempFlags.Cancel)) == TempFlags.Delete &&
                         EntityManager.HasComponent<Edge>(entity) && EntityManager.HasComponent<PrefabRef>(entity) &&
-                        (plan.Replaced.Rail || EntityManager.HasComponent<Road>(entity)))
+                        (plan.Replaced.Rail || plan.Replaced.Path || EntityManager.HasComponent<Road>(entity)))
                     {
                         if (replaced || !plan.Replaced.Current(EntityManager) ||
                             EntityManager.GetComponentData<PrefabRef>(entity).m_Prefab != plan.Replaced.Type) return false;
@@ -1248,7 +1325,7 @@ namespace Noodle.Mod
                     if (!EntityManager.HasComponent<Edge>(entity)) continue;
                     bool track = EntityManager.HasComponent<PrefabRef>(entity) &&
                         EntityManager.HasComponent<TrackData>(EntityManager.GetComponentData<PrefabRef>(entity).m_Prefab);
-                    if (!track && !EntityManager.HasComponent<Road>(entity)) continue;
+                    if (!track && !EntityManager.HasComponent<Road>(entity) && !Pathway.IsEdge(EntityManager, entity)) continue;
                     if (removed)
                     {
                         if (EntityManager.HasComponent<Edge>(original)) impact.Note(original, PreviewImpact.Change.RemoveSection);
@@ -1308,7 +1385,12 @@ namespace Noodle.Mod
                 { status = "The merge at B did not join. Move the join or choose a different main road."; return false; }
             }
             if (!impact.Inspect(EntityManager, plan, geometry))
-            { status = "This edit would disconnect a side road or track. Move the split to the other side of the junction."; return false; }
+            {
+                status = plan.Design?.Mode == WorkMode.Smooth ?
+                    "This bend would disconnect a side road, track or path. Try less smoothing or a smaller bend." :
+                    "This edit would disconnect a side road, track or path. Move the split to the other side of the junction.";
+                return false;
+            }
             cost = total;
             status = "Insufficient funds.";
             if (EntityManager.GetComponentData<Game.City.PlayerMoney>(city.City).money < cost)
@@ -1319,6 +1401,7 @@ namespace Noodle.Mod
                 string problem = links.Check(EntityManager, plan, geometry, Highways);
                 if (problem != null) { status = problem; return false; }
                 if (links.NeedsUnsafe) RoutingNote = "Traffic can get through. The game flags a turn at the yellow marker as unsafe.";
+                if (links.TrackWarning != null) RoutingNote = links.TrackWarning;
             }
             if (plan.Drawing != null && (Draft.First.LostSnap || Draft.Last.LostSnap))
             {
@@ -1326,11 +1409,14 @@ namespace Noodle.Mod
                 RoutingNote = $"{which} no longer snapped. Drag to reconnect or build here. {RoutingNote}".TrimEnd();
             }
             RoutingNote = (impact.Message() + " " + RoutingNote).Trim();
+            if (plan.Drawing?.SkippedCrossing == true)
+                RoutingNote = ("A nearly parallel crossing stays separate. Snap a point to add a junction. " + RoutingNote).TrimEnd();
             status = "Ready · " +
                 created + (created == 1 ? " section" : " sections");
             if (type != null && plan.Design == null)
             {
-                if (type.Rail) status += type.Back == 0 ? " · One-way track" :
+                if (type.Path) status += " · Path";
+                else if (type.Rail) status += type.Back == 0 ? " · One-way track" :
                     type.Offsets.Length == 1 ? " · Two-way track" : " · Double track";
                 else if (type.Back > 0 && type.Lanes != type.Back) status += $" · {type.Lanes} out · {type.Back} back";
                 else status += $" · {type.Lanes} " + (type.Lanes == 1 ? "lane" : "lanes") +
@@ -1343,9 +1429,15 @@ namespace Noodle.Mod
         {
             retryGeometry = true;
             invalidFork = false;
-            using (var errors = toolErrors.ToComponentDataArray<PrefabRef>(Allocator.Temp))
-            foreach (var icon in errors)
+            using (var errors = toolErrors.ToEntityArray(Allocator.Temp))
+            foreach (var id in errors)
             {
+                var owner = EntityManager.GetComponentData<Owner>(id).m_Owner;
+                if (!EntityManager.HasComponent<Temp>(owner) || !EntityManager.HasComponent<Game.Tools.Error>(owner) ||
+                    EntityManager.HasComponent<Deleted>(owner) ||
+                    (EntityManager.GetComponentData<Temp>(owner).m_Flags & TempFlags.Cancel) != 0 ||
+                    EntityManager.GetComponentData<Game.Notifications.Icon>(id).m_Priority != Game.Notifications.IconPriority.Error) continue;
+                var icon = EntityManager.GetComponentData<PrefabRef>(id);
                 if (!EntityManager.HasComponent<ToolErrorData>(icon.m_Prefab)) continue;
                 var error = EntityManager.GetComponentData<ToolErrorData>(icon.m_Prefab).m_Error;
                 if (Design.Mode == WorkMode.Split || Design.Mode == WorkMode.Divide)
@@ -1390,7 +1482,8 @@ namespace Noodle.Mod
                     case ErrorType.BlocksConnection: return "The game found a blocked connection at a transport stop. Check the highlighted stop.";
                     case ErrorType.OverlapExisting:
                         invalidFork = Session.SharedTaper;
-                        return "Overlaps another object. Move the route or change its height.";
+                        return Design.Mode == WorkMode.Move ? "Cities II blocked this move because the highlighted objects overlap." :
+                            "Cities II found an overlap. Move the route or change its height.";
                     case ErrorType.NotEnoughClearance: return "Not enough clearance. Adjust the height or the route.";
                     case ErrorType.SteepSlope: return "The slope is too steep. Spread the climb over a longer distance.";
                     case ErrorType.NotEnoughMoney: retryGeometry = false; return "Insufficient funds.";

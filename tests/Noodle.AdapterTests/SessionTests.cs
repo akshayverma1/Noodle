@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Colossal.Mathematics;
 using Noodle.Core;
 using Noodle.Mod;
@@ -377,6 +378,21 @@ namespace Noodle.AdapterTests
             s.ChooseConnector(null, railway, railway);
             Check(s.ConnectorChoice(railway, shared) == 0 && s.ConnectorChoice(three, two) == ramp.Index &&
                 s.ConnectorChoice(street, street) == avenue.Index, "Track Auto leaves road preferences alone");
+            var paved = Road(19, false, 1, 1);
+            var gravel = Road(20, false, 1, 1);
+            paved.Path = gravel.Path = true;
+            Check(paved.Group == 4 && !paved.Road && !paved.Rail && s.ConnectorChoice(paved, gravel) == 0,
+                "Paths have a dedicated picker group and ignore stored street choices");
+            s.ChooseConnector(gravel, paved, gravel);
+            s.ChooseConnector(street, paved, gravel);
+            s.ChooseConnector(railway, paved, gravel);
+            Check(s.ConnectorChoice(paved, paved) == gravel.Index, "Path connector rejects street and track choices");
+            s.Reset();
+            Check(s.ConnectorChoice(paved, paved) == 0 && s.ConnectorChoice(street, street) == avenue.Index,
+                "Path choice is local to the current draft");
+            CheckPathEnds();
+            CheckBranchHeadings();
+            CheckValueReset();
             s.ChooseConnector(null, three, two);
             s.RemapChoices(i => i == avenue.Index ? 12 : 0);
             Check(s.ConnectorChoice(three, null) == 0 && s.ConnectorChoice(street, street) == 12,
@@ -384,6 +400,279 @@ namespace Noodle.AdapterTests
             s.ChooseConnector(null, null, null);
             Check(s.ConnectorChoice(street, avenue) == 0 && s.ConnectorChoice(null, null) == 0,
                 "Auto before the first pick clears both choices for the city");
+        }
+
+        private static void CheckValueReset()
+        {
+            var s = new ConnectSession();
+            var a = Highway(1, -350, 0, new float3(-120, 0, 4));
+            var b = Highway(2, 200, 80, new float3(300, 0, 76));
+            s.Pick(a);
+            s.Pick(b);
+            s.ApplySettings(true, 8, 37, 62);
+            s.SuggestBalance(1, true, true);
+            Check(!s.CanResetValues, "Automatic lane suggestions and curvature preferences need no reset");
+            s.Edit("set-a:2");
+            Check(s.CanResetValues, "Changing a picked lane enables reset");
+            s.Edit("set-bend:7");
+            s.Edit("set-grade:0");
+            s.Balance(0);
+            s.ResetValues();
+            Check(!s.CanResetValues && s.AutoGrade && s.AutomaticBalance && s.Bend == 0 &&
+                s.A == a && s.B == b && s.LaneA == a.NearestLane && s.LaneB == b.NearestLane &&
+                s.Eased && s.JoinAngle == 8 && s.Transition == 37 && s.Spiral == 62,
+                "Connect reset keeps the picks and saved settings while restoring automatic values");
+            s.Edit("straight");
+            s.Edit("byHeight");
+            s.ResetValues();
+            Check(s.Straight && s.AutoGrade && !s.CanResetValues, "Reset keeps the chosen connection shape");
+        }
+
+        private static void CheckPathEnds()
+        {
+            var turns = new Dictionary<int, HashSet<int>>
+            {
+                { 1, new HashSet<int> { 10, 11 } }, { 2, new HashSet<int> { 10, 11 } }
+            };
+            Check(JunctionRoutes.CanPair(turns), "A fully connected crossover can route both tracks");
+            turns[2].Remove(11);
+            Check(JunctionRoutes.CanPair(turns), "Reassign the first train to the other exit");
+            turns[1].Remove(11);
+            Check(!JunctionRoutes.CanPair(turns), "Two tracks cannot both claim the only reachable exit");
+            turns[2].Clear();
+            Check(!JunctionRoutes.CanPair(turns), "A disconnected incoming track remains blocked");
+            bool connected = JunctionRoutes.CanPair(turns);
+            Check(TrackGeometry.CheckJoin(connected, true, true, 3, out var warning) &&
+                warning.Contains("copied sections 3 and 4") && !warning.Contains("grade"),
+                "Anarchy allows an unverified Parallel track with a specific connection warning");
+            Check(!TrackGeometry.CheckJoin(connected, true, false, 3, out var blocker) &&
+                blocker.Contains("copied sections 3 and 4") &&
+                !TrackGeometry.CheckJoin(connected, false, true, 3, out var existing) && existing.Contains("existing"),
+                "Ordinary copies and existing track routes still require a verified connection");
+            turns[2].Add(11);
+            Check(TrackGeometry.CheckJoin(JunctionRoutes.CanPair(turns), true, true, 3, out var clean) && clean == null,
+                "A connected parallel track under Anarchy needs no warning");
+            HighwaySection Path(int index)
+            {
+                var path = new HighwaySection { Path = true, Id = new Entity { Index = index },
+                    Axis = LaneTests.Line(index * 150, index * 150 + 80, 0).Curve };
+                path.SetPathAxis();
+                return path;
+            }
+            var a = Path(1);
+            var b = Path(2);
+            var arm = Path(3);
+            arm.Axis = LaneTests.Line(150, 230, 100).Curve;
+            var branch = new ConnectSession();
+            branch.Pick(HighwayLanes.BranchPoint(a, .5f));
+            var target = HighwayLanes.BranchPoint(arm, .5f);
+            var hover = branch.Candidate(target);
+            branch.Pick(target);
+            Check(branch.A.Along && branch.B.Along && !branch.Loop && branch.Path != null &&
+                Near(branch.Path.Length, hover.Path.Length) && Math.Abs(branch.Path.At(.5 * branch.Path.Length).X - 190) > 1,
+                "Curve bows between parallel path midpoints in both guide and preview");
+            branch.Edit("straight");
+            Check(branch.Straight && Math.Abs(branch.Path.Length - 100) < .001 && Math.Abs(branch.Path.At(50).X - 190) < .001,
+                "Straight still follows the chord between the same two path points");
+            branch.Edit("curve");
+            Check(Near(branch.Path.Length, hover.Path.Length), "Curve restores the original path alignment");
+            double bow = branch.Path.At(.5 * branch.Path.Length).X;
+            branch.Reposition(HighwayLanes.BranchPoint(arm, .499f), false);
+            Check(Math.Abs(branch.Path.At(.5 * branch.Path.Length).X - bow) < .5,
+                "Passing perpendicular does not flip the path to the opposite side");
+            branch.Edit("set-grade:-3");
+            var moved = HighwayLanes.BranchPoint(arm, .75f);
+            branch.Reposition(moved, false);
+            Check(!branch.AutoGrade && Near(branch.Grade, -3) && branch.B == moved, "Dragging B keeps a manual grade");
+            branch.StepBack();
+            var uphill = branch.Candidate(moved);
+            branch.Pick(moved);
+            Check(branch.AutoGrade && uphill.AutoGrade && branch.Grade > 0 && Near(branch.Grade, uphill.Grade),
+                "A new uphill path destination gets its own grade starting with the hover guide");
+            branch.Edit("set-grade:0");
+            Check(!branch.AutoGrade && Near(branch.Grade, 0), "An explicit zero grade is still manual");
+            branch.Edit("gradeAuto");
+            Check(branch.AutoGrade && Near(branch.Grade, uphill.Grade) && branch.B == moved,
+                "Auto recomputes the grade in the current selection");
+            var junction = new Entity { Index = 81 };
+            b.Ends.m_Start = junction;
+            Check(HighwayLanes.AtNode(b, junction, b.Axis.a, 3, false, out var nodePick) &&
+                nodePick.AtJunction && nodePick.JunctionNode == junction &&
+                !HighwayLanes.AtNode(b, junction, b.Axis.a, 1, false, out _),
+                "Connect accepts a junction without mistaking an open end for one");
+            var fromArm = new ConnectSession();
+            fromArm.Pick(target);
+            fromArm.Pick(nodePick);
+            Check(fromArm.Path != null && fromArm.Path.Length > Math.Sqrt(110 * 110 + 100 * 100) + .1,
+                "An oblique path connection can curve into an existing junction");
+            var cycle = new HighwaySection { Path = true, Axis = a.Axis };
+            cycle.SetPathAxis(backward: false);
+            Check(HighwayLanes.TryEnd(cycle, true, true, out var forward, out _) && forward.Opposite == 0 &&
+                !HighwayLanes.TryEnd(cycle, true, false, out _, out _) &&
+                HighwayLanes.TryEnd(cycle, false, false, out _, out _),
+                "A one-way cycle path only accepts connections in its travel direction");
+            var cycleB = new HighwaySection { Id = arm.Id, Path = true, Axis = arm.Axis };
+            cycleB.SetPathAxis(backward: false);
+            var oneWay = new ConnectSession();
+            oneWay.Pick(HighwayLanes.BranchPoint(cycle, .5f));
+            oneWay.Pick(HighwayLanes.BranchPoint(cycleB, .5f));
+            Check(oneWay.Path != null && oneWay.Path.At(0).Tx > .1 && oneWay.Path.At(oneWay.Path.Length).Tx > .1,
+                "A one-way cycle connector curves with the direction of travel at both joins");
+            Check(a.SameNetwork(b) && !a.SameNetwork(new HighwaySection()) &&
+                !a.SameNetwork(new HighwaySection { Track = Game.Net.TrackTypes.Tram }),
+                "A path cannot wander onto a nearby road or track");
+            var street = Highway(3, 100, 0, new float3(100, 0, 0));
+            foreach (var end in new[] { false, true })
+            {
+                Check(HighwayLanes.TryEnd(a, end, true, out var start, out _) && start.Path && !start.Rail &&
+                    start.Reversed != end && start.Count == 1 && start.Opposite == 1, "Either path end can start a connector");
+                Check(HighwayLanes.TryEnd(b, end, false, out var finish, out _) && finish.Path && finish.Reversed == end,
+                    "Either path end can receive a connector");
+                var s = new ConnectSession();
+                s.Pick(start);
+                Check(s.DestinationError(street) != null && s.DestinationError(finish) == null &&
+                    s.DestinationError(start) != null, "Connect uses two different path sections");
+                var snap = new DrawPoint(end ? a.Axis.d : a.Axis.a, a, end);
+                Check(snap.Allows(true, false) && snap.Allows(true, true) &&
+                    snap.Allows(false, false) && snap.Allows(false, true), "Draw keeps a shared path bidirectional");
+            }
+        }
+
+        private static void CheckBranchHeadings()
+        {
+            bool Returns(ConnectPath path) => path != null && !path.IsLoop &&
+                ConnectSolver.Opposing(path.At(0), path.At(path.Length));
+            foreach (string family in new[] { "path", "street", "rail" })
+            {
+                HighwaySection Line(int id, int z, bool reverse, int x = 0, bool oneWay = false)
+                {
+                    int half = reverse ? -80 : 80;
+                    var host = new HighwaySection
+                    {
+                        Id = new Entity { Index = id }, Path = family == "path",
+                        Track = family == "rail" ? Game.Net.TrackTypes.Train : Game.Net.TrackTypes.None,
+                        Axis = LaneTests.Line(x - half, x + half, z).Curve,
+                        Forward = 1, Backward = oneWay ? 0 : 1, Width = family == "path" ? 4 : 12
+                    };
+                    host.Snapshot.Add(new Piece(host.Axis, new float2(0, 1)));
+                    if (!oneWay) host.Snapshot.Add(new Piece(MathUtils.Invert(host.Axis), new float2(1, 0)));
+                    return host;
+                }
+                var first = Line(18, 0, false);
+                var last = Line(19, 180, true);
+                var start = HighwayLanes.BranchPoint(first, .5f);
+                var end = HighwayLanes.BranchPoint(last, .5f);
+                var session = new ConnectSession();
+                session.Pick(start);
+                session.Pick(end);
+                Check(session.CanReverseA && session.CanReverseB && session.Path?.Length > 181,
+                    family + " bows between parallel two-way runs even with opposite edge storage");
+                double directionA = session.Path.At(0).Tx;
+                double directionB = session.Path.At(session.Path.Length).Tx;
+                if (family != "street")
+                    Check(Returns(session.Path) && session.Path.At(.5 * session.Path.Length).X > 72,
+                        family + " turns back across the gap with a full U");
+                session.Edit("reverseA");
+                Check(session.ReversedA && !session.ReversedB && session.Path != null &&
+                    Near(session.Path.At(0).Tx, -directionA) && Near(session.Path.At(session.Path.Length).Tx, directionB),
+                    family + " flips just A");
+                session.Edit("reverseB");
+                Check(session.ReversedB && session.Path != null && Near(session.Path.At(session.Path.Length).Tx, -directionB) &&
+                    session.A == start && session.B == end, family + " flips B without replacing either source");
+                if (family != "street")
+                    Check(Returns(session.Path) && session.Path.At(.5 * session.Path.Length).X < -72,
+                        family + " flips both ends to turn back on the other side");
+                session.Edit("straight");
+                Check(session.Path != null && Math.Abs(session.Path.Length - 180) < .001,
+                    family + " Straight still follows the chord");
+                session.Edit("curve");
+                Check(session.ReversedA && session.ReversedB && Near(session.Path.At(0).Tx, -directionA),
+                    family + " restores the chosen curve");
+                session.StepBack();
+                Check(session.ReversedA && !session.ReversedB, family + " clears just the discarded end");
+                var node = new Entity { Index = 20 };
+                last.Ends.m_Start = node;
+                Check(HighwayLanes.AtNode(last, node, last.Axis.a, 3, false, out var junction), family + " node pick");
+                session.Pick(junction);
+                Check(session.CanReverseB, family + " can flip a junction branch");
+                session.StepBack();
+                Check(HighwayLanes.TryEnd(last, false, false, out var open, out _), family + " end pick");
+                session.Pick(open);
+                Check(!session.CanReverseB, family + " keeps an open end tangent locked");
+                if (family == "street") continue;
+
+                var approach = Line(21, 0, true, 80);
+                approach.Ends.m_End = new Entity { Index = 22 };
+                Check(HighwayLanes.AtNode(approach, approach.Ends.m_End, approach.Axis.d, 2, true, out var atNode),
+                    family + " two-arm node pick");
+                var bend = new ConnectSession();
+                bend.Pick(atNode);
+                var guide = bend.Candidate(end);
+                bend.Pick(end);
+                Check(Returns(guide.Path) && Returns(bend.Path) && Near(guide.Path.Length, bend.Path.Length),
+                    family + " node-to-interior U agrees with the hover guide");
+                Check(HighwayLanes.TryEnd(approach, true, true, out var locked, out _), family + " free A");
+                bend = new ConnectSession();
+                bend.Pick(locked);
+                bend.Pick(end);
+                Check(Returns(bend.Path) && !bend.CanReverseA && bend.CanReverseB &&
+                    bend.Path.At(0).Tx < -.99 && bend.Path.At(bend.Path.Length).Tx > .9,
+                    family + " branches on the side chosen by the fixed end");
+
+                var staggered = HighwayLanes.BranchPoint(Line(23, 76, true, 132), .5f);
+                foreach (var flip in new[] { "reverseA", "reverseB" })
+                {
+                    bend = new ConnectSession();
+                    bend.Pick(atNode);
+                    bend.Pick(staggered);
+                    Check(bend.Path != null && !Returns(bend.Path), family + " starts with a crossover on staggered runs");
+                    bend.Edit(flip);
+                    Check(Returns(bend.Path), family + " " + flip + " requests a U for staggered runs");
+                }
+
+                bend = new ConnectSession();
+                bend.Pick(HighwayLanes.BranchPoint(Line(24, 0, false, oneWay: true), .5f));
+                bend.Pick(HighwayLanes.BranchPoint(Line(25, 180, true, oneWay: true), .5f));
+                bend.Edit("reverseA");
+                Check(Returns(bend.Path) && !bend.CanReverseA && !bend.CanReverseB &&
+                    bend.Path.At(0).Tx > .9 && bend.Path.At(bend.Path.Length).Tx < -.9,
+                    family + " one-way U follows both travel directions");
+            }
+
+            // The stock shared and double train tracks have 8 m and 12 m beds.
+            // Exercise the same node-to-midpoint crossover as the game fixture.
+            foreach (int width in new[] { 8, 12 })
+            {
+                var node = new Entity { Index = 22 };
+                var first = new HighwaySection
+                {
+                    Id = new Entity { Index = 23 }, Track = Game.Net.TrackTypes.Train,
+                    Axis = LaneTests.Line(-64, 0, 0, 0, 0).Curve, Width = width, Forward = 1, Backward = 1
+                };
+                first.Ends.m_End = node;
+                first.Snapshot.Add(new Piece(first.Axis, new float2(0, 1)));
+                first.Snapshot.Add(new Piece(MathUtils.Invert(first.Axis), new float2(1, 0)));
+                var last = new HighwaySection
+                {
+                    Id = new Entity { Index = 24 }, Track = Game.Net.TrackTypes.Train,
+                    Axis = LaneTests.Line(69, 195, 76, 0, 0).Curve, Width = width, Forward = 1, Backward = 1
+                };
+                Check(HighwayLanes.AtNode(first, node, first.Axis.d, 2, true, out var start), "Rail node pick");
+                var session = new ConnectSession();
+                session.Pick(start);
+                session.Pick(HighwayLanes.BranchPoint(last, .5f));
+                foreach (string continuity in new[] { "g2", "g3" })
+                {
+                    session.Edit(continuity);
+                    bool Clear(LanePose p) => -p.Y + width * .25 * p.Ty >= width + .1 &&
+                        76 + p.Y + width * .25 * p.Ty >= width + .1;
+                    Check(session.Path?.Length > 153.32 &&
+                        NativeFit.TryFitWithFallback(session.Path, out var fit, NativeFit.PreferredSpan(width), Clear) &&
+                        fit.Segments.Count > 1 && fit.Segments[0].End > 30 &&
+                        session.Path.Length - fit.Segments[fit.Segments.Count - 1].Start > 30,
+                        width + " m " + continuity + " crossover leaves both switch footprints clear");
+                }
+            }
         }
 
         private static void CheckAutomaticForks()
@@ -561,7 +850,10 @@ namespace Noodle.AdapterTests
                 if (s.Spiral != Math.Max(10, (percent - 1) / 5 * 5)) throw new Exception("Wrong step below " + percent);
             }
             Check(DesignValue.StepReach(135, true) == 140 && DesignValue.StepReach(135, false) == 130 &&
-                DesignValue.StepReach(0, false) == 0, "Move reach steps to the next ten metres from 135");
+                DesignValue.StepReach(10, false) == DesignValue.MinReach && DesignValue.StepReach(DesignValue.MinReach, false) > 0,
+                "Move reach steps by ten and never decreases to full stretch");
+            Check(DesignValue.StepReach(0, false) == DesignValue.DefaultReach && DesignValue.StepReach(0, true) == 0,
+                "Full stretch is above every finite reach");
             s.Edit("set-angle:90");
             s.Edit("set-transition:9");
             s.Edit("set-spiral:126");
@@ -615,8 +907,13 @@ namespace Noodle.AdapterTests
             Check(s.Straight && s.Path != null && s.Path.Pieces.Count == 1 && s.Path.Crossing == null,
                 "Straight joins opposing picks directly");
             s.Edit("loop");
-            Check(s.A == a && s.B == opposite && s.Path?.Crossing != null && s.Over && Joins(s),
-                "Switching to a crossing loop keeps both picks");
+            Check(s.A == a && s.B == opposite && s.Path?.Crossing?.Over == false && !s.Over && Joins(s) &&
+                Near(s.Path.Crossing.FirstLevel - s.Path.Crossing.SecondLevel, s.Clearance),
+                "Loop defaults to Under with both picks and the first crossing above the second");
+            s.Edit("over");
+            Check(s.Over && s.Path?.Crossing?.Over == true && Joins(s), "Over exchanges the loop decks");
+            s.Edit("defaults");
+            Check(!s.Over && s.Path?.Crossing?.Over == false && Joins(s), "Defaults restore Under without losing the loop");
             s.Edit("set-spiral:53");
             Check(s.Spiral == 53 && MeasureRoad.CheckSpiral(s.Path, 53) > 0, "Exact off-grid spiral reaches both loop transitions");
             bool rejected = false;
@@ -656,12 +953,13 @@ namespace Noodle.AdapterTests
             s.Edit("mid+");
             Check(Near(s.Path.At(s.Path.Length / 2).Z, DesignValue.Step(height, true, s.ElevationStep)) && Joins(s),
                 "Midpoint follows the elevation step without moving either endpoint");
-            var grade = s.Grade;
             Check(s.StepBack() && s.A == a && s.B == null && s.LaneA == 3 && s.LaneB == 0 &&
-                s.Path == null && s.Grade == grade && s.Bend == 2 && s.Error == "", "Back keeps A, bend and grade");
+                s.Path == null && s.AutoGrade && s.Rise == 0 && s.Bend == 2 && s.Error == "",
+                "Back keeps A and bend, clearing the old midpoint height");
             s.Pick(b);
             s.Edit("b+");
-            Check(Joins(s) && Near(s.Path.At(s.Path.Length / 2).Z, DesignValue.Step(height, true, s.ElevationStep)), "Re-pick restores the adjusted curve");
+            Check(Joins(s) && s.AutoGrade && Near(s.Path.At(s.Path.Length / 2).Z, 0),
+                "Re-picking a level road restores automatic elevation");
             s.Edit("defaults");
             Check(s.A == a && s.B == b && s.LaneA == 3 && s.LaneB == 2
                 && !s.Straight && s.Bend == 0 && s.Grade == 0 && Joins(s), "Defaults preserve both picks");
@@ -677,6 +975,7 @@ namespace Noodle.AdapterTests
 
             s.Edit("reset");
             s.Edit("loop");
+            s.Edit("over");
             s.Edit("radius-5");
             s.Edit("radius-");
             s.Pick(Highway(5, -345, 70, new float3(5, 0, 70)));
@@ -739,11 +1038,20 @@ namespace Noodle.AdapterTests
             s.Edit("right");
             s.Edit("radius+5");
             s.Edit("radius+");
-            Check(s.Radius == 51 && Joins(s), "Turn and radius edits retain both lanes");
+            Check(s.Radius == 51 && Joins(s) && !s.AutoGrade && Near(s.Grade, 2.5),
+                "Turn and radius edits retain both lanes and the manual loop grade");
+            s.StepBack();
+            s.Pick(destination);
+            Check(s.AutoGrade && s.Radius == 51 && Near(s.Path.Crossing.LowerGrade, 0),
+                "Re-picking a loop destination restores the automatic crossing grade");
+            s.Edit("set-grade:2.5");
+            s.Edit("gradeAuto");
+            Check(s.AutoGrade && !s.AutoRadius && s.Radius == 51 && Near(s.Path.Crossing.LowerGrade, 0),
+                "Loop Auto clears just the grade and keeps the chosen radius");
             Check(s.StepBack() && s.StepBack() && !s.StepBack() && s.A == null && s.B == null &&
                 s.Loop && s.Radius == 51 && s.MinimumRadius == 0, "Back clears one pick at a time before closing");
             s.Edit("reset");
-            Check(!s.Loop && !s.Straight && s.Radius == 51, "Reset restores the G2 tool");
+            Check(!s.Loop && !s.Straight && !s.Over && s.Radius == 51, "Reset clears the explicit Over choice");
             s.Pick(a);
             s.Pick(opposite);
             Check(!s.Loop && Joins(s) && s.Path.Crossing == null, "Default to a simple opposing bend");
@@ -835,8 +1143,16 @@ namespace Noodle.AdapterTests
             arms.Edit("centreAuto");
             Twin();
             Check(!arms.CentreMoved && !arms.Path.Crossing.BendEdited(true), "Recenter both bends");
+            arms.MoveCentre(centerB.X - 8, centerB.Y, false);
+            Twin();
+            Check(arms.CanResetValues, "Dragging a loop approach enables reset");
+            arms.ResetValues();
+            Twin();
+            Check(!arms.CanResetValues && arms.Loop && arms.A == a && arms.B == opposite &&
+                Near(arms.Path.Crossing.BendRadius(false), br), "Loop reset restores the automatic approach and keeps picks");
             var limited = new ConnectSession(fitAtContacts: true) { AutoGradeLimit = 4.5 };
             limited.Edit("loop");
+            limited.Edit("over");
             limited.Pick(a);
             limited.Pick(opposite);
             limited.Edit("set-clearance:8.75");
@@ -872,6 +1188,7 @@ namespace Noodle.AdapterTests
             angled.Pick(opposite);
             angled.SetAnarchy(true);
             angled.Edit("loop");
+            angled.Edit("over");
             void FitAngled() => angled.FitLoop(new LanePose(3590, 2809.99951171875, 460.132, 1, 0),
                 new LanePose(3610, 2741.999267578125, 460.132, 1, 0), 90, 90, halfWidth: 6,
                 accept: c => NativeFit.TryFit(c, out _, 7.5) || NativeFit.TryFit(c, out _, 3));

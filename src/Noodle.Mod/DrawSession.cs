@@ -18,38 +18,60 @@ namespace Noodle.Mod
         internal readonly double Offset;
         internal double Elevation => At.y + Offset;
         internal readonly float? Station;
+        private readonly int degree;
         internal bool Junction => Station.HasValue;
-        internal DrawPoint Raised(double value) => new DrawPoint(At, Road, AtEnd, value, Station, LostSnap);
+        internal DrawPoint Raised(double value) => new DrawPoint(At, Road, AtEnd, value, Station, LostSnap, degree);
         internal bool Attached => Road != null;
         internal bool Extension => Attached && !Junction;
         internal Entity Node => !Attached || Station > 0 && Station < 1 ? Entity.Null :
             AtEnd ? Road.Ends.m_End : Road.Ends.m_Start;
 
-        internal DrawPoint(float3 at, HighwaySection road = null, bool atEnd = false, double offset = 0, float? station = null, bool lostSnap = false)
+        internal DrawPoint(float3 at, HighwaySection road = null, bool atEnd = false, double offset = 0, float? station = null,
+            bool lostSnap = false, int degree = 0)
         {
             At = at;
             Road = road;
             AtEnd = atEnd;
             Offset = road == null ? offset : 0;
             Station = station;
+            this.degree = degree;
             LostSnap = lostSnap;
         }
 
         // Allow a small terrain sampling discrepancy, but leave deliberate
         // elevation steps, grazing touches and overlaps as independent roads.
-        internal static bool CrossesAtGrade(Bezier4x3 drawn, Bezier4x3 host, out float2 hit)
+        internal static bool CrossesAtGrade(Bezier4x3 drawn, Bezier4x3 host, out float2 hit) =>
+            CrossesAtGrade(drawn, host, out hit, out _);
+
+        internal static bool CrossesAtGrade(Bezier4x3 drawn, Bezier4x3 host, out float2 hit, out bool skipped)
         {
+            skipped = false;
             if (!MathUtils.Intersect(drawn.xz, host.xz, out hit, 8)) return false;
+            // Refine the coarse Bézier intersection on long curved sections
+            // before comparing the heights and requiring a common point.
+            for (int i = 0; i < 4; ++i)
+            {
+                float2 d = MathUtils.Position(host.xz, hit.y) - MathUtils.Position(drawn.xz, hit.x);
+                if (math.lengthsq(d) <= 1e-6f) break;
+                var u = MathUtils.Tangent(drawn.xz, hit.x);
+                var v = MathUtils.Tangent(host.xz, hit.y);
+                float det = u.x * v.y - u.y * v.x;
+                if (math.abs(det) < 1e-6f) break;
+                hit = math.saturate(hit + new float2(d.x * v.y - d.y * v.x, d.x * u.y - d.y * u.x) / det);
+            }
             var p = MathUtils.Position(drawn, hit.x);
             var q = MathUtils.Position(host, hit.y);
             if (math.abs(p.y - q.y) > .5f || math.distance(p.xz, q.xz) > .05f) return false;
             var a = math.normalizesafe(MathUtils.Tangent(drawn.xz, hit.x));
             var b = math.normalizesafe(MathUtils.Tangent(host.xz, hit.y));
-            return math.lengthsq(a) > .5f && math.lengthsq(b) > .5f && math.abs(math.dot(a, b)) <= .97f;
+            // Only a near-parallel contact is ambiguous. Let the native
+            // preview decide whether a real shallow intersection fits.
+            skipped = math.abs(a.x * b.y - a.y * b.x) < .01f;
+            return !skipped;
         }
 
         internal bool Current(EntityManager em) => !Attached || Road.Current(em) &&
-            (Node == Entity.Null || HighwaySection.Degree(em, Node) == (Junction ? 2 : 1) &&
+            (Node == Entity.Null || HighwaySection.Degree(em, Node) == (Junction ? Math.Max(2, degree) : 1) &&
                 em.GetComponentData<Game.Net.Node>(Node).m_Position.Equals(At));
 
         internal double ContactGrade(bool first)
@@ -103,7 +125,17 @@ namespace Noodle.Mod
 
         internal void Defaults(bool keepIntersections = false)
         {
-            Eased = Reverse = ByHeight = manualDirection = false;
+            Eased = false;
+            ResetValues(keepIntersections);
+        }
+
+        private bool NeedsReverse => !First.Allows(true, false) || !Last.Allows(false, false);
+        internal bool CanResetValues => !AutoGrade || Height != 0 || !Intersections || Reverse != NeedsReverse ||
+            points.Exists(p => p.Offset != 0);
+
+        internal void ResetValues(bool keepIntersections = false)
+        {
+            Reverse = ByHeight = manualDirection = false;
             AutoGrade = true;
             if (!keepIntersections) Intersections = true;
             Height = Rise = Grade = 0;
@@ -114,7 +146,7 @@ namespace Noodle.Mod
         private void Orient()
         {
             if (manualDirection) return;
-            if (!First.Allows(true, false) || !Last.Allows(false, false)) Reverse = true;
+            if (NeedsReverse) Reverse = true;
             else if (!First.Allows(true, true) || !Last.Allows(false, true)) Reverse = false;
         }
 
@@ -202,12 +234,12 @@ namespace Noodle.Mod
 
         internal void Edit(string command, Func<float3, float> terrainHeight = null)
         {
+            if (DesignValue.EditStep(command, "step", Step, out var step)) { Step = step; return; }
             if (DesignValue.Read(command, out var key, out double value))
             {
                 switch (key)
                 {
                     case "height" when AutoGrade || !First.Attached: Elevate(value); break;
-                    case "step" when value == 10 || value == 5 || value == 2.5 || value == 1.25: Step = value; break;
                     case "grade": Grade = value; AutoGrade = ByHeight = false; break;
                     case "rise": Rise = value; AutoGrade = false; ByHeight = true; break;
                 }

@@ -24,6 +24,7 @@ namespace Noodle.Mod
         private Entity[] nodes = new Entity[InitialCapacity * 2];
         internal Entity[] Roads = new Entity[InitialCapacity];
         internal int Count { get; private set; }
+        internal int PartIndex(int road) => parts[road].Part;
         internal string Problem { get; private set; }
         internal float3? Requested, Actual;
         internal int First(int part)
@@ -61,15 +62,29 @@ namespace Noodle.Mod
                 var course = plan.Courses[i];
                 var reference = course.m_Curve;
                 float first = 0, last = 1;
+                // The geometric match allows a few centimetres for native
+                // rounding. A horizontal move must also keep the height
+                // profile, including the two internal control points.
+                if (plan.Move != null && math.any(math.abs(curve.y.abcd - reference.y.abcd) >= .001f) &&
+                    CourseSlice.Match(reference, curve, out var interval, out _) && interval.x == 0 && interval.y == 1)
+                {
+                    float difference = math.cmax(math.abs(curve.y.abcd - reference.y.abcd));
+                    Problem = $"The preview would change the height profile on section {i + 1} by up to {difference:F3} m.";
+                    continue;
+                }
                 if (!JoinPoint.Same(curve, reference))
                 {
                     if (original != Entity.Null && plan.Heights != null)
-                        Problem = "The slope would move off the selected road or track. Choose a different end.";
+                        Problem = plan.Design.Mode == WorkMode.Move ?
+                            "The game shifted this section away from the drag. Try moving a shorter stretch." :
+                            "The preview shifted off the selected route. Try a shorter stretch.";
                     if (original != Entity.Null || !CourseSlice.Match(reference, curve, out var span, out var exact))
                         continue;
                     if (!JoinPoint.Same(curve, exact))
                     {
-                        Problem = "The road would change height here. Adjust the slope or crossing height.";
+                        Problem = plan.Design?.Mode == WorkMode.Move ?
+                            "The game snapped this section to a different height. Try a shorter drag." :
+                            "The preview changed height. Check the elevation at the crossing.";
                         continue;
                     }
                     first = span.x;
@@ -89,9 +104,14 @@ namespace Noodle.Mod
                     Problem = "The game would connect to red instead of blue. Move the end away from that junction.";
                     return false;
                 }
-                if (plan.Heights?.Matches(em, road, ends, original, course) == false)
+                if (!plan.StructureMatches(em, i, road))
                 {
-                    Problem = "The game changed the height here. Try spreading the slope over more sections.";
+                    Problem = $"The game would change the structure or side upgrades on section {i + 1}.";
+                    return false;
+                }
+                if (plan.Heights?.Check(em, road, ends, i, first, last) is string problem)
+                {
+                    Problem = problem;
                     return false;
                 }
                 int pos = Count++;

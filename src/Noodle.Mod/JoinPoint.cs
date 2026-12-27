@@ -24,6 +24,10 @@ namespace Noodle.Mod
         internal Bezier4x3 Centre;
         internal LanePose Pose;
         internal Entity Junction, Entering, Leaving;
+        internal bool AtJunction => Source.AtJunction;
+        internal bool CanFlip;
+        private bool freeHeading;
+        internal readonly Dictionary<Entity, Entity> Arms = new Dictionary<Entity, Entity>();
         internal bool Interior => Node == Entity.Null;
         internal bool Existing => Source.Transition != null;
         internal bool SharedTaper => Source.Transition?.SharedTaper == true;
@@ -53,23 +57,32 @@ namespace Noodle.Mod
         private Bezier4x3 trimmed;
         private float3 openNode;
         private float nodeClearance, nodeInset, mergeMargin;
-        internal double LevelRun => Existing || Interior ? 2 * nodeClearance : 0;
+        private List<(Bezier4x3 axis, float clearance)> switchArms;
+        internal bool TrackSwitch => switchArms != null;
+        internal double LevelRun => Existing || Interior || TrackSwitch ? 2 * nodeClearance : 0;
 
         // Measure after any slide, in the connector's direction of travel.
         // At a fork, project the through-road grade onto the branch.
         internal double ContactGrade()
         {
+            if (AtJunction || Interior && (Source.Path || Source.Rail)) return 0;
             var t = MathUtils.Tangent(Centre, T);
             double run = math.length(t.xz);
             return run > .0001 ? (Source.Reversed ? -100 : 100) * t.y * Math.Cos(Turn) / run : 0;
         }
         internal Bezier4x3 Retained => Moved && !Interior ? trimmed : Centre;
         // A shared logical junction may have several off-centre road mouths.
-        internal float3 Position => Existing ? Source.Transition.Position : Interior ? MathUtils.Position(Centre, T) : openNode;
+        internal float3 Position => AtJunction ? Source.JunctionPosition :
+            Existing ? Source.Transition.Position : Interior ? MathUtils.Position(Centre, T) : openNode;
 
-        internal static string Read(EntityManager em, HighwayLanes source, int lane, bool outgoing,
-            HighwayCatalog.Entry road, LanePose other, bool loop, double angleDegrees, out JoinPoint point)
+        internal static string Read(EntityManager em, ConnectSession session, bool outgoing,
+            HighwayCatalog.Entry road, out JoinPoint point)
         {
+            var source = outgoing ? session.A : session.B;
+            int lane = outgoing ? session.LaneA : session.LaneB;
+            var other = outgoing ? session.B.Pose(session.LaneB) : session.A.Pose(session.LaneA);
+            bool loop = session.Loop;
+            double angleDegrees = outgoing ? session.AngleA : session.AngleB;
             var edge = source.Edge;
             var free = source.Attachment(em, outgoing);
             var selected = source.Pose(lane);
@@ -94,6 +107,36 @@ namespace Noodle.Mod
             float endRadius = math.max(4f, road.Width * .5f);
             point.nodeClearance = width * .5f + endRadius + .1f;
             point.nodeInset = endRadius * .5f;
+            if (source.Rail && (point.Interior || point.AtJunction))
+            {
+                // At an existing node the selected edge can run away from
+                // the branch. The new track must clear the other arm too.
+                point.switchArms = new List<(Bezier4x3, float)> { (axis, point.nodeClearance) };
+                if (point.AtJunction)
+                    foreach (var adjacent in em.GetBuffer<ConnectedEdge>(point.Node, true))
+                    {
+                        if (adjacent.m_Edge == edge) continue;
+                        var arm = HighwaySection.ReadHeight(em, adjacent.m_Edge);
+                        if (arm == null || arm.Track != source.Track) continue;
+                        float clearance = arm.Width * .5f + endRadius + .1f;
+                        point.switchArms.Add((arm.Axis, clearance));
+                        point.nodeClearance = math.max(point.nodeClearance, clearance);
+                    }
+            }
+            bool shared = !loop && road.Back > 0 && (outgoing ? session.CanReverseA : session.CanReverseB);
+            if (point.AtJunction || (source.Path || source.Rail) && point.Interior || shared)
+            {
+                point.CanFlip = shared && !session.Straight;
+                point.T = source.Station;
+                if (point.Interior && road.Road)
+                    MathUtils.Distance(axis.xz, new float2((float)selected.X, -(float)selected.Y), out point.T);
+                // Both physical contacts must be known before aiming. The
+                // selected lanes can be several metres off the cut axes.
+                point.freeHeading = true;
+                pos = point.Position;
+                point.Pose = new LanePose(pos.x, -pos.z, pos.y, selected.Tx, selected.Ty);
+                return null;
+            }
             if (point.Existing)
             {
                 var change = source.Transition;
@@ -167,6 +210,17 @@ namespace Noodle.Mod
             return null;
         }
 
+        internal void AimBranch(ConnectSession session, LanePose other)
+        {
+            if (!freeHeading) return;
+            var selected = Pose;
+            Pose = session.BranchHeading(Outgoing, selected, other, !session.Loop && !session.Straight,
+                CanFlip || session.Straight, nodeClearance, nodeInset);
+            if (AtJunction || Source.Rail || Source.Path) return;
+            Turn = Math.Atan2(selected.Tx * Pose.Ty - selected.Ty * Pose.Tx, selected.Tx * Pose.Tx + selected.Ty * Pose.Ty);
+            RightSide = (Turn > 0) == Outgoing;
+        }
+
         internal LanePose Move(double shift)
         {
             if (shift < 0 || shift > Room + .00001) throw new InvalidOperationException("Beyond straight runway.");
@@ -237,7 +291,7 @@ namespace Noodle.Mod
             // The game's cut extends back from a new node. A centre just
             // outside the through road can still leave a folded shoulder.
             // Reserve half the node radius along the approach tangent.
-            if (!inset || !Interior && !SharedTaper) return true;
+            if (!TrackSwitch && (!inset || !Interior && !SharedTaper)) return true;
             float along = Outgoing ? -nodeInset : nodeInset;
             return AllowsNode(position + along * new float3((float)p.Tx, 0, -(float)p.Ty), false, mergeMargin);
         }
@@ -247,6 +301,13 @@ namespace Noodle.Mod
         // Change only the cubic partition. Keep every attachment and grade.
         internal bool AllowsNode(float3 position, bool clearOpenEnds, float margin = 0)
         {
+            if (TrackSwitch)
+            {
+                foreach (var arm in switchArms)
+                    if (MathUtils.Distance(arm.axis.xz, position.xz, out float at) < arm.clearance &&
+                        ElevationProfile.Low(math.abs(position.y - MathUtils.Position(arm.axis, at).y))) return false;
+                return true;
+            }
             if (Existing)
             {
                 bool Clear(Bezier4x3 c) => MathUtils.Distance(c.xz, position.xz, out float t) >= nodeClearance ||
@@ -268,6 +329,7 @@ namespace Noodle.Mod
         internal string AlignLanes(EntityManager em, HighwayCatalog catalog, int delta, int choice,
             HighwayCatalog.Entry connector, bool align)
         {
+            if (AtJunction || Source.Path || Source.Rail) return null;
             string id = Outgoing ? "A" : "B";
             if (Existing && align)
             {
@@ -394,6 +456,7 @@ namespace Noodle.Mod
         internal void BeginCheck()
         {
             Junction = Entering = Leaving = Entity.Null;
+            Arms.Clear();
             Guides.Clear();
             removed = false;
         }
@@ -436,7 +499,7 @@ namespace Noodle.Mod
             // ConfirmCut requires all three edges at this exact node and
             // PreviewLinks verifies the actual through and connector lanes.
             if (!math.all(math.isfinite(centre))) return false;
-            if (!Existing && !Interior && math.distance(centre, Position) > .025f)
+            if (!AtJunction && !Existing && !Interior && math.distance(centre, Position) > .025f)
             {
                 // The two physical ends straddle the logical node on an
                 // outer-lane loop. Accept recentering only on the short
@@ -491,6 +554,11 @@ namespace Noodle.Mod
 
         internal bool MatchParent(EntityManager em, Entity road, Temp temp)
         {
+            if (AtJunction && em.HasComponent<Edge>(temp.m_Original))
+            {
+                var old = em.GetComponentData<Edge>(temp.m_Original);
+                if (old.m_Start == Node || old.m_End == Node) Arms[temp.m_Original] = road;
+            }
             if (Existing)
             {
                 var change = Source.Transition;

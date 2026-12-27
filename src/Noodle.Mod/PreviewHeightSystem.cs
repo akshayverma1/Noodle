@@ -4,7 +4,6 @@ using Game;
 using Game.Common;
 using Game.Net;
 using Game.Prefabs;
-using Game.Simulation;
 using Game.Tools;
 using Unity.Collections;
 using Unity.Entities;
@@ -12,90 +11,50 @@ using Unity.Mathematics;
 
 namespace Noodle.Mod
 {
-    // Relocate keeps the original entities and upgrades. It also inherits
-    // their old heights, even when the supplied curve has a new vertical
-    // profile. Track only the changed portions of the selected run.
+    // World Y and the game's structural Elevation are independent. A road
+    // at ground level keeps flattening the terrain at its new world height.
     internal sealed class HeightEdits
     {
         internal readonly Dictionary<Entity, CoursePos> Nodes = new Dictionary<Entity, CoursePos>();
-        internal readonly Dictionary<Entity, float2> Edges = new Dictionary<Entity, float2>();
-        private readonly HashSet<Entity> openSpans = new HashSet<Entity>();
+        private readonly Dictionary<Entity, int> edges = new Dictionary<Entity, int>();
+        private readonly RoadPlan plan;
 
-        internal static HeightEdits For(EntityManager em, TerrainSystem terrain, RoadPlan plan)
+        private HeightEdits(RoadPlan plan) => this.plan = plan;
+
+        internal static HeightEdits For(EntityManager em, RoadPlan plan)
         {
-            var mode = plan.Design?.Mode;
-            if (plan.Originals == null || mode != WorkMode.Slope && mode != WorkMode.Smooth && mode != WorkMode.Move)
-                return null;
-            var result = new HeightEdits();
-            var data = terrain.GetHeightData(true);
+            var result = new HeightEdits(plan);
             var selected = new HashSet<Entity>(plan.Originals);
-            void Collect(CoursePos contact, float previous)
+            if (plan.Move?.Removed > 0)
+                for (int i = 0; i < plan.Move.Removed; ++i)
+                    selected.Add(plan.Move.Run.Sections[plan.Move.Cut + i].Id);
+
+            void Collect(CoursePos contact)
             {
-                Entity id = contact.m_Entity;
-                if (math.abs(contact.m_Position.y - previous) < .0001f || result.Nodes.ContainsKey(id) ||
-                    HighwaySection.Degree(em, id) < 1) return;
+                var id = contact.m_Entity;
+                if (id == Entity.Null || result.Nodes.ContainsKey(id) || HighwaySection.Degree(em, id) < 1) return;
                 var adjacent = em.GetBuffer<ConnectedEdge>(id, true);
-                if (adjacent.Length > 2 && mode != WorkMode.Slope) return;
                 for (int j = 0; j < adjacent.Length; ++j)
                     if (!selected.Contains(adjacent[j].m_Edge)) return;
+                contact.m_Elevation = ElevationProfile.Stored(em, id);
                 result.Nodes.Add(id, contact);
             }
             for (int i = 0; i < plan.Courses.Length; ++i)
             {
                 var id = plan.OriginalAt(i);
-                if (!em.HasComponent<Curve>(id)) continue;
-                var old = em.GetComponentData<Curve>(id).m_Bezier;
-                var course = plan.Courses[i];
-                if (math.all(math.abs(old.y.abcd - course.m_Curve.y.abcd) < .0001f)) continue;
-                Collect(course.m_StartPosition, old.a.y);
-                Collect(course.m_EndPosition, old.d.y);
-                // CompositionSelect uses all three samples, especially
-                // the middle of a buried segment when choosing a tunnel.
-                var mid = MathUtils.Position(course.m_Curve, .5f);
-                float offset = mid.y - TerrainUtils.SampleHeight(ref data, mid);
-                float limit = em.GetComponentData<NetGeometryData>(plan.TypeAt(i)).m_ElevationLimit;
-                result.Edges.Add(id, math.abs(offset) >= limit ? offset : 0f);
+                if (id != Entity.Null) result.edges.Add(id, i);
+                Collect(plan.Courses[i].m_StartPosition);
+                Collect(plan.Courses[i].m_EndPosition);
             }
-            return result.Edges.Count == 0 ? null : result;
+            return result;
         }
 
-        // A long existing bridge may have a node directly above a road
-        // or track. Request the elevated *edges* on both sides of it,
-        // leaving out the intermediate support. This only affects the
-        // native choice of subobjects. Never move a node in plan, remove
-        // an object by hand or alter the geometry of the lower network.
-        internal void ClearSpan(EntityManager em, Entity prefab, NetCourse course, Entity lower, Bezier4x3 under)
-        {
-            if (Nodes.Count == 0 || !em.HasComponent<PrefabRef>(lower)) return;
-            var type = em.GetComponentData<PrefabRef>(lower).m_Prefab;
-            if (!em.HasComponent<NetGeometryData>(type)) return;
-            var geometry = em.GetComponentData<NetGeometryData>(prefab);
-            float limit = 2 * geometry.m_ElevationLimit;
-            if (limit <= 0 || (geometry.m_Flags & Game.Net.GeometryFlags.MiddlePillars) != 0) return;
-            float room = .5f * (em.GetComponentData<NetGeometryData>(type).m_DefaultWidth + geometry.m_ElevatedWidth);
-            void Check(Entity node)
-            {
-                if (!Nodes.TryGetValue(node, out var contact) || !math.all(contact.m_Elevation >= limit)) return;
-                var p = contact.m_Position;
-                if (MathUtils.Distance(under.xz, p.xz, out float t) >= room ||
-                    p.y - MathUtils.Position(under, t).y < geometry.m_ElevationLimit) return;
-                var links = em.GetBuffer<ConnectedEdge>(node, true);
-                if (links.Length != 2) return;
-                bool Elevated(Entity e) => Edges.TryGetValue(e, out var mid) && math.all(mid >= limit);
-                if (!Elevated(links[0].m_Edge) || !Elevated(links[1].m_Edge)) return;
-                openSpans.Add(links[0].m_Edge);
-                openSpans.Add(links[1].m_Edge);
-                contact.m_Elevation = default;
-                Nodes[node] = contact;
-            }
-            Check(course.m_StartPosition.m_Entity);
-            Check(course.m_EndPosition.m_Entity);
-        }
-
-        private static void Offset(EntityManager em, Entity entity, float2 height)
+        private static void Offset(EntityManager em, Entity entity, float2 height, Entity source)
         {
             bool exists = em.HasComponent<Elevation>(entity);
-            if (math.all(height == 0))
+            // GenerateEdges also checks whether the component exists when
+            // deciding to resample terrain. Preserve an explicit zero.
+            if (math.all(height == 0) && (source == Entity.Null || !em.HasComponent<Elevation>(source)))
             {
                 if (exists) em.RemoveComponent<Elevation>(entity);
             }
@@ -104,8 +63,9 @@ namespace Noodle.Mod
                 em.SetComponentData(entity, new Elevation(height));
         }
 
+        private const TempFlags Removed = TempFlags.Delete | TempFlags.Replace | TempFlags.Combine | TempFlags.Cancel;
         private static bool Editing(Temp temp) => temp.m_Original != Entity.Null &&
-            (temp.m_Flags & (TempFlags.Delete | TempFlags.Replace | TempFlags.Upgrade | TempFlags.Cancel)) == 0;
+            (temp.m_Flags & (Removed | TempFlags.Upgrade)) == 0;
 
         internal void PreviewNodes(EntityManager em, EntityQuery candidates)
         {
@@ -119,9 +79,14 @@ namespace Noodle.Mod
                 var temp = em.GetComponentData<Temp>(entity);
                 if (!Editing(temp) || !Nodes.TryGetValue(temp.m_Original, out var contact)) continue;
                 var node = em.GetComponentData<Node>(entity);
-                node.m_Position.y = contact.m_Position.y;
+                // GenerateNodes initially copies the old position for an
+                // existing node. Strict networks use its entire position
+                // during GenerateEdges. Only edit the preview copy when
+                // every approach is accounted for, never an outside arm.
+                if (plan.Move != null || plan.Design?.Mode == WorkMode.Smooth) node.m_Position = contact.m_Position;
+                else node.m_Position.y = contact.m_Position.y;
                 em.SetComponentData(entity, node);
-                Offset(em, entity, contact.m_Elevation);
+                Offset(em, entity, contact.m_Elevation, temp.m_Original);
 #if NOODLE_SMOKE
                 ++changed;
 #endif
@@ -131,48 +96,117 @@ namespace Noodle.Mod
 #endif
         }
 
+        // Some prefabs sample terrain again during GenerateEdges. Restore Y
+        // before lane generation only for a complete matching horizontal
+        // curve on the intended nodes. Leave all other geometry to validation.
         internal void PreviewEdges(EntityManager em, EntityQuery candidates)
         {
             using (var copies = candidates.ToEntityArray(Allocator.Temp))
             foreach (var entity in copies)
             {
                 var temp = em.GetComponentData<Temp>(entity);
-                if (Editing(temp) && Edges.TryGetValue(temp.m_Original, out var height))
-                    Offset(em, entity, height);
+                int index;
+                if (temp.m_Original == Entity.Null && (temp.m_Flags & Removed) == 0 && plan.Move?.Added > 0)
+                {
+                    index = plan.Move.Cut;
+                    while (index < plan.Move.Cut + plan.Move.Added && !MatchesAxis(em, entity, index)) ++index;
+                    if (index == plan.Move.Cut + plan.Move.Added) continue;
+                }
+                else if (!Editing(temp) || !edges.TryGetValue(temp.m_Original, out index) ||
+                    !MatchesAxis(em, entity, index)) continue;
+                var source = temp.m_Original != Entity.Null ? temp.m_Original : plan.SplitSource(index);
+                Offset(em, entity, plan.Courses[index].m_Elevation, source);
+                var curve = em.GetComponentData<Curve>(entity);
+                var wanted = plan.Courses[index].m_Curve;
+                if (math.all(curve.m_Bezier.y.abcd == wanted.y.abcd)) continue;
+                curve.m_Bezier.a.y = wanted.a.y;
+                curve.m_Bezier.b.y = wanted.b.y;
+                curve.m_Bezier.c.y = wanted.c.y;
+                curve.m_Bezier.d.y = wanted.d.y;
+                curve.m_Length = MathUtils.Length(curve.m_Bezier);
+                em.SetComponentData(entity, curve);
             }
         }
 
-        internal bool Matches(EntityManager em, Entity road, Edge ends, Entity original, NetCourse course)
+        private bool MatchesAxis(EntityManager em, Entity entity, int i)
         {
-            if (openSpans.Contains(original) && !PreviewGeometry.OpenBridge(em, road)) return false;
-            bool SameOffset(Entity entity, float2 expected)
-            {
-                float2 actual = em.HasComponent<Elevation>(entity) ?
-                    em.GetComponentData<Elevation>(entity).m_Elevation : default;
-                return math.all(math.abs(actual - expected) < .001f);
-            }
-            bool SameNode(Entity entity, Entity id) => !Nodes.TryGetValue(id, out var at) ||
-                em.HasComponent<Temp>(entity) && Editing(em.GetComponentData<Temp>(entity)) &&
-                math.abs(em.GetComponentData<Node>(entity).m_Position.y - at.m_Position.y) < .001f &&
-                SameOffset(entity, at.m_Elevation);
-            return (!Edges.TryGetValue(original, out var height) || SameOffset(road, height)) &&
-                SameNode(ends.m_Start, course.m_StartPosition.m_Entity) &&
-                SameNode(ends.m_End, course.m_EndPosition.m_Entity);
+            if (!em.HasComponent<Curve>(entity) || !em.HasComponent<PrefabRef>(entity) ||
+                em.GetComponentData<PrefabRef>(entity).m_Prefab != plan.TypeAt(i)) return false;
+            var course = plan.Courses[i];
+            var ends = em.GetComponentData<Edge>(entity);
+            bool End(Entity node, CoursePos wanted) => JoinPoint.EndsAt(em, node, wanted.m_Entity) &&
+                em.HasComponent<Node>(node) && math.abs(em.GetComponentData<Node>(node).m_Position.y - wanted.m_Position.y) < .01f;
+            return End(ends.m_Start, course.m_StartPosition) && End(ends.m_End, course.m_EndPosition) &&
+                CourseSlice.Match(course.m_Curve, em.GetComponentData<Curve>(entity).m_Bezier, out var span, out _) &&
+                span.x == 0 && span.y == 1;
         }
 
-        // ApplyNet copies the node's position and the edge's Elevation,
-        // but omits node Elevation on an in-place edit. Sync that metadata
-        // only on nodes that the game has actually moved in this Apply.
-        internal void AfterApply(EntityManager em)
+        // NodeAlignSystem derives the junction centre from the physical
+        // mouths, which need not coincide at a lane change or switch. Only
+        // allow that adjustment for a fully accounted-for junction. The
+        // curves themselves still have to match, including every Move Y.
+        private bool AlignedCentre(Entity id, float3 expected, float3 actual)
         {
-            foreach (var pair in Nodes)
+            if (id == Entity.Null || !Nodes.ContainsKey(id)) return false;
+            int count = 0;
+            float sum = 0, radius = 0;
+            void Include(float3 mouth)
             {
-                var id = pair.Key;
-                if (!em.HasComponent<Updated>(id) || HighwaySection.Degree(em, id) < 1 ||
-                    math.abs(em.GetComponentData<Node>(id).m_Position.y - pair.Value.m_Position.y) > .001f) continue;
-                Offset(em, id, pair.Value.m_Elevation);
+                ++count;
+                sum += mouth.y - expected.y;
+                radius = math.max(radius, math.distance(mouth.xz, expected.xz));
             }
+            foreach (var c in plan.Courses)
+            {
+                if (c.m_StartPosition.m_Entity == id) Include(c.m_Curve.a);
+                if (c.m_EndPosition.m_Entity == id) Include(c.m_Curve.d);
+            }
+            return count > 1 && math.abs(actual.y - (expected.y + sum / count)) < .001f &&
+                (plan.Move == null || math.distance(actual.xz, expected.xz) < radius + .025f);
         }
+
+        internal string Check(EntityManager em, Entity road, Edge ends, int index, float first, float last)
+        {
+            var course = plan.Courses[index];
+            bool SameOffset(Entity entity, float2 expected) =>
+                math.all(math.abs(ElevationProfile.Stored(em, entity) - expected) < .001f);
+
+            string NodeProblem(Entity entity, CoursePos at)
+            {
+                var id = at.m_Entity;
+                if (id != Entity.Null)
+                {
+                    if (!Nodes.TryGetValue(id, out at))
+                    {
+                        // This is an attachment to an untouched section.
+                        if (plan.Move == null || !em.HasComponent<Node>(id)) return null;
+                        at.m_Position = em.GetComponentData<Node>(id).m_Position;
+                        at.m_Elevation = ElevationProfile.Stored(em, id);
+                    }
+                }
+                else if (plan.Move?.Added != 2) return null;
+                // The native graph can refer directly to the original node
+                // at an unchanged boundary. Validate its values exactly as
+                // for a regenerated copy, without requiring a Temp marker.
+                if (!em.HasComponent<Node>(entity) || em.HasComponent<Deleted>(entity) ||
+                    !JoinPoint.EndsAt(em, entity, id) ||
+                    em.HasComponent<Temp>(entity) && (em.GetComponentData<Temp>(entity).m_Flags & Removed) != 0)
+                    return $"A node on section {index + 1} would be replaced. Select the junction again.";
+                var pos = em.GetComponentData<Node>(entity).m_Position;
+                bool height = math.abs(pos.y - at.m_Position.y) < .001f;
+                bool location = plan.Move == null || math.distance(pos.xz, at.m_Position.xz) < .025f;
+                if ((!height || !location) && !AlignedCentre(id, at.m_Position, pos))
+                    return !height ? $"A node on section {index + 1} would be at {pos.y:F3} m instead of {at.m_Position.y:F3} m." :
+                        $"The junction on section {index + 1} would shift away from the drag.";
+                return SameOffset(entity, at.m_Elevation) ? null :
+                    $"The preview would change the elevation offsets at a node on section {index + 1}.";
+            }
+            if (!SameOffset(road, course.m_Elevation))
+                return $"The preview would change the left or right elevation offset on section {index + 1}.";
+            return (first <= .0001f ? NodeProblem(ends.m_Start, course.m_StartPosition) : null) ??
+                (last >= .9999f ? NodeProblem(ends.m_End, course.m_EndPosition) : null);
+        }
+
     }
 
     // Runs between the native node and edge generators. The latter uses
@@ -193,9 +227,6 @@ namespace Noodle.Mod
 
         protected override void OnUpdate()
         {
-            var applied = tool.AppliedHeights;
-            tool.AppliedHeights = null;
-            applied?.AfterApply(EntityManager);
             tool.Submitted?.Heights?.PreviewNodes(EntityManager, candidates);
         }
     }

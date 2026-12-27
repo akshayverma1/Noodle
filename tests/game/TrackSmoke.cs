@@ -100,8 +100,9 @@ namespace Noodle.Mod
                         throw new Exception(title + " pick " + why);
                     if (type.Back == 0 && HighwayLanes.TryPick(em, edge, a, out _, out _, false, left))
                         throw new Exception(title + " accepted the wrong end");
-                    if (HighwayLanes.TryPick(em, edge, a - new float3(50, 0, 0), out _, out _, true, left))
-                        throw new Exception(title + " accepted a mid-track pick");
+                    if (!HighwayLanes.TryPick(em, edge, a - new float3(50, 0, 0), out var branch, out _, true, left) ||
+                        !branch.Along || branch.Track != type.Track || branch.Opposite != type.Back)
+                        throw new Exception(title + " missed a mid-track pick or changed its directions");
                     tool.Session.Pick(from);
                     int next = trackTypes.FindIndex(t => t.Track != type.Track);
                     var other = P(next, -500);

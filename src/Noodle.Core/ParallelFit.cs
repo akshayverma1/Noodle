@@ -41,18 +41,29 @@ namespace Noodle.Core
         }
 
         public static Problem TryFit(IReadOnlyList<LanePose[]> survey, double distance, double halfWidth,
+            out Span[] spans) => FitSurvey(survey, distance, _ => halfWidth, out spans);
+
+        public static Problem TryFit(IReadOnlyList<LanePose[]> survey, double distance, IReadOnlyList<double> halfWidths,
+            out Span[] spans)
+        {
+            spans = null;
+            if (halfWidths == null || halfWidths.Count != survey?.Count) return Problem.Fit;
+            return FitSurvey(survey, distance, i => halfWidths[i], out spans);
+        }
+
+        private static Problem FitSurvey(IReadOnlyList<LanePose[]> survey, double distance, System.Func<int, double> width,
             out Span[] spans)
         {
             spans = null;
             if (survey == null || survey.Count == 0 || survey.Count > NativeFit.MaxSegments ||
-                !LanePose.Finite(distance) || !(halfWidth >= 0)) return Problem.Fit;
+                !LanePose.Finite(distance)) return Problem.Fit;
             var curves = new NativeSegment[survey.Count];
             var from = new double[survey.Count];
             var to = new double[survey.Count];
             var turns = new double[survey.Count];
             for (int i = 0; i < survey.Count; ++i)
             {
-                if (survey[i]?.Length != 4) return Problem.Fit;
+                if (survey[i]?.Length != 4 || !LanePose.Finite(width(i)) || width(i) < 0) return Problem.Fit;
                 curves[i] = new NativeSegment(survey[i]);
                 to[i] = 1;
                 if (i == 0) continue;
@@ -75,18 +86,22 @@ namespace Noodle.Core
             var result = new List<Span>(survey.Count);
             for (int i = 0; i < curves.Length; ++i)
             {
+                double halfWidth = width(i);
+                double previous = i > 0 ? width(i - 1) : halfWidth;
                 var start = new Sample(curves[i], from[i], distance);
                 var end = new Sample(curves[i], to[i], distance);
                 if (!start.Valid(halfWidth) || !end.Valid(halfWidth) || to[i] <= from[i]) return Problem.Fold;
                 int first = result.Count;
-                bool rounded = turns[i] != 0 && Abs(turns[i] * distance) >= Max(NativeFit.MinimumSpan, 2 * halfWidth);
+                // Space the two cuts using the widths at this junction.
+                // The arc itself continues the preceding section.
+                bool rounded = turns[i] != 0 && Abs(turns[i] * distance) >= Max(NativeFit.MinimumSpan, previous + halfWidth);
                 if (rounded)
                 {
                     // A circular outside join stays exactly one offset from
                     // the corner, even on a switchback. It needs no extension
                     // of the original roads or new nodes on the original.
                     var prior = new Sample(curves[i - 1], 1, distance);
-                    if (!Round(result, i - 1, prior, start, turns[i], distance, halfWidth)) return Problem.Fold;
+                    if (!Round(result, i - 1, prior, start, turns[i], distance, previous)) return Problem.Fold;
                 }
                 var error = Fit(curves[i], i, from[i], to[i], start, end, distance, halfWidth, result);
                 if (error != Problem.None) return error;

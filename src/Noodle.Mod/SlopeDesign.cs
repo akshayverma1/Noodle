@@ -2,9 +2,6 @@ using System;
 using System.Collections.Generic;
 using Colossal.Mathematics;
 using Game.Net;
-using Game.Prefabs;
-using Game.Simulation;
-using Game.Tools;
 using Noodle.Core;
 using Unity.Entities;
 using Unity.Mathematics;
@@ -186,7 +183,7 @@ namespace Noodle.Mod
             return false;
         }
 
-        private string PrepareSlope(EntityManager em, TerrainSystem terrain, out RoadPlan plan)
+        private string PrepareSlope(EntityManager em, out RoadPlan plan)
         {
             plan = null;
             Slope = null;
@@ -247,6 +244,8 @@ namespace Noodle.Mod
                     float2 a = math.normalizesafe(incoming.d.xz - incoming.c.xz);
                     float2 b = math.normalizesafe(outgoing.b.xz - outgoing.a.xz);
                     if (Chain.Degrees[i] != 2 || Chain.Sections[i - 1].Type != Chain.Sections[i].Type ||
+                        !ElevationProfile.SameStructure(em, Chain.Sections[i - 1].Id, Chain.Sections[i].Id,
+                            Chain.Reverse[i - 1] != Chain.Reverse[i]) ||
                         math.dot(a, b) < .9999f || math.distance(incoming.d.xz, outgoing.a.xz) > .01f)
                         pins.Add(i);
                 }
@@ -254,11 +253,8 @@ namespace Noodle.Mod
                 if (distances == null)
                     return "There’s no free node here for the level section. Move it along the route or choose Keep.";
             }
-            var courses = new List<NetCourse>(n);
-            var originals = new List<Entity>(n);
-            var types = new List<Entity>(n);
+            var fitted = new Bezier4x3[n];
             var curves = new LanePose[n][];
-            var data = terrain.GetHeightData(true);
             var positions = new Dictionary<Entity, float3>();
             for (int i = 0; i <= n; ++i)
             {
@@ -268,25 +264,8 @@ namespace Noodle.Mod
                 positions.Add(id, pos);
             }
 
-            // Curves can be offset from a node on either side of a median.
-            // Relocate each original with its own prefab and node centres.
-            float3 Position(Entity node) => positions.TryGetValue(node, out var pos)
-                ? pos : em.GetComponentData<Node>(node).m_Position;
-            void Add(HighwaySection road, Bezier4x3 c)
-            {
-                var course = RoadPlan.Course(c, road.Ends.m_Start, road.Ends.m_End, 0, 1);
-                course.m_StartPosition.m_Position = Position(road.Ends.m_Start);
-                course.m_EndPosition.m_Position = Position(road.Ends.m_End);
-                float limit = em.GetComponentData<NetGeometryData>(road.Type).m_ElevationLimit;
-                ElevationProfile.SetOffsets(ref data, ref course, limit);
-                courses.Add(course);
-                types.Add(road.Type);
-                originals.Add(road.Id);
-            }
-
             for (int i = 0; i < n; ++i)
             {
-                var old = Chain.Sections[i];
                 var c = Chain.Axis(i);
                 if (SlideNodes && !StationCurve.TryFit(Chain, Stations, distances[i], distances[i+1], out c))
                     return "Moving these nodes would change the bend. Shorten the level run or keep the nodes in place.";
@@ -297,41 +276,13 @@ namespace Noodle.Mod
                 if (distances[i] != Stations[i]) positions[Chain.NodeAt(i)] = c.a;
                 if (distances[i + 1] != Stations[i + 1]) positions[Chain.NodeAt(i + 1)] = c.d;
                 curves[i] = Points(c);
-                Add(old, Chain.Reverse[i] ? MathUtils.Invert(c) : c);
+                fitted[i] = c;
             }
             if (!ConnectPath.TrySurveyConnected(curves, out Path))
                 return "The grade profile couldn’t be measured along this route.";
 
-            // Network Tools' connected-edge adjustment (RoadShapeToolSystem.Jobs.cs,
-            // Luca Rager, MIT). Translate a branch endpoint and its handle together.
-            // Include the branch once even when both ends touch this route.
-            var seen = new HashSet<Entity>(originals);
-            float Change(Entity node) => positions.TryGetValue(node, out var pos)
-                ? pos.y - em.GetComponentData<Node>(node).m_Position.y : 0;
-            for (int i = 1; i < n; ++i)
-            {
-                var node = Chain.NodeAt(i);
-                if (Chain.Degrees[i] <= 2 || math.abs(Change(node)) < .0001f) continue;
-                var connected = em.GetBuffer<ConnectedEdge>(node, true);
-                for (int j = 0; j < connected.Length; ++j)
-                {
-                    var id = connected[j].m_Edge;
-                    if (!seen.Add(id)) continue;
-                    var arm = HighwaySection.ReadHeight(em, id);
-                    if (arm == null) return "A connection at this junction can’t move with the slope.";
-                    var c = arm.Axis;
-                    float da = Change(arm.Ends.m_Start), db = Change(arm.Ends.m_End);
-                    c.a.y += da;
-                    c.b.y += da;
-                    c.c.y += db;
-                    c.d.y += db;
-                    Add(arm, c);
-                    (Chain.Branches ??= new List<HighwaySection>()).Add(arm);
-                }
-            }
-            plan = new RoadPlan(types[0], courses.ToArray(), types: types.ToArray(), originals: originals.ToArray()) { Design = this };
-            plan.Heights = HeightEdits.For(em, terrain, plan);
-            if (plan.Heights != null) ElevationProfile.SpaceSupports(em, terrain, plan);
+            plan = Relocate(em, positions, fitted);
+            if (plan == null) return "A connection at this junction can’t move with the slope.";
             return "Checking slope…";
         }
     }

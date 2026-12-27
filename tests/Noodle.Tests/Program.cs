@@ -43,6 +43,8 @@ namespace Noodle.Tests
             CheckRampFits();
             CheckNativeFitRules();
             CheckForks();
+            CheckRampAngles();
+            CheckDivideAngles();
             PlainsReplay.CheckAll();
             SlopeTests.Run();
             ConnectTurnTests.Run();
@@ -186,6 +188,102 @@ namespace Noodle.Tests
             Check(!ParallelFork.TryCreate(default, 1, 40, 40, 2, 1, out _), "Missing direction");
             Check(!ParallelFork.TryCreate(new LanePose(0, 0, 0, 1, 0), 4, 0, 20, 0, null, out _), "Zero taper");
             Console.WriteLine($"{count} parallel forks passed with preserved road edges, exact gaps, rise and no curved tail.");
+        }
+
+        private static void CheckRampAngles()
+        {
+            int count = 0;
+            var start = new LanePose(3692, 2468, 128, Math.Cos(.73), Math.Sin(.73));
+            foreach (int sign in new[] { -1, 1 })
+            foreach (bool clear in new[] { false, true })
+            foreach (double gap in new[] { 0d, 14, 25 })
+            foreach (double degrees in new[] { .5, 16.75, 45, 90 })
+            foreach (double run in new[] { 0d, 76, 240 })
+            foreach (double taper in new[] { 72d, 297 })
+            {
+                double turn = sign * degrees * Math.PI / 180;
+                var dir = ForkSolver.Offset(start, 0, turn);
+                double approach = clear ? 5 : 0;
+                Check(ParallelFork.TryCreate(start, gap * sign, taper, run, 2, null, out var fork,
+                    approach, clear, degrees * sign), "Rotated ramp failed to fit");
+                var head = fork.Segments[0].At(0);
+                var last = fork.Path.At(fork.Path.Length);
+                double mouth = gap == 0 ? 0 : sign * Math.Min(3 * gap / taper, Math.Tan(approach * Math.PI / 180));
+                Near("Ramp mouth angle", (head.Ty * start.Tx - head.Tx * start.Ty) /
+                    (head.Tx * start.Tx + head.Ty * start.Ty), mouth);
+                Near("Ramp end heading X", last.Tx, dir.Tx);
+                Near("Ramp end heading Y", last.Ty, dir.Ty);
+                Near("Ramp end curvature", last.Curvature, 0);
+                Near("Ramp rise", last.Z - start.Z, run * .015);
+                double radius = run + taper * ParallelFork.TurnFraction;
+                double lead = taper * (1 - ParallelFork.TurnFraction);
+                Near("Ramp end X", last.X, start.X + lead * start.Tx - sign * gap * start.Ty + radius * dir.Tx);
+                Near("Ramp end Y", last.Y, start.Y + lead * start.Ty + sign * gap * start.Tx + radius * dir.Ty);
+                for (int i = 1; i < fork.Segments.Count; i++)
+                {
+                    var a = fork.Segments[i - 1].At(1);
+                    var b = fork.Segments[i].At(0);
+                    Near("Ramp tangent continuity", a.Tx * b.Tx + a.Ty * b.Ty, 1);
+                    Near("Ramp curvature continuity", a.Curvature, b.Curvature);
+                }
+                foreach (var part in fork.Segments)
+                {
+                    if (part.D.Z == start.Z)
+                        Check(part.A.Z == start.Z && part.B.Z == start.Z && part.C.Z == start.Z, "Taper grade changed");
+                    else Near("Ramp straight run", part.At(.5).Curvature, 0);
+                }
+                ++count;
+            }
+            foreach (double bad in new[] { -91, 91, double.NaN })
+                Check(!ParallelFork.TryCreate(start, 5, 72, 12, 0, null, out _, 5, true, bad), "Invalid ramp angle");
+            Console.WriteLine($"PASS {count} rotated ramps with mirrored turns, level tapers, exact run headings and heights.");
+        }
+
+        private static void CheckDivideAngles()
+        {
+            var origin = new LanePose(3942, -2086, 71, Math.Cos(.61), Math.Sin(.61));
+            const double taper = 148, firstWidth = 16, secondWidth = 8;
+            int count = 0;
+            foreach (int side in new[] { -1, 1 })
+            foreach (bool clear in new[] { false, true })
+            foreach (double turn in new[] { -90d, -18.5, 0, 37.75, 90 })
+            foreach (double gap in new[] { 0d, 17 })
+            foreach (double shift in new[] { -8.5, 0, 11 })
+            foreach (double run in new[] { 0d, 82 })
+            {
+                var heading = ForkSolver.Offset(origin, 0, turn * Math.PI / 180);
+                double approach = clear ? 5 : 2;
+                LanePose Arm(double mouth, double centre)
+                {
+                    Check(ParallelFork.TryDivideArm(origin, mouth, centre, taper, run, -2, null, out var arm,
+                        approach, clear, turn), "Divide arm did not fit");
+                    var entry = ForkSolver.Offset(origin, mouth);
+                    var head = arm.Segments[0].At(0);
+                    Near("Fixed Divide start", head.DistanceTo(entry), 0);
+                    Near("Level Divide start", head.Z, origin.Z);
+                    var end = arm.Path.At(arm.Path.Length);
+                    double lead = taper * (1 - ParallelFork.TurnFraction);
+                    double length = taper * ParallelFork.TurnFraction + run;
+                    Near("Divide end X", end.X, origin.X + lead * origin.Tx + length * heading.Tx - centre * heading.Ty);
+                    Near("Divide end Y", end.Y, origin.Y + lead * origin.Ty + length * heading.Ty + centre * heading.Tx);
+                    Near("Divide end heading", end.Tx * heading.Tx + end.Ty * heading.Ty, 1);
+                    Near("Divide end height", end.Z, origin.Z - run * .015);
+                    if (turn == 0 && shift == 0)
+                    {
+                        Check(ParallelFork.TryCreate(entry, centre - mouth, taper, run, -2, null, out var old,
+                            approach, clear) && old.Segments.SequenceEqual(arm.Segments), "Default Divide cubics changed");
+                    }
+                    return end;
+                }
+                var a = Arm(5 * side, shift + side * (firstWidth + gap) * .5);
+                var b = Arm(-3 * side, shift - side * (secondWidth + gap) * .5);
+                Near("Signed Divide edge gap", side * ((a.Y - b.Y) * heading.Tx - (a.X - b.X) * heading.Ty) -
+                    (firstWidth + secondWidth) * .5, gap);
+                ++count;
+            }
+            Check(!ParallelFork.TryDivideArm(origin, 0, 40, 8, 30, 0, null, out _, 5, false, 90),
+                "A negative inner taper must not reverse the junction");
+            Console.WriteLine($"PASS {count} Divide layouts with fixed mouths, unequal widths and exact turned gaps.");
         }
 
         private static void CheckCrossings()

@@ -310,14 +310,115 @@ namespace Noodle.Mod
         private void QueueSlopeChecks(Action<bool> anarchy)
         {
             float3 P(float x, float z) => origin + new float3(x, 0, z);
-            HighwayPick Pick(float3 at, bool start)
+            HighwayPick Pick(float3 at, bool start, WorkMode mode = WorkMode.Slope)
             {
                 var road = GradeEdge(at, start);
                 var ends = EntityManager.GetComponentData<Edge>(road);
                 var id = start ? ends.m_Start : ends.m_End;
-                if (!HighwayPick.TryPick(EntityManager, id, at, WorkMode.Slope, left, out var pick, out var why))
-                    throw new Exception("Slope pick failed at " + at + " " + why);
+                if (!HighwayPick.TryPick(EntityManager, id, at, mode, left, out var pick, out var why))
+                    throw new Exception(mode + " pick failed at " + at + " " + why);
                 return pick;
+            }
+            // The straight continuation used to hide the side street. Test
+            // the same target set the overlay reads, then hover the near
+            // half of the turning leg and confirm the click follows it.
+            foreach (var mode in new[] { WorkMode.Smooth, WorkMode.Parallel })
+            {
+                Entity approach = default, tee = default, last = default, destination = default;
+                void Need(bool ok, string why)
+                {
+                    if (!ok) throw new Exception(mode + " turning selection. " + why + " " + tool.BuildStatus);
+                }
+                void CheckChain(RoadRun run)
+                {
+                    Need(run != null && run.Count >= 2 && run.Sections[0].Id == approach &&
+                        run.NodeAt(1) == tee && run.Sections[run.Count - 1].Id == last && run.End == destination,
+                        "The route did not turn onto the selected arm.");
+                }
+                editorChecks.Enqueue((mode + " highlights and selects the turning arm of a T-junction", 8, step =>
+                {
+                    if (step == 0)
+                    {
+                        anarchy(false);
+                        tool.Command(mode == WorkMode.Smooth ? "smooth" : "parallel");
+                        tool.Command("reset");
+                        tool.Command("defaults");
+                        var a = Pick(P(-80, 520), true, mode);
+                        var straight = Pick(P(45, 520), false, mode);
+                        var turn = Pick(P(-10, 600), false, mode);
+                        approach = GradeEdge(P(-80, 520), true);
+                        tee = EntityManager.GetComponentData<Edge>(approach).m_End;
+                        last = GradeEdge(P(-10, 600), false);
+                        destination = turn.Node;
+                        Need(HighwaySection.Degree(EntityManager, tee) == 3, "Missing test junction.");
+                        tool.PickNetwork(a);
+                        var targets = new HashSet<Entity>(tool.Design.Route.Targets(EntityManager));
+                        Need(targets.Contains(straight.Node) && targets.Contains(turn.Node) &&
+                            targets.Contains(tee) == (mode == WorkMode.Parallel) &&
+                            tool.CanEndRun(straight) && tool.CanEndRun(turn) && !tool.CanEndRun(a),
+                            "A reachable branch disappeared from the target set.");
+                        var c = EntityManager.GetComponentData<Curve>(last).m_Bezier;
+                        Need(HighwayPick.TryPick(EntityManager, last, c.a, mode, left, out var near, out _), "No edge pick.");
+                        var hover = tool.SlopeEnd(last, near);
+                        Need(hover?.Node == destination && hover.FollowEdge && tool.CanEndRun(hover), "Hover missed the turn.");
+                        CheckChain(tool.Design.Route.Between(EntityManager, hover));
+                        tool.PickNetwork(hover);
+                    }
+                    if (step != 8) return;
+                    CheckChain(tool.Design.Chain);
+                    Need(tool.Design.EndPick?.Node == destination, "Click changed the hovered target.");
+                    tool.Command("reset");
+                }));
+            }
+
+            // Preview only. The Slope checks below use these same streets.
+            foreach (bool crossing in new[] { false, true })
+            {
+                editorChecks.Enqueue((crossing ? "Smooth through a four-way" : "Smooth a lane gain in reverse", 20, step =>
+                {
+                    void Need(bool ok, string why)
+                    {
+                        if (!ok) throw new Exception(why + ". " + tool.BuildStatus);
+                    }
+                    if (step == 0)
+                    {
+                        anarchy(false);
+                        tool.Command("smooth");
+                        tool.Command("reset");
+                        tool.Command("defaults");
+                        var west = Pick(crossing ? P(70, 520) : P(-620, -315), true, WorkMode.Smooth);
+                        var east = Pick(crossing ? P(240, 520) : P(-260, -315), false, WorkMode.Smooth);
+                        tool.PickNetwork(crossing ? west : east);
+                        var target = crossing ? east : west;
+                        Need(tool.CanEndRun(target), "Smooth hid the connected endpoint");
+                        tool.PickNetwork(target);
+                        tool.Command("set-bend:2");
+                    }
+                    if (step != 20) return;
+                    var chain = tool.Design.Chain;
+                    var plan = tool.Pending;
+                    int count = crossing ? 2 : 6;
+                    int branches = crossing ? 2 : 0;
+                    Need(tool.CanBuild && chain?.Count == count && plan?.Courses.Length == count + branches &&
+                        (chain.Branches?.Count ?? 0) == branches, "Wrong Smooth preview or missing side arms");
+                    if (!crossing) Need(plan.TypeAt(0) != plan.TypeAt(count - 1), "Smooth replaced a lane layout");
+                    for (int i = 0; i < plan.Courses.Length; ++i)
+                    {
+                        var old = i < count ? chain.Sections[i] : chain.Branches[i - count];
+                        var c = plan.Courses[i];
+                        Need(plan.TypeAt(i) == old.Type && plan.OriginalAt(i) == old.Id &&
+                            c.m_StartPosition.m_Entity == old.Ends.m_Start && c.m_EndPosition.m_Entity == old.Ends.m_End &&
+                            c.m_Curve.a.y == old.Axis.a.y && c.m_Curve.d.y == old.Axis.d.y,
+                            "Smooth changed prefab, direction, height or attachment");
+                        if (i < count) continue;
+                        var a = c.m_Curve.a - old.Axis.a;
+                        var b = c.m_Curve.d - old.Axis.d;
+                        Need(math.max(math.length(a), math.length(b)) > .1f && math.min(math.length(a), math.length(b)) < .001f &&
+                            math.distance(c.m_Curve.b - old.Axis.b, a) < .001f && math.distance(c.m_Curve.c - old.Axis.c, b) < .001f,
+                            "Smooth moved the far end or rotated the crossing street");
+                    }
+                    tool.Command("reset");
+                }));
             }
             void Check(string name, float3 west, float3 east, int count, int branches, bool reverse, bool slide, bool unrestricted,
                 bool highway = false, bool turn = false, bool level = false)

@@ -15,11 +15,19 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Package-Local.ps
 
 The first command runs the game’s postprocessor without deploying the mod. The second checks the version, rejects debug paths and test code, and compares every ZIP entry with the build by SHA-256. It writes a versioned folder and ZIP in `artifacts`. Move both aside before packaging the same version again.
 
+### Update the installed development copy
+
+After the game tests finish, close Cities II and run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Update-DevMod.ps1`. This builds Release, verifies the files, backs up the installed `Mods\Noodle` under `.cache\local-mod-backups` and verifies the replacement. Use `-UseExistingBuild` immediately after packaging to install the same binaries you just tested. The updater leaves playsets and subscriptions alone. Disable the published Noodle entry in the active playset to avoid loading two copies.
+
 1. Close Cities II. Extract the ZIP and copy the **Noodle** folder to `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Mods`. Use the game's own user data path if you changed it.
 2. Check that the folder contains `Noodle.dll`, `Noodle.Core.dll`, `Noodle_win_x86_64.dll`, `Noodle.mjs`, `Noodle.css` and `Icons`. Keep only one copy of Noodle active.
 3. Start a city, click the bowl near the top left and hover over the nine tools. Choose **Move** to try the [selection and undo exercise](guide.md#undo-a-stiffness-change).
 
 If you prefer a [practice session](practice.md), run it before installing. Its launcher requires an empty local Mods folder. To remove the local installation, close the game and move just the Noodle folder out of Mods.
+
+### Check the animated bowl
+
+After a Smoke build, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Logo` with the game closed and the local Mods folder empty. This opens a fresh Plains map. Compare the eight screenshots in the session’s `Logo` folder. The launcher should animate in shots 1–3 and the tool header in shots 4–6. Both should show the still logo in shots 7–8 after reopening.
 
 ## Stage a Paradox Mods release
 
@@ -113,7 +121,9 @@ npm install --prefix artifacts/panel-lab --no-save --ignore-scripts react@18.3.1
 node tools/panel-lab.mjs --check-layout
 ```
 
-The [layout check](../tests/ui/test-layout.mjs) uses a temporary browser profile and the real panel with sample data. At 720p, 1080p and 1440p, it checks both checkbox marks, the outer edges of the quick buttons and the padding inside segmented controls. It scrolls a list of 120 roads, checks that Recommended stays visible and tries the track pickers. On a loop with unevenly spaced grade samples, it hovers over Min and Max and checks all three graphs against the distance sent to the map. Review the in-game controls separately.
+The [layout check](../tests/ui/test-layout.mjs) uses a temporary browser profile and the real panel with sample data. At 720p, 1080p and 1440p, it checks the first visible row, divider spacing, checkbox alignment, automatic values, toolbar edges and padding inside segmented controls. It checks About, the spacing and colours of Reset and Build, and the width of Draw’s three-button footer. It also checks that unchanged empty states have no action bar and that selecting a node leaves Stiffness in place. It scrolls a list of 120 roads, checks that Recommended stays visible and tries the track pickers. On a loop with unevenly spaced grade samples, it checks that a point reading replaces Min and Max on hover and that all three graphs match the distance sent to the map. Review the in-game controls separately.
+
+The launcher uses the packaged `Icons/logo-animation.png` texture. To refresh it after an artwork change, place the original `Noodle-Micro-White-Once.gif` in `assets/Logo/Single-Colour` and run `.\tools\Export-LogoAnimation.ps1`. The exporter checks the 120 frames and 20 ms timing. Check the first launch and reopen in the same session. Click the bowl next to a tool name and compare the version in About to the loaded assembly. The panel test checks the three link actions without opening external sites.
 
 ## Checks in Cities II
 
@@ -134,13 +144,21 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 
 
 **Spiral** takes a whole percentage from 10 to 125. The test sets the requested value directly, checks it against the session, then measures both transition lengths between the crossing points. For a 100 m radius, 53% gives two 53 m spirals unless the crossing angle requires shorter transitions.
 
-To check Move, Connect, Ramp, Parallel, Slope and Draw in a single load, run **Interactions** once. Add `-Development` to test the global Anarchy setting and build two overlapping streets before raising one with Slope.
+To check Move, Connect, Ramp, Parallel, Smooth, Slope and Draw in a single load, run **Interactions** once. Add `-Development` to test the global Anarchy setting, build two overlapping streets before raising one with Slope and copy a mixed single and double track across an existing railway. The rail check verifies that the warning identifies the unconfirmed join and that the original route still works.
 
-The interaction suite queues short left and right Shift and Alt clicks with Unity input devices. It supplies known map picks, moves nodes on two roads, undoes and redoes a separate stiffness edit, moves an offset join, checks a ramp with a fixed far junction and builds a loop from a specific lane. It also tests the shortcut, road selection across highways and streets, and dragging a Parallel handle across the original in both directions. It rebinds the toolbar in memory, checks that the old shortcut no longer fires and restores the original binding. These are controlled input and geometry tests. Use [the practice launcher](practice.md) to review pointer targeting, scale and tooltips by hand.
+The interaction suite queues short left and right Shift and Alt clicks with Unity input devices. It supplies known map picks, moves nodes on two roads, undoes and redoes a separate stiffness edit, moves an offset join, checks a ramp with a fixed far junction and builds a loop from a specific lane. It also tests the shortcut, road selection across highways and streets, and dragging a Parallel handle across the original in both directions. It rebinds the toolbar in memory, checks that the old shortcut no longer fires and restores the original binding. The batch also covers junction and lane-change moves, mixed-width routes, branch selection, rotated ramps, path and track connections, and shared history under a stricter grade limit.
+
+Connect builds a U-turn between path interiors and checks that picking B again restores automatic grade. For a double-track crossover and a U-turn, it checks both directions across the new link and each through line. It also builds a road U-turn with Keep, reselects both junctions and compares Curve with Straight. Divide and Merge exercise the Turn and Side offset map handles. The [adapter tests](../tests/Noodle.AdapterTests/SessionTests.cs) exercise Flip A and Flip B independently on streets, paths and rail.
+
+Smooth checks both branches of a highway fork against the live lane positions and directions. With the development playset it also builds, undoes and redoes the edit on a zero-degree split. The [offline alignment tests](../tests/Noodle.AdapterTests/TransitionTests.cs) model four tracks splitting into two pairs, including the reverse merge. These are controlled input and geometry tests. Use [the practice launcher](practice.md) to review pointer targeting, scale and tooltips by hand.
 
 For Draw, the suite previews a T-junction in a tunnel and builds four-way intersections at street, bridge and tunnel level. It queries the game’s pathfinding graph for through traffic and turns. It also checks that disabling intersection creation leaves crossing roads independent. Ramp checks include a curved two-lane highway with lighting, removing the exit, restoring the road and building the exit again. Slope checks include picking in either direction across an existing grade change. Move checks include an elastic drag on a loop that crosses itself and an undo.
 
 For Slope, Smooth and Parallel, it checks that disconnected nodes disappear from the available endpoints after A, then moves B further along the road and back without losing the tool settings. Parallel builds on both sides of a 90° corner and checks the routes along the copies.
+
+The same **Interactions** run includes the shared undo history. It raises a ground road, drags the crest sideways, smooths the road, then undoes and redoes all three edits. It compares the original and applied curves and checks that the tool and selection return. Inserting and undoing a grip exercises the older history entries after the game assigns new section IDs.
+
+The run also checks Smooth at a lane change, a four-way junction and a transition from a one-sided quay to a bridge. Parallel previews include mixed widths and reversed traffic. The path checks use a stock pavement path for the nine tools and check one-way travel on a bicycle path. They run in the same city to avoid another game load.
 
 For Connect, native raycasts test both picks on continuous roads and at both ends of a lane change. The suite checks a one-lane connection from a two-to-three-lane transition to a three-to-two-lane transition, including both through routes. It moves A and B past a node in both directions and tests Straight and Curve between opposing one-way roads. It previews connections partway along the roads and checks the routes between open ends after building. It measures the grade at 10,001 distances along the loop, checks each map probe and compares the actual slope of a −5% exit with the road at B after building. It also edits and resets an 87° corner, builds it, checks routing and measures the rebuilt road against both approach lines. The street and track tests check the directions and positions passed to the preview overlay.
 
@@ -197,7 +215,7 @@ These results are from disposable Plains cities on the Windows Steam build of Ci
 | Check | Result |
 | --- | --- |
 | Interaction | Left and right Shift selected and deselected nodes. Three selected nodes moved across two roads. Undo and redo treated the drag and stiffness change as two edits. |
-| Offset node | The two road ends were 2 m apart at one shared node. A drag moved the join and undo restored both original curves. |
+| Offset node | Two road ends at one shared node differed by 2 m sideways and 0.125 m vertically. A drag moved both ends together. Undo restored both original curves. |
 | Ramp alignment | The through section shifted sideways along its full length. The next section stayed in place. The five-lane checks measured at least 0.49 m between the ramp edge and main road at the junction cut. |
 | Removing a ramp | After removing all four Keep branches, each highway remained straight for its full 297 m. Cars could still travel both ways. |
 | Loop placement | Selecting different lanes moved the preview in 4 m steps on the test highway. The lane graph connected the chosen third lanes after construction. |

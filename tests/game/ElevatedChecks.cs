@@ -25,6 +25,7 @@ namespace Noodle.Mod
             var east = new float3(64, 0, 0);
             var hosts = new[] { P(-682, -231), P(-682, 126), P(-682, -62) };
             var ground = P(-714, -215, 0);
+            var quay = P(465, -683);
             var divide = P(674, -156);
             var west = P(-145, 128);
             var tunnel = P(-145, 128, -17.5f);
@@ -59,6 +60,12 @@ namespace Noodle.Mod
             void Route(Entity a, Entity b, bool both = false)
             {
                 Need(PathProbe.Check(World, a, b, out var report, both: both), "No lane path " + report);
+            }
+            void PickRun(float3 position, bool start)
+            {
+                var id = GradeEdge(position, start);
+                Need(HighwayPick.TryPick(em, id, position, design.Mode, left, out var pick, out var reason), reason);
+                tool.PickNetwork(pick);
             }
             void Seed()
             {
@@ -107,6 +114,122 @@ namespace Noodle.Mod
                     Deck(id);
                     Need(math.all(h > 0), "Expected a genuine elevated section");
                 }
+            }));
+
+            editorChecks.Enqueue(("One-sided quay meeting a stock elevated street", 34, step =>
+            {
+                if (step == 0) Mode("connect", false);
+                if (step == 3)
+                {
+                    // Build two copies of an unmodified street. Give the
+                    // first a raised left side and the second an open deck
+                    // before GenerateNodes resolves their shared transition.
+                    var source = GradeEdge(west, true);
+                    var wall = RoadPlan.Course(NetUtils.StraightCurve(quay, quay + east), Entity.Null, Entity.Null, 0, 1);
+                    var deck = RoadPlan.Course(NetUtils.StraightCurve(quay + east, quay + 2 * east), Entity.Null, Entity.Null, 0, 1);
+                    wall.m_Elevation = new float2(height, 0);
+                    deck.m_Elevation = deck.m_EndPosition.m_Elevation = height;
+                    tool.TestPlan = new RoadPlan(street.Prefab, new[] { wall, deck })
+                        { CopySources = new[] { source, source } };
+                }
+                if (step == 16) Apply("Quay fixture");
+                if (step != 34) return;
+                var first = GradeEdge(quay, true);
+                var data = em.GetComponentData<Composition>(first).m_Edge;
+                var flags = em.GetComponentData<NetCompositionData>(data).m_Flags;
+                Need((flags.m_Left & CompositionFlags.Side.Raised) != 0 &&
+                    (flags.m_Right & CompositionFlags.Side.Raised) == 0 &&
+                    (flags.m_General & CompositionFlags.General.Elevated) == 0,
+                    $"Missing one-sided quay {flags.m_General} {flags.m_Left} {flags.m_Right}");
+                Deck(GradeEdge(quay + 2 * east, false));
+            }));
+
+            foreach (bool seam in new[] { false, true })
+            {
+                editorChecks.Enqueue((seam ? "Smooth across a one-sided quay and an elevated street" :
+                    "Smooth along two elevated spans", 20, step =>
+                {
+                    var start = seam ? quay : hosts[2];
+                    var end = start + 2 * (seam ? east : north);
+                    if (step == 0)
+                    {
+                        Mode("smooth", false);
+                        Deck(GradeEdge(end, false));
+                        if (!seam) Deck(GradeEdge(start, true));
+                        PickRun(start, true);
+                        PickRun(end, false);
+                        tool.Command("set-bend:2");
+                    }
+                    if (step != 20) return;
+                    Need(tool.CanBuild && tool.Pending?.Courses.Length == 2 &&
+                        tool.Pending.OriginalAt(0) == GradeEdge(start, true) &&
+                        tool.Pending.OriginalAt(1) == GradeEdge(end, false), "Smooth lost the selected spans");
+                    tool.Command("reset");
+                }));
+            }
+
+            // Use the same stock fixtures for a reversed two-to-four lane
+            // copy and a raised deck. Leave both originals for later tests.
+            foreach (var (name, start, end, count) in new[]
+            {
+                ("the two-to-four lane change and alternating storage", P(-620, -315, 0), P(-260, -315, 0), 6),
+                ("both elevated spans", hosts[2], hosts[2] + 2 * north, 2),
+                ("the physical quay side when traffic is reversed", quay, quay + 2 * east, 2)
+            })
+            {
+                editorChecks.Enqueue(("Parallel keeps " + name, 20, step =>
+                {
+                    if (step == 0)
+                    {
+                        Mode("parallel", false);
+                        PickRun(start, true);
+                        PickRun(end, false);
+                        tool.Command("copyOpposite");
+                        tool.Command("left");
+                        tool.Command("set-gap:8");
+                    }
+                    if (step != 20) return;
+                    var copy = tool.Pending;
+                    var run = design.Chain;
+                    Need(tool.CanBuild && copy?.CopySources != null && copy.CopyFlipped &&
+                        run?.Count == count && copy.Courses.Length == run.Count, "Missing source sections");
+                    if (count == 6) Need(copy.TypeAt(0) != copy.TypeAt(5), "Copy lost the lane gain");
+                    for (int i = 0; i < run.Count; ++i)
+                    {
+                        var source = run.Sections[i];
+                        var c = copy.Courses[i];
+                        Need(copy.TypeAt(i) == source.Type && copy.CopySources[i] == source.Id &&
+                            design.CopyReverse[i] != run.Reverse[i] &&
+                            math.all(c.m_Elevation == ElevationProfile.Stored(em, source.Id).yx) &&
+                            math.all(c.m_StartPosition.m_Elevation == ElevationProfile.Stored(em, source.Ends.m_End).yx) &&
+                            math.all(c.m_EndPosition.m_Elevation == ElevationProfile.Stored(em, source.Ends.m_Start).yx),
+                            "Copy lost the source type, direction or side elevations at " + i);
+                    }
+                    tool.Command("reset");
+                }));
+            }
+
+            editorChecks.Enqueue(("Interior Move grip preserves both halves of a one-sided quay", 20, step =>
+            {
+                if (step == 0)
+                {
+                    Mode("move", false);
+                    tool.Command("single");
+                    var id = GradeEdge(quay, true);
+                    var point = MathUtils.Position(em.GetComponentData<Curve>(id).m_Bezier, .5f);
+                    Need(HighwayPick.TryPick(em, id, point, WorkMode.Move, left, out var pick, out var why) &&
+                        pick.Interior, "Could not select the middle of the quay " + why);
+                    tool.PickNetwork(pick);
+                    tool.PlaceNetwork(point + new float3(0, 0, 2));
+                }
+                if (step != 20) return;
+                var plan = tool.Pending;
+                Need(tool.CanBuild && plan?.Move?.Added == 2 && plan.Courses.Length == 2, "Could not move quay grip");
+                foreach (var course in plan.Courses)
+                    Need(math.all(course.m_Elevation == new float2(height, 0)) &&
+                        math.cmax(math.abs(course.m_Curve.y.abcd - quay.y)) < .035f,
+                        "Moving the grip changed the quay side or height");
+                tool.Command("reset");
             }));
 
             for (int k = 0; k < hosts.Length; k++)
@@ -192,6 +315,7 @@ namespace Noodle.Mod
                 {
                     Mode("connect", true);
                     tool.Command("loop");
+                    tool.Command("over");
                     tool.Command("slide");
                     tool.Command("road-" + tool.Highways.Stock(1).Index);
                     Need(HighwayLanes.TryPick(em, GradeEdge(shortA, false), shortA, out var a, out var errA), errA);

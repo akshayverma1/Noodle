@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Game.Net;
-using Game.Simulation;
 using Unity.Entities;
 using Unity.Mathematics;
 
@@ -9,7 +8,7 @@ namespace Noodle.Mod
 {
     // Record one geometry gesture, never a simulation snapshot. A new
     // building, node, road type or curve makes the recorded edit stale.
-    internal sealed class MoveRecord
+    internal sealed class MoveRecord : EditRecord
     {
         internal const string Stale = "This road has changed since the move. Its current shape has been kept.";
         internal sealed class Part
@@ -42,7 +41,18 @@ namespace Noodle.Mod
             PreviousStiffness = d.Recent?.Stiffness ?? Stiffness;
         }
 
-        internal string Prepare(EntityManager em, TerrainSystem terrain, bool redo, bool anarchy, out RoadPlan plan)
+        internal override WorkMode Mode => WorkMode.Move;
+
+        internal override void ReplaceId(Entity old, Entity next)
+        {
+            foreach (var p in Parts)
+            {
+                p.Source.ReplaceId(old, next);
+                p.Target.ReplaceId(old, next);
+            }
+        }
+
+        internal override string Prepare(EntityManager em, bool redo, bool anarchy, out RoadPlan plan)
         {
             plan = null;
             var edits = new MoveEdit[Parts.Length];
@@ -57,7 +67,7 @@ namespace Noodle.Mod
             var design = new NetworkDesign();
             design.RestoreMove(em, edits[0].Run);
             design.Anarchy = anarchy;
-            return MoveEdit.Prepare(em, terrain, design, edits, out plan);
+            return MoveEdit.Prepare(em, design, edits, out plan, replay: true);
         }
     }
 
@@ -87,37 +97,47 @@ namespace Noodle.Mod
 
     public sealed partial class ConnectTool
     {
-        private readonly List<MoveRecord> moves = new List<MoveRecord>();
-        private MoveRecord replay, confirming;
+        private readonly List<EditRecord> history = new List<EditRecord>();
+        private EditRecord replay, confirming;
         private MoveEdit[] pendingMove;
         private bool replayForward, retuneLast;
-        private int moveIndex, confirmDirection;
+        private int historyIndex, confirmDirection;
         internal bool MoveBusy => replay != null || confirming != null || commitOnValidation;
-        internal bool CanUndo => moveIndex > 0 && !MoveBusy;
-        internal bool CanRedo => moveIndex < moves.Count && !MoveBusy;
+        internal bool CanUndo => historyIndex > 0 && !MoveBusy;
+        internal bool CanRedo => historyIndex < history.Count && !MoveBusy;
         internal bool CanRetune => retuneLast && CanUndo && Design.Pick != null && Design.Spread &&
-            (!Design.Placed || Design.Adjusting) && moves[moveIndex - 1].Elastic;
+            (!Design.Placed || Design.Adjusting) && history[historyIndex - 1] is MoveRecord move && move.Elastic;
         internal string MoveNote { get; private set; } = "";
 
-        private void ClearMoves()
+        private void ClearHistory()
         {
-            moves.Clear();
+            history.Clear();
             Design.Corners.Clear();
-            moveIndex = 0;
+            historyIndex = 0;
             pendingMove = null;
             retuneLast = false;
             confirming = replay = null;
             MoveNote = "";
         }
 
-        private void ReplayMove(bool redo)
+        private bool HistoryTool => Design.Mode == WorkMode.Move || Design.Mode == WorkMode.Smooth || Design.Mode == WorkMode.Slope;
+
+        private void ReplayEdit(bool redo)
         {
-            if (Design.Mode != WorkMode.Move || Design.Placed || Dragging || Editing ||
+            if (!HistoryTool || Design.Mode == WorkMode.Move && Design.Placed || Dragging || Editing ||
                 !(redo ? CanRedo : CanUndo)) return;
-            Design.Clear();
+            var record = history[redo ? historyIndex : historyIndex - 1];
+            if (Design.Mode != record.Mode)
+            {
+                Design.Switch(record.Mode);
+                ApplyPreferences();
+            }
+            else Design.Clear();
+            retuneLast = false;
+            hoverMove = null;
             RefreshDesign();
             replayForward = redo;
-            replay = moves[redo ? moveIndex : moveIndex - 1];
+            replay = record;
             commitOnValidation = true;
             MoveNote = "";
         }
@@ -125,7 +145,7 @@ namespace Noodle.Mod
         private void StartRetune()
         {
             if (!CanRetune || Design.Adjusting) return;
-            var last = moves[moveIndex - 1];
+            var last = (MoveRecord)history[historyIndex - 1];
             foreach (var p in last.Parts)
                 if (p.Target.Read(EntityManager, p.Pivot) == null)
                 {
@@ -154,28 +174,63 @@ namespace Noodle.Mod
             commitOnValidation = true;
         }
 
-        private void RecordMove()
+        private void RecordEdit()
         {
+            if (replay != null) FrameHistoryEdit(plan);
             pendingMove = plan.Moves;
-            confirming = replay ?? new MoveRecord(plan);
+            confirming = replay ?? (pendingMove == null ? (EditRecord)new RunRecord(EntityManager, plan) : new MoveRecord(plan));
             confirmDirection = replay == null ? 0 : replayForward ? 1 : -1;
         }
 
         // Recreating an edge during Undo gives it a new entity id.
         // Rebind only after finding the exact directed curve, prefab,
-        // unchanged outer nodes and complete lane counts on the new route.
-        private void ConfirmMove()
+        // and unchanged connection counts on the new route.
+        private void ConfirmEdit()
         {
             if (confirming == null) return;
-            var record = confirming;
+            var pending = confirming;
             var edits = pendingMove;
             confirming = null;
             pendingMove = null;
+            void Advance()
+            {
+                if (confirmDirection != 0) historyIndex += confirmDirection;
+                else
+                {
+                    history.RemoveRange(historyIndex, history.Count - historyIndex);
+                    history.Add(pending);
+                    ++historyIndex;
+                }
+            }
+
+            if (pending is RunRecord route)
+            {
+                retuneLast = false;
+                var run = route.Capture(EntityManager, confirmDirection >= 0, Rebind, out var issue);
+                if (run == null)
+                {
+                    MoveNote = issue;
+                    Mod.Log.Warn(issue);
+                    return;
+                }
+                Advance();
+                if (confirmDirection != 0 && Design.Mode == route.Mode)
+                {
+                    // Highlight the actual result until the next edit. A
+                    // fresh solve here would immediately obscure the undo.
+                    route.Select(EntityManager, Design, run, Highways);
+                    ApplyPreferences();
+                    BuildStatus = "";
+                }
+                MoveNote = "";
+                return;
+            }
+            var record = (MoveRecord)pending;
             var actual = new RoadRun[edits.Length];
             for (int i = 0; i < edits.Length; ++i)
             {
                 var edit = edits[i];
-                actual[i] = edit.Target.Read(EntityManager, edit.Pivot, edit.Cut, edit.Added);
+                actual[i] = edit.Target.Read(EntityManager, edit.Pivot, edit.Cut, edit.Added, confirming: true);
                 if (actual[i] != null) continue;
                 MoveNote = "The game changed the road. Check the move before continuing.";
                 retuneLast = false;
@@ -184,14 +239,10 @@ namespace Noodle.Mod
             void Rebind(Entity old, Entity next)
             {
                 if (old == Entity.Null || old == next) return;
-                foreach (var m in moves)
-                foreach (var p in m.Parts)
-                {
-                    p.Source.ReplaceId(old, next);
-                    p.Target.ReplaceId(old, next);
-                }
+                foreach (var m in history) m.ReplaceId(old, next);
             }
             var selected = new List<HighwayPick>();
+            var grips = new HashSet<Entity>();
             for (int j = 0; j < edits.Length; ++j)
             {
                 var edit = edits[j];
@@ -208,10 +259,13 @@ namespace Noodle.Mod
                     var node = actual[j].NodeAt(i);
                     Rebind(target.Nodes[i], node);
                     target.Nodes[i] = node;
+                    // After every directed curve and connection has matched,
+                    // save the game's centre for selection and strict replay.
+                    target.Positions[i] = EntityManager.GetComponentData<Node>(node).m_Position;
                     if (target.Corner[i]) Design.Corners.Add(node);
                     else Design.Corners.Remove(node);
                     // Undoing an insertion removes the only grip.
-                    if (edit.Seed.Grips.Length != target.Nodes.Length || !edit.Seed.Grips[i]) continue;
+                    if (edit.Seed.Grips.Length != target.Nodes.Length || !edit.Seed.Grips[i] || !grips.Add(node)) continue;
                     if (HighwayPick.TryPick(EntityManager, node, target.Positions[i], WorkMode.Move,
                         config.leftHandTraffic, out var pick, out _))
                     {
@@ -220,22 +274,18 @@ namespace Noodle.Mod
                     }
                 }
             }
-            if (confirmDirection != 0) moveIndex += confirmDirection;
-            else
-            {
-                moves.RemoveRange(moveIndex, moves.Count - moveIndex);
-                moves.Add(record);
-                ++moveIndex;
-            }
-            retuneLast = selected.Count > 0 && moveIndex > 0 &&
-                ReferenceEquals(moves[moveIndex - 1].Parts[0].Seed, record.Parts[0].Seed);
+            Advance();
+            retuneLast = selected.Count > 0 && historyIndex > 0 && history[historyIndex - 1] is MoveRecord previous &&
+                ReferenceEquals(previous.Parts[0].Seed, record.Parts[0].Seed);
             if (Design.Mode == WorkMode.Move)
             {
+                Design.Whole = edits[0].Seed.Whole;
+                Design.Spread = !Design.Whole && !edits[0].Seed.Single;
                 Design.SelectNodes(selected.ToArray());
-                // Whole-road drags never split the grabbed section. Re-pick
-                // the same point along that section after a rigid motion.
+                // A rigid motion and an undone insertion both leave the grip
+                // between nodes. Re-pick that point on the surviving edge.
                 var seed = edits[0].Seed;
-                if (seed.Whole && seed.Interior)
+                if (seed.Interior && (seed.Whole || edits[0].Removed == 2))
                 {
                     float3 at = confirmDirection < 0 ? seed.Origin : seed.Origin + record.Delta;
                     var edge = actual[0].Sections[seed.Pivot - 1];
@@ -247,7 +297,7 @@ namespace Noodle.Mod
             hoverMove = null;
             MoveNote = "";
 #if NOODLE_SMOKE
-            Mod.Log.Info($"Move history confirmed {confirmDirection}, position {moveIndex}/{moves.Count}, {selected.Count} grips");
+            Mod.Log.Info($"Move history confirmed {confirmDirection}, position {historyIndex}/{history.Count}, {selected.Count} grips");
 #endif
         }
     }

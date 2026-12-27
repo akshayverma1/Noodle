@@ -1,6 +1,7 @@
 using System;
 using Colossal.Mathematics;
 using Game.Net;
+using Game.Prefabs;
 using Noodle.Mod;
 using Unity.Entities;
 using Unity.Mathematics;
@@ -11,6 +12,8 @@ namespace Noodle.AdapterTests
     {
         internal static void Run()
         {
+            CheckRepeatedConnection();
+            CheckSmooth();
             var node = new Entity { Index = 101 };
             var origin = new float3(10, 4, 0);
             bool InRange(float x, float y, float r, float length = 80) =>
@@ -43,6 +46,22 @@ namespace Noodle.AdapterTests
             {
                 var a = Road(true, 3, reversedA);
                 var b = Road(false, 3, reversedB);
+                a.Type = new Entity { Index = 401 };
+                b.Type = new Entity { Index = 402 };
+                var hit = new float3(0, 2, -4);
+                foreach (bool entry in new[] { false, true })
+                foreach (bool swap in new[] { false, true })
+                {
+                    if (!HighwayPick.RampTransition(node, hit, swap ? b : a, swap ? a : b,
+                        hit, entry, false, true, out var lanes) || !lanes.Transition.Continuous ||
+                        lanes.Transition.Wide != (entry ? b : a) || lanes.Transition.Narrow != (entry ? a : b) ||
+                        lanes.Transition.Exit == entry || lanes.NearestLane != 3)
+                        throw new Exception("Mixed type ramp snap lost the shared outside lane");
+                }
+                if (!HighwayPick.RampTransition(node, hit, a, Road(false, 2, reversedB),
+                    hit, true, false, true, out var drop) || drop.Transition.Shared || !drop.Transition.Exit ||
+                    drop.ChangedLanes != 1)
+                    throw new Exception("Shared ramp fallback hid a dedicated lane drop");
                 var off = new HighwayPick { First = a, Second = b, Node = node,
                     HoldFirst = true, FromEnd = !reversedA, Right = true };
                 var on = off.AsRamp(true);
@@ -54,7 +73,39 @@ namespace Noodle.AdapterTests
                 Program.Check(again.First == a && again.Second == b && again.Node == node && !again.Entry &&
                     again.Out == 3 && again.Direction.x > .999f && again.HoldFirst && !again.HoldLast &&
                     !off.Entry && off.First == a, "Switch back to the original exit in both storage directions");
+
+                foreach (bool left in new[] { false, true })
+                {
+                    void TwoWay(HighwaySection section, bool entering, bool reverse)
+                    {
+                        section.Forward = section.Backward = 2;
+                        section.Width = 20;
+                        section.Snapshot.Clear();
+                        float from = entering ? -90 : 7, to = entering ? -7 : 90;
+                        float start = reverse ? 1 : 0;
+                        foreach (float z in new[] { 2f, 6f })
+                        {
+                            float offset = left ? z : -z;
+                            section.Snapshot.Add(LaneTests.Line(from, to, offset, start, 1 - start));
+                            section.Snapshot.Add(LaneTests.Line(to, from, -offset, 1 - start, start));
+                        }
+                    }
+                    TwoWay(a, true, reversedA);
+                    TwoWay(b, false, reversedB);
+                    foreach (bool entry in new[] { false, true })
+                    foreach (bool westbound in new[] { false, true })
+                    foreach (bool swap in new[] { false, true })
+                    {
+                        var surface = new float3(0, 2, westbound != left ? 6 : -6);
+                        if (!HighwayPick.RampTransition(node, new float3(0, 2, 0), swap ? b : a, swap ? a : b,
+                            surface, entry, left, true, out var lanes) || !lanes.Transition.Continuous ||
+                            lanes.Transition.Wide != (westbound != entry ? b : a) ||
+                            lanes.NearestLane != (left ? 1 : 2))
+                            throw new Exception("Mixed two-way ramp snapped to the wrong carriageway");
+                    }
+                }
             }
+            Program.Check(true, "Mixed-prefab ramps use the selected carriageway in either traffic convention");
 
             int checks = 0;
             int alignments = 0;
@@ -154,6 +205,214 @@ namespace Noodle.AdapterTests
             Program.Check(checks == 480, "480 lane-change snaps across both sides of the node, reversed edges and trimmed lanes");
             Program.Check(checks * 3 == 1440, "1,440 approaches from grass near the road mouth, junction gap and visible lane end");
             Program.Check(alignments == 640, "640 offsets at centred and pre-aligned lane gains and losses, free and connected far ends");
+        }
+
+        private static void CheckRepeatedConnection()
+        {
+            HighwayLanes Junction(bool start, float z)
+            {
+                var node = new Entity { Index = start ? 32 : 33 };
+                var line = LaneTests.Line(start ? -100 : 0, start ? 0 : -100, z, 0, 1);
+                var section = new HighwaySection { Id = new Entity { Index = start ? 34 : 35 },
+                    Forward = 1, Width = 8, Axis = line.Curve };
+                if (start) section.Ends.m_End = node;
+                else section.Ends.m_Start = node;
+                section.Snapshot.Add(line);
+                if (!HighwayLanes.AtNode(section, node, start ? line.Curve.d : line.Curve.a, 3, start, out var pick))
+                    throw new Exception("Cannot select one-way road arm");
+                return pick;
+            }
+            foreach (bool anarchy in new[] { false, true })
+            foreach (int sign in new[] { -1, 1 })
+            {
+                var session = new ConnectSession();
+                session.SetAnarchy(anarchy);
+                session.Pick(Junction(true, 0));
+                session.Pick(Junction(false, sign * 120));
+                var curve = session.Path;
+                Program.Check(!session.Loop && curve != null && curve.At(curve.Length / 2).X > 15 &&
+                    curve.At(0).Tx > .6 && curve.At(curve.Length).Tx < -.6,
+                    "Curve follows opposite approaches at existing road junctions");
+                session.Edit("straight");
+                Program.Check(session.Path != null && Math.Abs(session.Path.Length - 120) < .01 &&
+                    Math.Abs(session.Path.At(60).X) < .01, "Straight keeps the direct junction link");
+                session.Edit("curve");
+                session.Edit("set-angle:0");
+                Program.Check(session.Path != null && session.Path.At(0).Tx > .9999 &&
+                    session.Path.At(session.Path.Length).Tx < -.9999, "An explicit 0 degree turn stays tangent");
+            }
+        }
+
+        private static void CheckSmooth()
+        {
+            CheckForkAlignment();
+            var node = new Entity { Index = 201 };
+            var middle = new float3(513, 48, -1265);
+            HighwaySection Arm(int id, float x, float z, bool reverse = false)
+            {
+                var far = new Entity { Index = id + 100 };
+                var point = middle + new float3(x, 2, z);
+                return new HighwaySection
+                {
+                    Id = new Entity { Index = id }, Type = new Entity { Index = id + 200 },
+                    Ends = new Edge { m_Start = reverse ? far : node, m_End = reverse ? node : far },
+                    Axis = NetUtils.StraightCurve(reverse ? point : middle, reverse ? middle : point)
+                };
+            }
+            var west = Arm(1, -80, 0, true);
+            var east = Arm(2, 80, 7, true);
+            var north = Arm(3, -5, 64);
+            var south = Arm(4, 0, -56);
+            var search = new SectionSearch(west.Ends.m_Start);
+            var fork = Arm(5, 80, -7);
+            search.Visit(west.Ends.m_Start, west.Id, node, 80);
+            search.Visit(west.Ends.m_Start, north.Id, east.Ends.m_Start, 500);
+            foreach (var arm in new[] { east, north, south, fork })
+                search.Visit(node, arm.Id, arm.Ends.m_Start == node ? arm.Ends.m_End : arm.Ends.m_Start, 80);
+            bool Found(Entity target, Entity id) => search.TryGet(target, out var p) &&
+                p.Parent == node && p.Depth == 2 && p.Edge == id && p.Distance == 160;
+            Program.Check(Found(east.Ends.m_Start, east.Id) && Found(north.Ends.m_End, north.Id) &&
+                Found(south.Ends.m_End, south.Id) && Found(fork.Ends.m_End, fork.Id),
+                "All arms at a fork remain reachable. The shorter route beats a long single section.");
+            int count = 0;
+            while (search.Next(out _)) ++count;
+            Program.Check(count == 6, "Only the best route is queued for each target");
+            var delta = new float3(-7, 1.5f, 4);
+            var shift = RoadRun.TranslateEnds(north.Axis, delta, default);
+            var both = RoadRun.TranslateEnds(east.Axis, delta, -delta);
+            Program.Check(shift.a.Equals(middle + delta) && shift.b.Equals(north.Axis.b + delta) &&
+                shift.c.Equals(north.Axis.c) && shift.d.Equals(north.Axis.d) &&
+                both.a.Equals(east.Axis.a + delta) && both.b.Equals(east.Axis.b + delta) &&
+                both.c.Equals(east.Axis.c - delta) && both.d.Equals(east.Axis.d - delta),
+                "Each side street keeps its tangent and its fixed end, including a link with two moved ends");
+
+            foreach (int side in new[] { -1, 1 })
+            {
+                var median = new RoadRun.Median();
+                void Lane(float x, LaneFlags flags = 0) => median.Include(new NetCompositionLane
+                    { m_Flags = LaneFlags.Road | flags, m_Position = new float3(x * side, 0, 0) });
+                Lane(-4, LaneFlags.Invert);
+                Lane(-8, LaneFlags.Invert);
+                Lane(-2, LaneFlags.Master);
+                Lane(-2, LaneFlags.Parking);
+                Lane(-2, LaneFlags.BicyclesOnly);
+                if (median.Offset(default, false).HasValue) throw new Exception("False median on one-way road");
+                Lane(4);
+                Lane(0, LaneFlags.PublicOnly | LaneFlags.Track);
+                if (median.Offset(default, false) != -2 * side || median.Offset(default, true) != 2 * side)
+                    throw new Exception("Active transit lane missing from the median");
+                var platform = new NetCompositionData { m_MiddleOffset = -1.5f * side,
+                    m_State = CompositionState.HasBackwardRoadLanes | CompositionState.HasForwardRoadLanes |
+                        CompositionState.SeparatedCarriageways };
+                if (median.Offset(platform, false) != -1.5f * side || median.Offset(platform, true) != 1.5f * side)
+                    throw new Exception("Asymmetric platform median offset was ignored");
+            }
+            Program.Check(true, "Smooth uses the active platform or lane median in both traffic conventions");
+            var bend = new Bezier4x3(middle - new float3(80, 3, 0), middle - new float3(32, 1, 0),
+                middle + new float3(49, 0, 13), middle + new float3(72, 5, 60));
+            foreach (bool reverse in new[] { false, true })
+            foreach (float offset in new[] { -2f, 2f })
+            {
+                var curve = reverse ? MathUtils.Invert(bend) : bend;
+                var first = MathUtils.Cut(curve, new float2(0, .5f));
+                var last = MathUtils.Cut(curve, new float2(.5f, 1));
+                var axes = new[] { RoadPlan.OffsetAxis(first, -offset), RoadPlan.OffsetAxis(last, offset) };
+                var offsets = new[] { offset, -offset };
+                if (math.distance(axes[0].d, axes[1].a) < 3.99f) throw new Exception("Expected offset mouths");
+                RoadRun.CenterMedians(axes, offsets);
+                if (math.distance(axes[0].a, curve.a) > .001f || math.distance(axes[1].d, curve.d) > .001f ||
+                    !axes[0].d.Equals(axes[1].a) || math.distance(axes[0].d, first.d) > .001f)
+                    throw new Exception("Midpoint lost across an asymmetric lane change");
+                var aligned = new[] { RoadPlan.OffsetAxis(axes[0], -offset), RoadPlan.OffsetAxis(axes[1], offset) };
+                var before = aligned[0];
+                var after = aligned[1];
+                var a = math.normalizesafe(before.d.xz - before.c.xz);
+                var b = math.normalizesafe(after.b.xz - after.a.xz);
+                if (math.dot(a, b) < .99999f || math.distance(before.d.xz + MathUtils.Right(a) * offset,
+                    after.a.xz - MathUtils.Right(b) * offset) > .001f)
+                    throw new Exception("The median or its tangent moved when restoring the road axes");
+            }
+            Program.Check(true, "Smooth fits one continuous median across offset mouths in both directions");
+        }
+
+        private static void CheckForkAlignment()
+        {
+            var exits = new System.Collections.Generic.Dictionary<int, System.Collections.Generic.HashSet<int>>
+            {
+                [0] = new System.Collections.Generic.HashSet<int> { 4, 5 },
+                [1] = new System.Collections.Generic.HashSet<int> { 4 },
+                [2] = new System.Collections.Generic.HashSet<int>(),
+                [3] = new System.Collections.Generic.HashSet<int>()
+            };
+            Program.Check(JunctionRoutes.PairCount(exits) == 2 && !JunctionRoutes.CanPair(exits),
+                "A branch can take two of four tracks without terminating the other two");
+            exits[0].Remove(5);
+            Program.Check(JunctionRoutes.PairCount(exits) == 1, "Detect the loss of one branch track");
+
+            var centre = new float3(135, 18, 240);
+            var forward = math.normalize(new float2(4, 3));
+            var normal = MathUtils.Right(forward);
+            float3 Point(float along, float side)
+            {
+                var p = forward * along + normal * side;
+                return centre + new float3(p.x, 0, p.y);
+            }
+            var id = new Entity { Index = 59 };
+            foreach (bool rail in new[] { false, true })
+            foreach (bool first in new[] { false, true })
+            foreach (bool inverted in new[] { false, true })
+            foreach (int sign in new[] { -1, 1 })
+            {
+                var lanes = rail ? new[] { -7.5f, -2.5f, 2.5f, 7.5f } : new[] { -3.5f, 0f, 3.5f };
+                var branch = rail ? new[] { -2.5f, 2.5f } : new[] { -1.75f, 1.75f };
+                var other = rail ? branch : new[] { 0f };
+                var trunk = NetUtils.StraightCurve(Point(-90, 0), centre);
+                var pick = new Bezier4x3(centre, Point(20, 0), Point(60, sign * 8), Point(105, sign * 18));
+                var side = new Bezier4x3(centre, Point(21, 0), Point(53, -sign * 7), Point(95, -sign * 16));
+                if (!first)
+                {
+                    trunk = MathUtils.Invert(trunk);
+                    pick = MathUtils.Invert(pick);
+                    side = MathUtils.Invert(side);
+                }
+                if (!RoadRun.Fork.TryMatch(id, first, trunk, pick, side, lanes, branch, other, out var fork))
+                    throw new Exception("Did not recognize a tangential split or merge");
+                float expected = (first ? sign : -sign) * (rail ? 5 : 1.75f);
+                if (math.abs(fork.SelectedShift - expected) > .001f) throw new Exception("Wrong branch lane group");
+                var shifts = new float[4];
+                var joins = new RoadRun.Fork[4];
+                joins[2] = fork;
+                RoadRun.FollowForks(shifts, joins, first ? 2 : 1);
+                for (int i = 0; i < shifts.Length; ++i)
+                    if (math.abs(shifts[i] - ((i < 2) == first ? expected : 0)) > .001f)
+                        throw new Exception("Moved a lane change upstream");
+                // Rotate the fitted tangent. A branch that was merely
+                // translated would now kink where it leaves the switch.
+                var turn = math.normalize(forward + .25f * normal);
+                var guide = NetUtils.StraightCurve(centre - new float3(50 * turn.x, 0, 50 * turn.y), centre);
+                if (!first) guide = MathUtils.Invert(guide);
+                var fitted = RoadPlan.OffsetAxis(guide, -expected);
+                if (inverted) side = MathUtils.Invert(side);
+                bool start = first != inverted;
+                var aligned = fork.AlignSide(fitted, side, start);
+                var outward = math.normalizesafe(start ? aligned.b.xz - aligned.a.xz : aligned.c.xz - aligned.d.xz);
+                if (math.dot(outward, turn) < .99999f ||
+                    !(start ? aligned.d.Equals(side.d) && aligned.c.Equals(side.c) :
+                        aligned.a.Equals(side.a) && aligned.b.Equals(side.b)))
+                    throw new Exception("Rotated the wrong end of the branch");
+                var origin = fork.Mouth(fitted).xz;
+                var right = MathUtils.Right(first ? turn : -turn);
+                void CheckTracks(float2 mouth, float[] group, bool high)
+                {
+                    int at = high ? lanes.Length - group.Length : 0;
+                    for (int i = 0; i < group.Length; ++i)
+                        if (math.distance(origin + right * lanes[at + i], mouth + right * group[i]) > .001f)
+                            throw new Exception("Physical track or lane moved off its continuation");
+                }
+                CheckTracks(centre.xz, branch, expected > 0);
+                CheckTracks(start ? aligned.a.xz : aligned.d.xz, other, expected < 0);
+            }
+            Program.Check(true, "Smooth preserves split tracks and merging lanes in both directions and storage orders");
         }
     }
 }

@@ -29,6 +29,7 @@ namespace Noodle.Mod
             internal RoadPlan Seed;
             internal NetCourse[] Expected;
             internal Entity[] Original;
+            internal CompositionFlags[] Structures;
             internal float PreviewMargin;
             internal int Before;
             internal GradeCheck(string name, int index) { Name = name; Index = index; }
@@ -120,7 +121,8 @@ namespace Noodle.Mod
             foreach (var id in list)
             {
                 var type = EntityManager.GetComponentData<PrefabRef>(id).m_Prefab;
-                if (!EntityManager.HasComponent<Road>(id) && !EntityManager.HasComponent<TrackData>(type)) continue;
+                if (!EntityManager.HasComponent<Road>(id) && !EntityManager.HasComponent<TrackData>(type) &&
+                    !EntityManager.HasComponent<PathwayData>(type)) continue;
                 var c = EntityManager.GetComponentData<Curve>(id).m_Bezier;
                 if (math.distance(start ? c.a : c.d, at) < .05f) return id;
             }
@@ -292,8 +294,11 @@ namespace Noodle.Mod
                     if (index == 3 && (!slope.FromEnd || Math.Abs(slope.Grade - 2.5) > .0001)) throw new Exception("Wrong rail slope");
                     test.Original = plan.Originals;
                     test.Expected = plan.Courses;
+                    test.Structures = new CompositionFlags[test.Expected.Length];
                     for (int i = 0; i < test.Expected.Length; ++i)
                     {
+                        var composition = EntityManager.GetComponentData<Composition>(test.Original[i]).m_Edge;
+                        test.Structures[i] = EntityManager.GetComponentData<NetCompositionData>(composition).m_Flags;
                         var before = EntityManager.GetComponentData<Curve>(test.Original[i]).m_Bezier;
                         if (!tool.Design.SlideNodes && !before.xz.Equals(test.Expected[i].m_Curve.xz))
                             throw new Exception("Bend changed at " + i);
@@ -404,6 +409,10 @@ namespace Noodle.Mod
                 var c = EntityManager.GetComponentData<Curve>(id).m_Bezier;
                 if (!JoinPoint.Same(c, expected) || (!reloaded && id != test.Original[i]))
                     throw new Exception($"The built section changed {i}, {id} {test.Original[i]}");
+                var composition = EntityManager.GetComponentData<Composition>(id).m_Edge;
+                if (!StructureProfile.Matches(test.Structures[i],
+                    EntityManager.GetComponentData<NetCompositionData>(composition).m_Flags, false))
+                    throw new Exception("Slope changed an existing structure at " + i);
                 var ends = EntityManager.GetComponentData<Edge>(id);
                 if (EntityManager.HasComponent<Fixed>(ends.m_Start) || EntityManager.HasComponent<Fixed>(ends.m_End))
                     throw new Exception("Preview pin survived construction");

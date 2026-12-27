@@ -40,7 +40,7 @@ namespace Noodle.Mod
         // Hold the same two picks while changing radius and deck order. An
         // unrelated highway runs under one approach in the saved example.
         private static readonly string[] Edits = {
-            "loop", "set-radius:0", "radius-", "autoRadius",
+            "loop over", "set-radius:0", "radius-", "autoRadius",
             "under", "set-clearance:7.5", "set-clearance:8.25", "set-clearance:8.75", "set-clearance:10", "set-clearance:14", "set-clearance:16",
             "set-clearance:12 set-radius:0", "set-radius:25", "set-radius:40", "set-radius:53",
             "set-radius:65", "set-radius:80", "autoRadius set-rise:1", "set-rise:2", "set-rise:4",
@@ -109,6 +109,14 @@ namespace Noodle.Mod
             Send("set-reach:135");
             Send("reach+");
             if (Read<float>(limits, "MoveReach") != 140) throw new InvalidOperationException("Move reach missed the 10 m grid.");
+            Send("set-reach:0");
+            if (Read<bool>(limits, "FullStretch")) throw new InvalidOperationException("Zero selected full stretch.");
+            Send("reachFull");
+            if (!Read<bool>(limits, "FullStretch") || Read<float>(limits, "MoveReach") != 0)
+                throw new InvalidOperationException("Missing full stretch setting.");
+            Send("reach-");
+            if (Read<bool>(limits, "FullStretch") || Read<float>(limits, "MoveReach") != 140)
+                throw new InvalidOperationException("Leaving full stretch lost the previous manual reach.");
             Send("gradeLimits");
             Send("connect");
             var design = type.GetField("Design", Instance).GetValue(tool);
@@ -145,6 +153,7 @@ namespace Noodle.Mod
                 StartPreview();
                 Send("set-maxRoad:4.5");
                 Send("loop");
+                Send("over");
                 Send("set-grade:9");
                 return false;
             }

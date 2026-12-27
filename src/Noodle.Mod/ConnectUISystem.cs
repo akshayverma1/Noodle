@@ -15,6 +15,7 @@ namespace Noodle.Mod
         private ValueBinding<string> preview, catalog, markers, shortcut;
         private ValueBinding<int> editKey;
         private int editor, requestedKey, sentKey;
+        private int EscapeTarget => editor != 0 ? editor : tool.AboutToken;
         private string[] lastNames;
         private const int Intervals = 64;
         private ConnectPath sampledPath;
@@ -23,7 +24,7 @@ namespace Noodle.Mod
         private InputAction closeKey, enterKey;
         private ProxyAction toggleKey;
         private ProxyBinding.Watcher shortcutWatcher;
-        private bool toggleRequested, closeRequested, finishRequested;
+        private bool toggleRequested, finishRequested;
 
         [Serializable]
         private struct PanelCatalog
@@ -41,20 +42,23 @@ namespace Noodle.Mod
         [Serializable]
         private struct PanelState
         {
-            public bool active, toolbarOnly, straight, loop, right, comb, canBuild, snap, snapAxis, intersections;
+            public bool active, toolbarOnly, straight, loop, right, comb, canBuild, canReset, snap, snapAxis, intersections;
             public bool slide, holdingPicks, centreMoved, eased, advanced, autoAngle;
             public double angle, angleA, angleB, reach, bearing, smoothing;
             public bool flipCopy, spread, evenGrade, whole, corner, canMark, adjusting, canRetune, interiorMove;
             public double stiffness;
             public int affectedNodes, selectedNodes, slopeMode;
             public bool canUndo, canRedo, moveBusy;
+            public bool junctionA, junctionB;
+            public bool canReverseA, canReverseB, reversedA, reversedB;
+            public int historyReview;
             public bool gradeLimits, limitRoads, limitRail, exceedsGrade;
             public double maxRoad, maxRail, steepest, gradeStation;
             public string moveNote;
-            public bool underground, freeA, freeB, fromEnd, autoEase, rail;
+            public bool underground, freeA, freeB, fromEnd, autoEase, rail, path;
             public int trackKind;
-            public bool slideNodes, limitHeight, limited, tangentRamp;
-            public double gapFloor, tangentGap;
+            public bool slideNodes, limitHeight, limited, tangentRamp, sharedRamp;
+            public double gapFloor, tangentGap, rampAngle;
             public double heightLimit, levelStart;
             public double ease, easeLimit, peak, peakMin, peakMax, deck, deckLimit;
             public double outboundGrade, returnGrade;
@@ -67,7 +71,7 @@ namespace Noodle.Mod
             public int mode, outbound, inbound, splitLanes, firstRoad, secondRoad, firstChoice, secondChoice;
             public int drawRoad, drawChoice, pointCount;
             public bool review, reverse, autoGrade, tiedStart, tiedEnd, closed, canClose;
-            public double elevationStep;
+            public double elevationStep, defaultStep;
             public double run, gap, taper, rise, along, across, height;
             public int transition, spiral;
             public bool over;
@@ -95,12 +99,20 @@ namespace Noodle.Mod
             base.OnCreate();
             tool = World.GetOrCreateSystemManaged<ConnectTool>();
             AddBinding(new TriggerBinding<string>("noodle", "command", tool.Command));
+            AddBinding(new ValueBinding<string>("noodle", "version", typeof(Mod).Assembly.GetName().Version.ToString(3)));
+            AddBinding(new TriggerBinding<string>("noodle", "openLink", OpenLink));
             AddBinding(new TriggerBinding<int>("noodle", "cursor", SetCursor));
             AddBinding(new TriggerBinding<int>("noodle", "editing", id =>
             {
                 if (id < 0 && editor != -id) return;
                 editor = id > 0 ? id : 0;
                 tool.Editing = editor != 0;
+            }));
+            // About owns Escape only. Draw, Undo and map clicks must keep
+            // working while the panel is visible beside the editor.
+            AddBinding(new TriggerBinding<int>("noodle", "about", id =>
+            {
+                if (id > 0 || tool.AboutToken == -id) tool.AboutToken = Math.Max(0, id);
             }));
             AddBinding(editKey = new ValueBinding<int>("noodle", "editKey", 0));
             AddBinding(markers = new ValueBinding<string>("noodle", "markers", "{}"));
@@ -115,9 +127,9 @@ namespace Noodle.Mod
             enterKey.AddBinding("<Keyboard>/numpadEnter");
             closeKey.performed += _ =>
             {
-                if (tool.Editing) requestedKey = -editor;
-                else if (!tool.Active || tool.Design.Mode != WorkMode.Move || !tool.Dragging && !tool.Design.Placed)
-                    closeRequested = true;
+                // ConnectTool handles map Escape once. Replaying it here
+                // could dismiss the toolbar after the tool has collapsed.
+                requestedKey = -EscapeTarget;
             };
             enterKey.performed += _ =>
             {
@@ -128,6 +140,17 @@ namespace Noodle.Mod
                 if (tool.Editing) requestedKey = editor;
                 else if (tool.Active && tool.Drawing && !tool.Draft.Review) finishRequested = true;
             };
+        }
+
+        // Only these destinations may leave the game. Never pass a URL from the UI to the OS.
+        private static void OpenLink(string destination)
+        {
+            switch (destination)
+            {
+                case "guide": UnityEngine.Application.OpenURL("https://github.com/akshayverma1/Noodle/wiki"); break;
+                case "feedback": UnityEngine.Application.OpenURL("https://github.com/akshayverma1/Noodle/issues"); break;
+                case "support": UnityEngine.Application.OpenURL("https://buymeacoffee.com/akshayverma"); break;
+            }
         }
 
         internal static string ShortcutLabel(ProxyBinding binding)
@@ -182,9 +205,9 @@ namespace Noodle.Mod
             toggleKey.shouldBeEnabled = false;
             closeKey.Disable();
             enterKey.Disable();
-            editor = requestedKey = 0;
+            editor = tool.AboutToken = requestedKey = 0;
             tool.Editing = false;
-            toggleRequested = closeRequested = finishRequested = false;
+            toggleRequested = finishRequested = false;
             base.OnStopRunning();
         }
 
@@ -232,15 +255,12 @@ namespace Noodle.Mod
         {
             // The UI can skip a game frame. Hold Return or Escape until the
             // field acknowledges it by ending or renewing its focus token.
-            if (!tool.Active || !tool.Editing || !UnityEngine.Application.isFocused ||
-                Math.Abs(requestedKey) != editor) requestedKey = 0;
+            if (!tool.Active || !UnityEngine.Application.isFocused ||
+                Math.Abs(requestedKey) != EscapeTarget) requestedKey = 0;
             if (requestedKey != sentKey) editKey.Update(sentKey = requestedKey);
-            if ((toggleRequested || closeRequested) && UnityEngine.Application.isFocused &&
+            if (toggleRequested && UnityEngine.Application.isFocused &&
                 !tool.Editing && !Game.Input.InputManager.instance.hasInputFieldFocus)
-            {
-                if (tool.Visible) tool.Command("cancel");
-                else if (toggleRequested) tool.Command("open");
-            }
+                tool.Command(tool.Visible ? "cancel" : "open");
             var keys = Keyboard.current;
             if (keys != null && tool.Active && tool.Drawing && !tool.Dragging && !tool.Editing &&
                 !Game.Input.InputManager.instance.hasInputFieldFocus && UnityEngine.Application.isFocused)
@@ -251,7 +271,7 @@ namespace Noodle.Mod
             if (finishRequested && tool.Active && tool.Drawing && !tool.Draft.Review && !tool.Dragging &&
                 !tool.Editing && !Game.Input.InputManager.instance.hasInputFieldFocus && UnityEngine.Application.isFocused)
                 tool.Command("finish");
-            toggleRequested = closeRequested = finishRequested = false;
+            toggleRequested = finishRequested = false;
             base.OnUpdate();
             if (!tool.Visible && !previous.active) return;
             var glyphs = tool.ChangedMarkers();
@@ -313,6 +333,10 @@ namespace Noodle.Mod
                 affectedNodes = d.Chain == null ? d.Mode == WorkMode.Move && d.Placed ? 1 : 0 : d.Chain.Count - 1,
                 underground = tool.Underground,
                 canUndo = tool.CanUndo, canRedo = tool.CanRedo, moveBusy = tool.MoveBusy, moveNote = tool.MoveNote,
+                historyReview = tool.HistoryReview,
+                junctionA = s.A?.AtJunction == true, junctionB = s.B?.AtJunction == true,
+                canReverseA = connector?.Back > 0 && s.CanReverseA, canReverseB = connector?.Back > 0 && s.CanReverseB,
+                reversedA = s.ReversedA, reversedB = s.ReversedB,
                 gradeLimits = Mod.Settings.UseGradeLimits,
                 limitRoads = Mod.Settings.LimitRoads, maxRoad = Mod.Settings.RoadGrade,
                 limitRail = Mod.Settings.LimitRail, maxRail = Mod.Settings.RailGrade,
@@ -321,6 +345,7 @@ namespace Noodle.Mod
                 slopeMode = (int)d.SlopeMode, autoEase = !d.Ease.HasValue,
                 outboundGrade = slope?.OutboundGrade ?? 0, returnGrade = slope?.ReturnGrade ?? 0,
                 rail = drawing ? tool.DrawRoad?.Rail == true : d.Active ? d.Pick?.First.Rail == true : s.A?.Rail == true,
+                path = drawing ? tool.DrawRoad?.Path == true : d.Active ? d.Pick?.First.Path == true : s.A?.Path == true,
                 trackKind = (int)(d.Pick?.First.Track ?? Game.Net.TrackTypes.None),
                 ease = slope?.Ease ?? 0, easeLimit = slope?.MaxEase ?? 0,
                 slideNodes = d.SlideNodes, limitHeight = d.LimitActive, limited = slope?.Limited == true,
@@ -329,16 +354,18 @@ namespace Noodle.Mod
                 peakMax = points == null ? 0 : d.MaxPeak,
                 deck = points == null ? 0 : d.LevelMetres, deckLimit = points == null ? 0 : d.DeckLimit,
                 pointCount = draft.Count, review = draft.Review, intersections = draft.Intersections, drawRoad = drawing ? tool.DrawRoad?.Index ?? 0 : 0,
-                drawChoice = drawing ? tool.DrawChoice : 0, reverse = draft.Reverse, autoGrade = draft.AutoGrade,
+                drawChoice = drawing ? tool.DrawChoice : 0, reverse = draft.Reverse, autoGrade = drawing ? draft.AutoGrade : s.AutoGrade,
                 tiedStart = draft.First.Attached, tiedEnd = draft.Last.Attached,
-                elevationStep = draft.Step, canClose = draft.CanClose, closed = draft.Closed,
+                elevationStep = draft.Step, defaultStep = Mod.Settings.DefaultStep, canClose = draft.CanClose, closed = draft.Closed,
                 dragging = tool.Dragging, rampLimit = d.RampLimit,
-                rampChange = d.RampChange ?? 2, laneAction = d.LaneAction, commonLanes = d.CommonCount, throughLanes = d.ThroughCount,
+                sharedRamp = d.Pick?.SharedRamp == true,
+                rampChange = d.Pick?.SharedRamp == true ? 0 : d.RampChange ?? 2, laneAction = d.LaneAction,
+                commonLanes = d.CommonCount, throughLanes = d.ThroughCount,
                 onRamp = d.Entry, splitLanes = d.SplitLanes, firstRoad = (d.Wider ?? d.First)?.Index ?? 0, secondRoad = d.Second?.Index ?? 0,
                 firstChoice = d.FirstChoice, secondChoice = d.SecondChoice,
                 inbound = d.Mode == WorkMode.Merge ? d.Outlet?.In ?? 0 : d.Pick?.In ?? 0,
                 outbound = d.Mode == WorkMode.Merge ? d.Inlet?.Out ?? 0 : d.Pick?.Out ?? 0,
-                gapFloor = d.GapFloor, tangentGap = d.TangentGap, tangentRamp = d.TangentRamp,
+                gapFloor = d.GapFloor, tangentGap = d.TangentGap, tangentRamp = d.TangentRamp, rampAngle = d.RampAngle,
                 run = d.Run, gap = d.Gap, taper = d.Taper, rise = drawing ? draft.Rise : d.Active ? d.Rise : s.Rise,
                 byHeight = drawing ? draft.ByHeight : d.Active ? d.ByHeight : s.ByHeight, autoRadius = s.AutoRadius,
                 along = d.Along, across = d.Across, height = drawing ? draft.Height : d.Height,
@@ -373,7 +400,7 @@ namespace Noodle.Mod
                 routingNote = tool.RoutingNote, needsReview = tool.NeedsReview, reviewRevision = tool.ReviewRevision,
                 curvature = curvature, elevation = elevation, grades = grades,
                 distances = distances, corners = corners, profileRevision = profileRevision,
-                canBuild = tool.CanBuild && !tool.Dragging, status = tool.BuildStatus
+                canBuild = tool.CanBuild && !tool.Dragging, canReset = tool.CanReset, status = tool.BuildStatus
             };
             if (!current.Equals(previous))
             {

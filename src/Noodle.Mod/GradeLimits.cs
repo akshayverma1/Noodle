@@ -13,6 +13,7 @@ namespace Noodle.Mod
         internal double Steepest { get; private set; }
         internal bool ExceedsGrade { get; private set; }
         private float saveSettingsAt;
+        private float lastDefaultStep;
         private (bool enabled, bool roads, float road, bool rail, float track) lastLimits;
         private (bool eased, float reach, bool auto, float angle, int transition, int spiral) lastGeometry;
 #if NOODLE_SMOKE
@@ -32,6 +33,8 @@ namespace Noodle.Mod
         private static (bool, float, bool, float, int, int) Geometry(NoodleSettings s) =>
             (s.Bloss, s.MoveReach, s.AutoAngle, s.RampAngle, s.EndTransitions, s.SpiralLength);
 
+        private double DefaultElevationStep => lastDefaultStep >= .001f ? Math.Round(lastDefaultStep, 3) : 10;
+
         private void ApplyPreferences()
         {
 #if NOODLE_SMOKE
@@ -40,6 +43,11 @@ namespace Noodle.Mod
             var s = Mod.Settings;
             if (s == null) return;
             lastGeometry = Geometry(s);
+            if (lastDefaultStep != s.DefaultStep || lastDefaultStep == 0)
+            {
+                lastDefaultStep = s.DefaultStep;
+                Draft.Step = Session.ElevationStep = Design.ElevationStep = DefaultElevationStep;
+            }
             // Restore the exact upper stop after float storage in Cities II.
             double angle = s.RampAngle >= (float)DesignValue.MaxAngle ? DesignValue.MaxAngle : Math.Max(0, s.RampAngle);
             Session.ApplySettings(s.Bloss, s.AutoAngle ? (double?)null : angle,
@@ -57,7 +65,7 @@ namespace Noodle.Mod
             var s = Mod.Settings;
             if (s == null) return;
             var now = (s.UseGradeLimits, s.LimitRoads, s.RoadGrade, s.LimitRail, s.RailGrade);
-            if (now.Equals(lastLimits) && lastGeometry.Equals(Geometry(s))) return;
+            if (now.Equals(lastLimits) && lastGeometry.Equals(Geometry(s)) && lastDefaultStep == s.DefaultStep) return;
             lastLimits = now;
             if (Design.Mode == WorkMode.Move && Design.Reach != s.MoveReach)
             {
@@ -77,7 +85,9 @@ namespace Noodle.Mod
 #endif
             var s = Mod.Settings;
             if (s == null) return false;
-            if (command == "settingsDefaults") s.ResetGeometry();
+            if (command == "settingsDefaults") { s.ResetGeometry(); lastDefaultStep = 0; }
+            else if (DesignValue.EditStep(command, "defaultStep", s.DefaultStep, out double step))
+                s.DefaultStep = (float)step;
             else if (command == "g2" || command == "g3") s.Bloss = command == "g3";
             else if (command == "angleAuto") s.AutoAngle = true;
             else if (DesignValue.GeometryEdit(command, Session.Angle, s.EndTransitions, s.SpiralLength,
@@ -87,10 +97,12 @@ namespace Noodle.Mod
                 else if (field == "spiral") s.SpiralLength = (int)number;
                 else s.EndTransitions = (int)number;
             }
+            else if (command == "reachFull") s.FullStretch = true;
+            else if (command == "reach-" && s.FullStretch) s.FullStretch = false;
             else if (command == "reach+" || command == "reach-")
                 s.MoveReach = (float)DesignValue.StepReach(s.MoveReach, command == "reach+");
-            else if (DesignValue.Read(command, out field, out number) && field == "reach")
-                s.MoveReach = (float)Math.Max(0, number);
+            else if (DesignValue.Read(command, out field, out number) && field == "reach" && number >= DesignValue.MinReach)
+                s.MoveReach = (float)number;
             else return false;
             saveSettingsAt = UnityEngine.Time.realtimeSinceStartup + .65f;
             CheckSettings();
@@ -166,6 +178,9 @@ namespace Noodle.Mod
         private bool CheckGrades(bool native, out string reason)
         {
             reason = "";
+            // History only submits a previously verified snapshot. Changes to
+            // the player's optional ceiling must not trap them in an edit.
+            if (replay != null) return true;
             double excess = 0, ceiling = 0;
             bool railway = false;
             float3 point = default;
@@ -175,6 +190,7 @@ namespace Noodle.Mod
             for (int i = 0; i < count; ++i)
             {
                 var prefab = native ? em.GetComponentData<PrefabRef>(geometry.Roads[i]).m_Prefab : plan.TypeAt(i);
+                if (em.HasComponent<PathwayData>(prefab)) continue;
                 bool track = em.HasComponent<TrackData>(prefab) && !em.HasComponent<RoadData>(prefab);
                 double limit = GradeLimit(track);
                 if (double.IsPositiveInfinity(limit)) continue;
@@ -182,6 +198,13 @@ namespace Noodle.Mod
                 var peak = GradeExtrema.Measure(P(c.a), P(c.b), P(c.c), P(c.d));
                 // Coordinates in the native data are single precision.
                 if (peak.Magnitude <= limit + .0005 || peak.Magnitude - limit <= excess) continue;
+                var original = plan.OriginalAt(native ? geometry.PartIndex(i) : i);
+                if (em.HasComponent<Curve>(original) && !double.IsInfinity(peak.Magnitude))
+                {
+                    var old = em.GetComponentData<Curve>(original).m_Bezier;
+                    double existing = GradeExtrema.Measure(P(old.a), P(old.b), P(old.c), P(old.d)).Magnitude;
+                    if (peak.Magnitude <= existing + .0005) continue;
+                }
                 excess = peak.Magnitude - limit;
                 ceiling = limit;
                 point = MathUtils.Position(c, (float)peak.Parameter);

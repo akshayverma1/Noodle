@@ -29,6 +29,10 @@ namespace Noodle.Mod
         internal Entity ParentPreview, OtherParentPreview;
         internal readonly Entity[] Types;
         internal readonly Entity[] Originals;
+        // A parallel copy has sources for structure and upgrades only. They
+        // must never become relocation targets on the game's definitions.
+        internal Entity[] CopySources;
+        internal bool CopyFlipped;
         internal HeightEdits Heights;
         internal int NativeCount;
         internal Entity TypeAt(int i) => Types == null ? Prefab : Types[i];
@@ -50,6 +54,26 @@ namespace Noodle.Mod
             if (Move != null && index >= Move.Cut && index < Move.Cut + Move.Added)
                 return Move.Run.Sections[Move.Cut].Id;
             return Entity.Null;
+        }
+
+        internal bool StructureMatches(EntityManager em, int index, Entity preview)
+        {
+            var mode = Design?.Mode;
+            if (mode != WorkMode.Move && mode != WorkMode.Slope && mode != WorkMode.Smooth &&
+                mode != WorkMode.Parallel) return true;
+            var source = CopySources?[index] ?? OriginalAt(index);
+            if (source == Entity.Null) source = SplitSource(index);
+            if (!em.HasComponent<PrefabRef>(source) ||
+                em.GetComponentData<PrefabRef>(source).m_Prefab != TypeAt(index) ||
+                !ElevationProfile.SameStructure(em, source, preview, CopyFlipped)) return false;
+            if (!RoadAttachments.KeepsFunctionalUpgrades(em, source, preview, CopyFlipped)) return false;
+            // Undoing an inserted grip rejoins two pieces. An unrelated
+            // upgrade to the second piece must not disappear in the join.
+            if (Move?.Removed != 2 || index != Move.Cut) return true;
+            var other = Move.Run.Sections[index + 1].Id;
+            return ElevationProfile.SameStructure(em, other, preview) &&
+                RoadAttachments.UpgradeWarning(em, source, preview, false) == null &&
+                RoadAttachments.UpgradeWarning(em, other, preview, false) == null;
         }
 
         internal void Submit(EntityManager em, EntityCommandBuffer output)
@@ -81,14 +105,19 @@ namespace Noodle.Mod
                     if (section != null && section.Id == original && course.m_StartPosition.m_Entity == section.Ends.m_End)
                         flags |= CreationFlags.Invert;
                 }
-                var definition = Define(output, course, TypeAt(i), original, flags);
-                var source = SplitSource(i);
-                if (source != Entity.Null) RoadAttachments.Copy(em, output, definition, source, TypeAt(i), course);
+                var definition = Define(output, course, TypeAt(i), original, flags, i);
+                if (CopySources != null)
+                    RoadAttachments.Copy(em, output, definition, CopySources[i], TypeAt(i), course, CopyFlipped);
+                else
+                {
+                    var source = SplitSource(i);
+                    if (source != Entity.Null) RoadAttachments.Copy(em, output, definition, source, TypeAt(i), course);
+                }
             }
         }
 
         internal static Entity Define(EntityCommandBuffer output, NetCourse course, Entity prefab,
-            Entity original = default, CreationFlags flags = 0)
+            Entity original = default, CreationFlags flags = 0, int index = -1)
         {
             var definition = output.CreateEntity();
             output.AddComponent(definition, new CreationDefinition
@@ -98,7 +127,7 @@ namespace Noodle.Mod
                 m_Flags = CreationFlags.SubElevation | flags
             });
             output.AddComponent(definition, course);
-            output.AddComponent(definition, new PlannedCurve { Curve = course.m_Curve });
+            output.AddComponent(definition, new PlannedCurve { Curve = course.m_Curve, Index = index });
             output.AddComponent(definition, new Updated());
             return definition;
         }
@@ -124,11 +153,14 @@ namespace Noodle.Mod
             var sourceA = highways.Find(em.GetComponentData<PrefabRef>(s.A.Edge).m_Prefab);
             var sourceB = highways.Find(em.GetComponentData<PrefabRef>(s.B.Edge).m_Prefab);
             build = highways.Connector(s, sourceA, sourceB);
+            if ((s.A.Path || s.B.Path || build?.Path == true) && (!s.A.Path || !s.B.Path || build?.Path != true ||
+                s.A.Opposite != build.Back || s.B.Opposite != build.Back))
+                return "Choose two path points with matching travel directions and an unlocked path.";
             if (s.A.Rail || s.B.Rail || build?.Rail == true)
             {
                 if (sourceA == null || sourceB == null || build == null || !s.A.Rail ||
                     s.A.Track != s.B.Track || s.A.Track != build.Track)
-                    return "Choose two open ends and a connector of the same track type.";
+                    return "Choose two points and a connector on the same kind of track.";
                 if (s.A.Opposite != build.Back || s.B.Opposite != build.Back ||
                     s.A.Count != build.Lanes || s.B.Count != build.Lanes)
                     return "Match one-way tracks with one-way tracks and two-way tracks with two-way tracks.";
@@ -147,18 +179,23 @@ namespace Noodle.Mod
                     var variant = highways.Variant(prefab, lanes, source.Opposite);
                     return variant != null && HighwayCatalog.Available(em, variant.Prefab);
                 }
-                s.SuggestBalance(build.Back == 0 ? build.Lanes : 0,
+                s.SuggestBalance(build.Road && build.Back == 0 ? build.Lanes : 0,
                     CanChange(s.A, s.A.Count - build.Lanes), CanChange(s.B, s.B.Count + build.Lanes));
             }
-            var error = JoinPoint.Read(em, s.A, s.LaneA, true, build, s.B.Pose(s.LaneB), s.Loop, s.AngleA, out from);
+            var error = JoinPoint.Read(em, s, true, build, out from);
             if (error != null) return error;
-            error = JoinPoint.Read(em, s.B, s.LaneB, false, build, s.A.Pose(s.LaneA), s.Loop, s.AngleB, out to);
+            error = JoinPoint.Read(em, s, false, build, out to);
             if (error != null) return error;
             if (build.Back > 0 && (!from.Interior && s.A.Opposite == 0 || !to.Interior && s.B.Opposite == 0))
                 return "One end only carries traffic one way. Choose a one-way connector.";
             error = from.AlignLanes(em, highways, s.ChangeA, s.AfterA, build, s.AlignA) ??
                 to.AlignLanes(em, highways, s.ChangeB, s.AfterB, build, s.AlignB);
             if (error != null) return error;
+            // Both branches choose their direction from the original host
+            // tangents, before either heading has turned into the connector.
+            var approach = from.Pose;
+            from.AimBranch(s, to.Pose);
+            to.AimBranch(s, approach);
             var start = from.Pose;
             var end = to.Pose;
             if (s.Loop)
@@ -179,7 +216,8 @@ namespace Noodle.Mod
                 NativeFit match = null;
                 bool Accept(ConnectPath candidate) =>
                     FitRoute(candidate, entry, exit, width, out match) ||
-                    !s.UseStockForkA && !s.UseStockForkB && NativeFit.TryFit(candidate, out match, NativeFit.MinimumSpan) ||
+                    (entry.TrackSwitch || exit.TrackSwitch || !s.UseStockForkA && !s.UseStockForkB) &&
+                    NativeFit.TryFit(candidate, out match, NativeFit.MinimumSpan) ||
                     NativeFit.TryTightLoop(candidate, out match);
                 s.FitLoop(start, end, from.Room, to.Room, from.Move, to.Move, from.Turn, to.Turn,
                     width * .5, fitLoop ? Accept : null, from.LevelRun, to.LevelRun,
@@ -215,7 +253,7 @@ namespace Noodle.Mod
                 bool AllowNode(LanePose p) => from.AllowsNode(p, clearOpenEnds, insetA) &&
                     to.AllowsNode(p, clearOpenEnds, insetB);
                 Func<LanePose, bool> allow = clearOpenEnds || from.Interior || to.Interior || from.Existing || to.Existing ||
-                    from.Moved || to.Moved ? AllowNode : null;
+                    from.TrackSwitch || to.TrackSwitch || from.Moved || to.Moved ? AllowNode : null;
                 return NativeFit.TryFitWithFallback(path, out candidate, NativeFit.PreferredSpan(width), allow);
             }
             bool clear = path.IsLoop && (!from.Interior || !to.Interior);
@@ -246,27 +284,16 @@ namespace Noodle.Mod
             var error = Align(em, s, highways, out var build, out var from, out var to, out var path, true, out var fit);
             if (error != null) return error;
             var prefab = build.Prefab;
-            var start = from.Pose;
-            var end = to.Pose;
             var data = terrain.GetHeightData(true);
             var geometry = em.GetComponentData<NetGeometryData>(prefab);
             var width = geometry.m_DefaultWidth;
-            double dx = end.X - start.X, dy = end.Y - start.Y;
-            bool mustAdvance = !s.Loop && !ConnectSolver.ReturnTurn(start, end);
-            foreach (var p in path.Points)
-            {
-                if (mustAdvance && p.Tx * dx + p.Ty * dy <= 0)
-                    return "Bend doubles back. Reduce the offset.";
-                if (p.FoldsInsideEdge(width))
-                    return "The inside edge folds over. Widen the turn.";
-            }
 
             // The first pass keeps nodes clear of both original footprints.
-            // A narrowing can free space inside that footprint. Try the same
-            // curve with the usual subdivision and let the preview check the
-            // replacement lanes and shoulders before enabling Build.
-            bool insetA = s.UseStockForkA && !path.IsLoop && (from.Interior || from.SharedTaper);
-            bool insetB = s.UseStockForkB && !path.IsLoop && (to.Interior || to.SharedTaper);
+            // When a road tapers or two tracks share a junction, the native
+            // cut can fit closer. Retry the same curve with normal subdivision
+            // and let the game check the actual geometry in either ruleset.
+            bool insetA = !from.TrackSwitch && s.UseStockForkA && !path.IsLoop && (from.Interior || from.SharedTaper);
+            bool insetB = !to.TrackSwitch && s.UseStockForkB && !path.IsLoop && (to.Interior || to.SharedTaper);
             if (fit == null && !FitRoute(path, from, to, width, out fit, insetA, insetB) &&
                 (!(insetA || insetB) || !FitRoute(path, from, to, width, out fit)) &&
                 !NativeFit.TryFit(path, out fit, NativeFit.MinimumSpan))
@@ -279,7 +306,7 @@ namespace Noodle.Mod
             plan = new RoadPlan(prefab, courses, path) { Start = from, End = to, BuildType = build };
             var problem = ElevationProfile.PrepareLoop(em, terrain, plan);
             if (problem != null) { plan = null; return problem; }
-            return build.Rail ? "Checking track…" : "Checking road…";
+            return build.Path ? "Checking path…" : build.Rail ? "Checking track…" : "Checking road…";
         }
     }
 }

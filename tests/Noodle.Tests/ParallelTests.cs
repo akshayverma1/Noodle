@@ -150,6 +150,22 @@ namespace Noodle.Tests
                 pair.Length != 2 || pair[0].Curve.A.Y != 12 || pair[1].Source != 1 || pair[1].Curve.D.X != 140)
                 throw new Exception("Offset changed the sign or lost a straight");
             CheckCorners(line, corner);
+            // A 16 m offset leaves a 6 m inner radius on the narrow road.
+            // Applying the 16 m approach's width to that bend would reject it.
+            var bend = Euler(14, 1d / 22, 1d / 22);
+            var mouth = bend.At(0);
+            LanePose Before(double back) => new LanePose(mouth.X - back * mouth.Tx,
+                mouth.Y - back * mouth.Ty, mouth.Z, mouth.Tx, mouth.Ty);
+            var wideThenNarrow = new[] { new[] { Before(72), Before(48), Before(24), mouth }, Points(bend) };
+            var narrowResult = ParallelFit.TryFit(wideThenNarrow, 16, new[] { 8d, 4 }, out var narrow);
+            if (narrowResult != ParallelFit.Problem.None || narrow[0].Source != 0 || narrow[1].Source != 1 ||
+                ParallelFit.TryFit(wideThenNarrow, 16, new[] { 4d, 8 }, out _) != ParallelFit.Problem.Fold ||
+                ParallelFit.TryFit(wideThenNarrow, 20, new[] { 8d, 4 }, out _) != ParallelFit.Problem.Fold ||
+                ParallelFit.TryFit(wideThenNarrow, 16, new[] { 8d }, out _) != ParallelFit.Problem.Fit)
+                throw new Exception($"Parallel must check folds against each section's actual width ({narrowResult})");
+            if (ParallelFit.TryFit(new[] { line, corner }, -14, new[] { 7d, 4 }, out var rounded) != ParallelFit.Problem.None ||
+                rounded.Length != 3 || rounded[1].Source != 0 || rounded[1].From != 1 || rounded[1].To != 1)
+                throw new Exception("Mixed-width round corner lost the preceding section");
             Console.WriteLine($"Parallel offsets {tested} curves, {pieces} pieces, {samples} normals. Worst gap {worst:F5} m, height {vertical:F5} m.");
         }
     }

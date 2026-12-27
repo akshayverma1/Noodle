@@ -145,6 +145,7 @@ namespace Noodle.Mod
                 // Hands-on practice has no frame limit. Once the initial
                 // preview is ready, never dispatch another scripted action.
                 if (frame == 500) return;
+                if (Has("Logo")) { RunLogoPictures(); return; }
                 if (Has("Gallery")) { RunGallery(); return; }
                 if (frame == 64 && globalAnarchy != null)
                 {
@@ -622,7 +623,7 @@ namespace Noodle.Mod
         {
             if (!loop) return;
             tool.Command("loop");
-            if (Has("LoopUnder")) tool.Command("under");
+            tool.Command(Has("LoopUnder") ? "under" : "over");
             if (Has("Return")) tool.Command(Has("Mirror") ? "right" : "left");
             if (!interactive) for (int i = 0; i < 5; ++i) tool.Command("radius+5");
         }

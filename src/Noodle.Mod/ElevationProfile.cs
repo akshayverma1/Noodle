@@ -28,6 +28,43 @@ namespace Noodle.Mod
         internal static bool BelowGround(EntityManager em, Entity id) =>
             em.HasComponent<Elevation>(id) && math.any(em.GetComponentData<Elevation>(id).m_Elevation < 0);
 
+        // Elevation controls the structure on each side. Absolute world height
+        // belongs to the node and curve, even on a road that flattens terrain.
+        internal static float2 Stored(EntityManager em, Entity id) =>
+            id != Entity.Null && em.HasComponent<Elevation>(id)
+                ? em.GetComponentData<Elevation>(id).m_Elevation : default;
+
+        internal static StructureProfile Read(EntityManager em, Entity source)
+        {
+            var ends = em.GetComponentData<Edge>(source);
+            return new StructureProfile(Stored(em, ends.m_Start), Stored(em, source), Stored(em, ends.m_End));
+        }
+
+        internal static bool SameStructure(EntityManager em, Entity source, Entity other, bool flip = false)
+        {
+            if (!em.HasComponent<Composition>(source) || !em.HasComponent<Composition>(other)) return false;
+            var before = em.GetComponentData<Composition>(source).m_Edge;
+            var after = em.GetComponentData<Composition>(other).m_Edge;
+            return em.HasComponent<NetCompositionData>(before) && em.HasComponent<NetCompositionData>(after) &&
+                StructureProfile.Matches(em.GetComponentData<NetCompositionData>(before).m_Flags,
+                    em.GetComponentData<NetCompositionData>(after).m_Flags, flip);
+        }
+
+        internal static void KeepOffsets(EntityManager em, ref NetCourse course, Entity source)
+        {
+            var a = course.m_StartPosition.m_Entity;
+            var b = course.m_EndPosition.m_Entity;
+            float2 inserted = default;
+            if (a == Entity.Null || b == Entity.Null)
+            {
+                var prefab = em.GetComponentData<PrefabRef>(source).m_Prefab;
+                inserted = Read(em, source).Interior(em.GetComponentData<NetGeometryData>(prefab));
+            }
+            course.m_Elevation = Stored(em, source);
+            course.m_StartPosition.m_Elevation = a == Entity.Null ? inserted : Stored(em, a);
+            course.m_EndPosition.m_Elevation = b == Entity.Null ? inserted : Stored(em, b);
+        }
+
         internal static void SetOffsets(ref TerrainHeightData terrain, ref NetCourse course, float threshold)
         {
             float a = course.m_Curve.a.y - TerrainUtils.SampleHeight(ref terrain, course.m_Curve.a);
@@ -86,33 +123,6 @@ namespace Noodle.Mod
             var heights = terrain.GetHeightData(true);
             OpenDeck(ref heights, plan, upper, em.GetComponentData<NetGeometryData>(plan.Prefab).m_ElevationLimit);
             return null;
-        }
-
-        // Only Slope needs to locate crossing roads for pillar placement.
-        internal static void SpaceSupports(EntityManager em, TerrainSystem terrain, RoadPlan plan)
-        {
-            if (plan.Heights.Nodes.Count == 0) return;
-            var tree = terrain.World.GetExistingSystemManaged<Game.Net.SearchSystem>().GetNetSearchTree(true, out var writer);
-            writer.Complete();
-            using (var list = new NativeList<Entity>(Allocator.Temp))
-            {
-                for (int index = 0; index < plan.Courses.Length; ++index)
-                {
-                    var course = plan.Courses[index];
-                    if (!plan.Heights.Edges.ContainsKey(plan.OriginalAt(index))) continue;
-                    list.Clear();
-                    var search = new Nearby { Box = MathUtils.Expand(MathUtils.Bounds(course.m_Curve.xz), 1), Roads = list };
-                    tree.Iterate(ref search);
-                    foreach (var e in list)
-                    {
-                        if (plan.Heights.Edges.ContainsKey(e) || !em.HasComponent<Edge>(e) || !em.HasComponent<Curve>(e) ||
-                            em.HasComponent<Temp>(e) || em.HasComponent<Deleted>(e) ||
-                            (!em.HasComponent<Road>(e) && (!em.HasComponent<PrefabRef>(e) ||
-                                !em.HasComponent<TrackData>(em.GetComponentData<PrefabRef>(e).m_Prefab)))) continue;
-                        plan.Heights.ClearSpan(em, plan.TypeAt(index), course, e, em.GetComponentData<Curve>(e).m_Bezier);
-                    }
-                }
-            }
         }
     }
 }

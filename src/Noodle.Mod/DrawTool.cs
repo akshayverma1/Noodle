@@ -37,7 +37,7 @@ namespace Noodle.Mod
             var stock = Highways.Stock(2) ?? Highways.Stock(1);
             if (stock != null) return stock;
             foreach (var type in Highways.Entries)
-                if (type.Lanes == 1 && type.Back == 1 && !type.Rail && !type.Highway && !type.Custom) return type;
+                if (type.Lanes == 1 && type.Back == 1 && type.Road && !type.Highway && !type.Custom) return type;
             return Highways.At(1);
         }
 
@@ -73,7 +73,16 @@ namespace Noodle.Mod
 
         // A cursor over the last bit of grass just beyond the asphalt should
         // find the end even if the player never hovered the road itself.
-        internal bool TryDrawEnd(Entity target, float3 hit, out DrawPoint point, bool project = false)
+        private bool DrawMatches(HighwaySection road, int replacing)
+        {
+            if (road == null) return false;
+            var choice = Highways.Find(drawChoice);
+            if (choice != null) return choice.Matches(road);
+            var fixedEnd = replacing == 0 ? Draft.Last.Road : Draft.First.Road;
+            return fixedEnd == null || fixedEnd.SameNetwork(road);
+        }
+
+        internal bool TryDrawEnd(Entity target, float3 hit, out DrawPoint point, bool project = false, int replacing = -1)
         {
             DrawPoint nearest = default;
             float best = HighwayLanes.SnapMetres * HighwayLanes.SnapMetres + .001f;
@@ -96,7 +105,7 @@ namespace Noodle.Mod
                         math.abs(location.y - hit.y - Draft.Height) > 6 && math.abs(location.y - hit.y) > 6) return;
                     var road = drawMagnet.Node == node && drawMagnet.Road?.Id == edge && drawMagnet.Current(EntityManager)
                         ? drawMagnet.Road : HighwaySection.Read(EntityManager, edge, true);
-                    if (road == null) return;
+                    if (!DrawMatches(road, replacing)) return;
                     best = distance;
                     nearest = new DrawPoint(location, road, atEnd);
                 }
@@ -126,30 +135,31 @@ namespace Noodle.Mod
 
         // Open ends extend in the road's heading. A point on the side of
         // a road instead terminates a branch and leaves the heading free.
-        internal bool TryDrawJunction(Entity target, float3 hit, out DrawPoint point)
+        internal bool TryDrawJunction(Entity target, float3 hit, out DrawPoint point, int replacing = -1)
         {
             point = default;
-            if (!Draft.Intersections || Draft.Closed || DrawRoad?.Rail == true) return false;
-            if (HighwaySection.Degree(EntityManager, target) == 2)
-                target = EntityManager.GetBuffer<ConnectedEdge>(target, true)[0].m_Edge;
+            if (!Draft.Intersections || Draft.Closed) return false;
+            bool directNode = HighwaySection.Degree(EntityManager, target) >= 2;
             var best = float.PositiveInfinity;
             var result = default(DrawPoint);
             var heights = terrain.GetHeightData(true);
             void Inspect(Entity edge)
             {
-                if (!EntityManager.HasComponent<Road>(edge) || EntityManager.HasComponent<Temp>(edge) ||
-                    EntityManager.HasComponent<Deleted>(edge)) return;
-                var road = HighwaySection.Read(EntityManager, edge);
-                if (road == null) return;
+                var road = HighwaySection.Read(EntityManager, edge, true);
+                if (!DrawMatches(road, replacing)) return;
                 float distance = MathUtils.Distance(road.Axis.xz, hit.xz, out float t);
-                if (distance > math.max(3, road.Width * .5f) || distance >= best) return;
+                bool atNode = directNode && (road.Ends.m_Start == target || road.Ends.m_End == target);
+                if (!atNode && distance > math.max(3, road.Width * .5f) || distance >= best) return;
                 var at = MathUtils.Position(road.Axis, t);
                 // Reuse a nearby through node instead of leaving a tiny stub.
-                bool end = t > .5f;
-                if (math.distance(at.xz, (end ? road.Axis.d : road.Axis.a).xz) <= HighwayLanes.SnapMetres)
+                bool end = atNode ? road.Ends.m_End == target : t > .5f;
+                int degree = 0;
+                if (atNode || math.distance(at.xz, (end ? road.Axis.d : road.Axis.a).xz) <=
+                    math.min(HighwayLanes.SnapMetres, .3f * math.distance(road.Axis.a.xz, road.Axis.d.xz)))
                 {
                     var node = end ? road.Ends.m_End : road.Ends.m_Start;
-                    if (HighwaySection.Degree(EntityManager, node) != 2) return;
+                    degree = HighwaySection.Degree(EntityManager, node);
+                    if (degree < 2) return;
                     at = EntityManager.GetComponentData<Node>(node).m_Position;
                     t = end ? 1 : 0;
                 }
@@ -157,13 +167,15 @@ namespace Noodle.Mod
                 // from terrain, so adding it to the ray hit counts it twice.
                 // A direct first click can start on the deck. Subsequent points
                 // must match the chosen level, even when the cursor crosses it.
-                bool startHere = Draft.Count == 0 && edge == target && Draft.Height == 0 &&
+                bool startHere = Draft.Count == 0 && (edge == target || atNode) && Draft.Height == 0 &&
                     math.abs(at.y - hit.y) <= 1;
                 if (!startHere && math.abs(at.y - TerrainUtils.SampleHeight(ref heights, at) - Draft.Height) > 1) return;
                 best = distance;
-                result = new DrawPoint(at, road, t == 1, station: t);
+                result = new DrawPoint(at, road, t == 1, station: t, degree: degree);
             }
-            Inspect(target);
+            if (directNode)
+                foreach (var link in EntityManager.GetBuffer<ConnectedEdge>(target, true)) Inspect(link.m_Edge);
+            else Inspect(target);
             if (!result.Attached) NearbyRoads(hit, Inspect);
             point = result;
             return result.Junction;
@@ -183,16 +195,18 @@ namespace Noodle.Mod
                 at.xz = gripOrigin.xz + current.xz - start.xz;
                 if (entity == Entity.Null) at.y = TerrainUtils.SampleHeight(ref data, at);
             }
-            if (Snap && !Draft.Closed && (!moving || index == 0 || index == Draft.Count - 1) && TryDrawEnd(entity, at, out p, !moving))
+            int replacing = moving ? index : -1;
+            if (Snap && !Draft.Closed && (!moving || index == 0 || index == Draft.Count - 1) && TryDrawEnd(entity, at, out p, !moving, replacing))
             {
                 drawMagnet = p;
-                snap = Underground ? "Tunnel end" : p.Road.Rail ? "Open track end" : "Open road end";
+                snap = Underground ? "Tunnel end" : p.Road.Path ? "Open path end" : p.Road.Rail ? "Open track end" : "Open road end";
                 return true;
             }
             drawMagnet = default;
-            if ((!moving || index == 0 || index == Draft.Count - 1) && TryDrawJunction(entity, at, out p))
+            if ((!moving || index == 0 || index == Draft.Count - 1) && TryDrawJunction(entity, at, out p, replacing))
             {
-                snap = "Join this road";
+                snap = p.Node != Entity.Null ? "Join this junction" :
+                    p.Road.Path ? "Join this path" : p.Road.Rail ? "Join this track" : "Join this road";
                 return true;
             }
             if (SnapAxis && (index > 0 || moving && Draft.Count > 1))

@@ -42,6 +42,7 @@
     <Compile Include="..\..\tests\game\ElasticSmoke.cs" Link="ElasticSmoke.cs" />
     <Compile Include="..\..\tests\game\InteractionSmoke.cs" Link="InteractionSmoke.cs" />
     <Compile Include="..\..\tests\game\EditingChecks.cs" Link="EditingChecks.cs" />
+    <Compile Include="..\..\tests\game\PathChecks.cs" Link="PathChecks.cs" />
     <Compile Include="..\..\tests\game\RampRetryChecks.cs" Link="RampRetryChecks.cs" />
     <Compile Include="..\..\tests\game\ElevatedChecks.cs" Link="ElevatedChecks.cs" />
     <Compile Include="..\..\tests\game\RouteEditingChecks.cs" Link="RouteEditingChecks.cs" />
@@ -99,6 +100,6 @@
     </Reference>
     <Reference Update="System;System.Core;System.Data" Private="false" />
     <None Update="Noodle.mjs;Noodle.css;NOTICE.txt" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' != 'SaveCheck'" />
-    <None Update="Icons\*.svg;Icons\*.txt" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' != 'SaveCheck'" />
+    <None Update="Icons\*.svg;Icons\*.txt;Icons\logo-animation.png" CopyToOutputDirectory="PreserveNewest" Condition="'$(Configuration)' != 'SaveCheck'" />
   </ItemGroup>
 </Project>

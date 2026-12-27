@@ -65,7 +65,7 @@ function show() {
 }
 window["cs2/api"] = {
     bindValue:(_,name)=>name,
-    useValue:key=>key==="editKey"?0:key==="shortcut"?"Ctrl + Shift + N":JSON.stringify(key==="catalog"?roadData:key==="markers"?{}:state),
+    useValue:key=>key==="version"?"0.0.0":key==="editKey"?0:key==="shortcut"?"Ctrl + Shift + N":JSON.stringify(key==="catalog"?roadData:key==="markers"?{}:state),
     trigger:(_,channel,action)=>{
         if(channel==="cursor"){state.cursor=action;return;}
         if(channel!=="command")return;

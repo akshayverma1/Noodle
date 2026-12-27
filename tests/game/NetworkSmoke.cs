@@ -116,7 +116,7 @@ namespace Noodle.Mod
                 {
                     tool.TestLimits = false;
                     if (!tool.CanBuild || !tool.Session.AutoRadius || tool.Session.CentreMoved ||
-                        tool.ExceedsGrade || tool.Session.Path?.Crossing == null)
+                        tool.ExceedsGrade || tool.Session.Path?.Crossing?.Over != (index == 5))
                         throw new Exception("Automatic loop with the road limit: " + tool.BuildStatus);
                     var path = tool.Session.Path;
                     double peak = 0;

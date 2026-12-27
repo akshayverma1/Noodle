@@ -188,10 +188,14 @@ namespace Noodle.Mod
                     for (int i = 0; i < math.abs(delta); ++i)
                         tool.Command((start ? "a" : "b") + (delta > 0 ? "+" : "-"));
                 }
-                void Gap(float3 first, float3 last, int lanes, bool turn = false)
+                void Gap(float3 first, float3 last, int lanes, string deck = null)
                 {
                     tool.Command("road-" + tool.Highways.Standard[lanes - 1]);
-                    if (turn) tool.Command("loop");
+                    if (deck != null)
+                    {
+                        tool.Command("loop");
+                        tool.Command(deck);
+                    }
                     Pick(AtEnd(first, false), first, 1);
                     Pick(AtEnd(last, true), last, 1);
                     if (session.A?.FreeNode(EntityManager, true) == Entity.Null ||
@@ -240,17 +244,16 @@ namespace Noodle.Mod
                         break;
                     case "loop":
                         FocusPractice(465, 168, 468, .026f);
-                        Gap(PadAt(355, 245), PadAt(355, 91), 1, true);
+                        Gap(PadAt(355, 245), PadAt(355, 91), 1, "over");
                         break;
                     case "under":
                         FocusPractice(432, 476, 710, .10f);
-                        Gap(PadAt(260, 304), PadAt(624, 304), 1, true);
+                        Gap(PadAt(260, 304), PadAt(624, 304), 1, "under");
                         tool.Command("left");
-                        tool.Command("under");
                         break;
                     case "slide":
                         FocusPractice(-253, 235, 584, .045f);
-                        Gap(SlideA, SlideB, 1, true);
+                        Gap(SlideA, SlideB, 1, "over");
                         tool.Command("right");
                         tool.Command("slide");
                         break;
@@ -364,7 +367,7 @@ namespace Noodle.Mod
                         break;
                     case "tangent":
                         FocusPractice(425, -105, 552, .065f);
-                        Gap(PadAt(406, 6), PadAt(626, -90), 1, true);
+                        Gap(PadAt(406, 6), PadAt(626, -90), 1, "over");
                         break;
                     case "bend-exit":
                         FocusPractice(-404, 542, 312, .059f);

@@ -19,6 +19,7 @@ namespace Noodle.Mod
     internal sealed partial class DrawPlan
     {
         internal readonly List<JoinPoint> Junctions = new List<JoinPoint>();
+        internal bool SkippedCrossing;
 
         internal void BeginCheck()
         {
@@ -64,6 +65,8 @@ namespace Noodle.Mod
             string Add(HighwaySection host, float t, double at)
             {
                 var position = MathUtils.Position(host.Axis, t);
+                var node = t == 0 ? host.Ends.m_Start : t == 1 ? host.Ends.m_End : Entity.Null;
+                if (node != Entity.Null) position = em.GetComponentData<Node>(node).m_Position;
                 foreach (var cut in anchors)
                 {
                     if (math.distance(cut.Value.Position, position) <= .075f && Math.Abs(cut.Key - at) < .075) return null;
@@ -72,22 +75,29 @@ namespace Noodle.Mod
                         return "The route meets the same road section twice. Build one crossing at a time.";
                 }
 
-                var node = Entity.Null;
                 HighwayLanes lanes;
-                if (t == 0 || t == 1)
+                bool outgoing = true;
+                if (node != Entity.Null)
                 {
-                    node = t == 0 ? host.Ends.m_Start : host.Ends.m_End;
-                    if (HighwaySection.Degree(em, node) != 2 ||
-                        !HighwayLanes.TrySnapTransition(em, node, position, true, false, out lanes) ||
-                        !lanes.Transition.Continuous)
-                        return "Move the intersection away from the junction or lane change.";
-                    host = lanes.Transition.Wide;
-                    t = host.Ends.m_End == node ? 1 : 0;
+                    int degree = HighwaySection.Degree(em, node);
+                    if (!host.Rail && !host.Path && degree == 2 &&
+                        HighwayLanes.TrySnapTransition(em, node, position, true, false, out lanes))
+                    {
+                        host = lanes.Transition.Wide;
+                        t = host.Ends.m_End == node ? 1 : 0;
+                    }
+                    else
+                    {
+                        outgoing = (t == 1 ? host.Forward : host.Backward) > 0;
+                        if (!HighwayLanes.AtNode(host, node, position, degree, outgoing, out lanes))
+                            return "Choose a junction or move the point farther along the section.";
+                    }
                 }
+                else if (host.Path || host.Rail) lanes = HighwayLanes.BranchPoint(host, t);
                 else if (!HighwayLanes.TryFromCurves(host.Id, position, false, false, host.Snapshot,
                     out lanes, out _)) return "Choose an ordinary road section for the intersection.";
 
-                var join = new JoinPoint { Source = lanes, Centre = host.Axis, Node = node, Prefab = host.Type, T = t, Outgoing = true };
+                var join = new JoinPoint { Source = lanes, Centre = host.Axis, Node = node, Prefab = host.Type, T = t, Outgoing = outgoing };
                 parents.Add(host);
                 Junctions.Add(join);
                 anchors.Add(at, join);
@@ -106,6 +116,9 @@ namespace Noodle.Mod
                 if (issue != null) return issue;
             }
 
+            // A switch is intentional. Crossing an unrelated track on the
+            // way to it must never create an extra switch.
+            if (road.Rail) return FitContacts(out fit);
             var tree = terrain.World.GetExistingSystemManaged<Game.Net.SearchSystem>().GetNetSearchTree(true, out var writer);
             writer.Complete();
             using (var nearby = new NativeList<Entity>(Allocator.Temp))
@@ -118,15 +131,19 @@ namespace Noodle.Mod
                     tree.Iterate(ref query);
                     foreach (var id in nearby)
                     {
-                        if (!em.HasComponent<Road>(id) || !em.HasComponent<Curve>(id) ||
+                        if (!(road.Path ? Pathway.IsEdge(em, id) : em.HasComponent<Road>(id)) || !em.HasComponent<Curve>(id) ||
                             em.HasComponent<Temp>(id) || em.HasComponent<Deleted>(id)) continue;
                         var axis = em.GetComponentData<Curve>(id).m_Bezier;
-                        if (!DrawPoint.CrossesAtGrade(c, axis, out float2 hit)) continue;
+                        if (!DrawPoint.CrossesAtGrade(c, axis, out float2 hit, out var skipped))
+                        {
+                            if (skipped && first.Road?.Id != id && last.Road?.Id != id) SkippedCrossing = true;
+                            continue;
+                        }
                         var p = MathUtils.Position(c, hit.x);
                         var q = MathUtils.Position(axis, hit.y);
                         if (part.Start == 0 && math.distance(c.a.xz, p.xz) < .05f && first.Attached ||
                             part.End == path.Length && math.distance(c.d.xz, p.xz) < .05f && last.Attached) continue;
-                        var host = HighwaySection.Read(em, id);
+                        var host = HighwaySection.Read(em, id, road.Path);
                         if (host == null) continue;
                         float t = math.distance(q.xz, axis.a.xz) < .05f ? 0 : math.distance(q.xz, axis.d.xz) < .05f ? 1 : hit.y;
                         // The Bézier parameter is not a distance. Project
@@ -145,10 +162,14 @@ namespace Noodle.Mod
                     }
                 }
             }
-            if (cuts.Count == 0) return null;
-            cuts.Sort((a, b) => a.at.CompareTo(b.at));
-            return draft.FitJunctions(cuts, minSpan, out fit) ? null :
-                "Give the intersection more room. Move a nearby point or ease the bend.";
+            return cuts.Count == 0 ? null : FitContacts(out fit);
+
+            string FitContacts(out NativeFit result)
+            {
+                cuts.Sort((a, b) => a.at.CompareTo(b.at));
+                return draft.FitJunctions(cuts, minSpan, out result) ? null :
+                    "Give the intersection more room. Move a nearby point or ease the bend.";
+            }
         }
 
         // Both ends of a split refer to the same confirmed contact. Snap

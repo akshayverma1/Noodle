@@ -4,86 +4,103 @@ using Unity.Entities;
 
 namespace Noodle.Mod
 {
-    // Adapted from Network Tools, PathSelectionToolSystem.PathFinding.cs
-    // (Luca Rager, MIT, see NOTICE.txt). Breadth first in either direction.
-    // Keep the frontier while A is active so moving over another segment
-    // doesn't start the same search over again on every pointer update.
+    // Once A is chosen, visit every eligible arm. B determines which branch
+    // to follow. The same route tree is shared by hover and the committed pick.
     internal sealed class SlopeRoute
     {
         private readonly Entity start;
-        private readonly Queue<Entity> pending = new Queue<Entity>();
-        private readonly Dictionary<Entity, (Entity Parent, Entity Edge, int Depth)> path =
-            new Dictionary<Entity, (Entity, Entity, int)>();
+        private readonly HighwaySection family;
+        private readonly WorkMode mode;
+        private readonly SectionSearch paths;
 
-        internal SlopeRoute(Entity start)
+        internal SlopeRoute(HighwayPick first, WorkMode tool)
         {
-            this.start = start;
-            path.Add(start, default);
-            pending.Enqueue(start);
+            start = first.Node;
+            mode = tool;
+            family = first.First;
+            paths = new SectionSearch(start);
         }
 
-        private bool Reach(EntityManager em, Entity end, Entity alternative = default)
+        private bool Eligible(EntityManager em, Entity id)
         {
-            while (!path.ContainsKey(end) && !path.ContainsKey(alternative))
+            if (!HighwaySection.HeightEdge(em, id)) return false;
+            if (mode == WorkMode.Slope) return true;
+            var prefab = em.GetComponentData<Game.Prefabs.PrefabRef>(id).m_Prefab;
+            if (mode == WorkMode.Parallel && !HighwayCatalog.Available(em, prefab, family.Rail)) return false;
+            if (family.Path) return em.HasComponent<Game.Prefabs.PathwayData>(prefab);
+            if (family.Rail) return !em.HasComponent<Road>(id) && TrackGeometry.Kind(em, prefab) == family.Track;
+            return em.HasComponent<Road>(id);
+        }
+
+        private void Survey(EntityManager em)
+        {
+            while (paths.Next(out var current))
             {
-                if (pending.Count == 0) return false;
-                var current = pending.Dequeue();
                 if (HighwaySection.Degree(em, current) < 1) continue;
-                var connected = em.GetBuffer<ConnectedEdge>(current, true);
-                int depth = path[current].Depth + 1;
-                for (int i = 0; i < connected.Length; ++i)
+                foreach (var link in em.GetBuffer<ConnectedEdge>(current, true))
                 {
-                    var id = connected[i].m_Edge;
-                    if (!em.HasComponent<Edge>(id)) continue;
+                    var id = link.m_Edge;
+                    if (!Eligible(em, id)) continue;
                     var edge = em.GetComponentData<Edge>(id);
                     var next = edge.m_Start == current ? edge.m_End : edge.m_Start;
-                    if (next == Entity.Null || path.ContainsKey(next) || !HighwaySection.HeightEdge(em, id)) continue;
-                    path.Add(next, (current, id, depth));
-                    pending.Enqueue(next);
+                    var curve = em.GetComponentData<Curve>(id);
+                    paths.Visit(current, id, next, curve.m_Length > 0 ? curve.m_Length :
+                        Colossal.Mathematics.MathUtils.Length(curve.m_Bezier));
                 }
             }
-            return true;
         }
 
-        // Once per A, complete the same search used to find B. Reuse the
-        // parent links for every hover and subsequent change of endpoint.
+        private bool Fits(int count) => mode == WorkMode.Slope ||
+            count >= (mode == WorkMode.Parallel ? 1 : 2) && count <= Noodle.Core.NativeFit.MaxSegments;
+
+        internal bool TooLong(Entity node) => mode != WorkMode.Slope &&
+            paths.TryGet(node, out var step) && step.Depth > Noodle.Core.NativeFit.MaxSegments;
+
+        internal bool FitsApproach(HighwayPick end)
+        {
+            if (!end.FollowEdge || !paths.TryGet(end.Node, out var final)) return false;
+            var edge = end.First.Ends;
+            var previous = edge.m_Start == end.Node ? edge.m_End : edge.m_Start;
+            return paths.TryGet(previous, out var via) && via.Distance <= final.Distance && Fits(via.Depth + 1);
+        }
+
         internal IEnumerable<Entity> Targets(EntityManager em)
         {
-            Reach(em, Entity.Null);
-            return path.Keys;
+            Survey(em);
+            foreach (var pair in paths.Paths)
+                if (Fits(pair.Value.Depth)) yield return pair.Key;
         }
 
-        // A node hit takes the shortest path. An edge hit includes that
-        // particular edge, including on grids where two routes can tie.
+        // A direct edge hit specifies the final approach even when two
+        // routes lead to that node. Never walk back over the previous edge.
         internal Entity Across(EntityManager em, Edge edge, Entity nearest)
         {
+            Survey(em);
             var a = edge.m_Start;
             var b = edge.m_End;
-            if (!Reach(em, a, b)) return Entity.Null;
-            if (!path.TryGetValue(a, out var left)) return a;
-            if (!path.TryGetValue(b, out var right)) return b;
-            return left.Depth == right.Depth ? nearest : left.Depth < right.Depth ? b : a;
+            if (!paths.TryGet(a, out var left) || !paths.TryGet(b, out var right)) return Entity.Null;
+            return left.Distance == right.Distance ? nearest : left.Distance < right.Distance ? b : a;
         }
 
         internal RoadRun Between(EntityManager em, HighwayPick end)
         {
+            Survey(em);
             var at = end.Node;
-            if (at == start || !Reach(em, at)) return null;
+            if (at == start || !paths.TryGet(at, out var final) ||
+                (end.FollowEdge ? !FitsApproach(end) : !Fits(final.Depth))) return null;
             var run = new RoadRun();
             bool follow = end.FollowEdge;
             while (at != start)
             {
-                if (!path.TryGetValue(at, out var step)) return null;
-                var road = follow ? end.First : HighwaySection.ReadHeight(em, step.Edge);
+                if (!paths.TryGet(at, out var step)) return null;
+                var id = follow ? end.First.Id : step.Edge;
+                if (!Eligible(em, id)) return null;
+                var road = HighwaySection.ReadHeight(em, id);
                 if (road == null || (road.Ends.m_Start != at && road.Ends.m_End != at)) return null;
                 bool reverse = road.Ends.m_Start == at;
                 var previous = reverse ? road.Ends.m_End : road.Ends.m_Start;
-                if (follow)
-                {
-                    if (!path.TryGetValue(previous, out var other) || other.Depth > step.Depth) return null;
-                    follow = false;
-                }
-                else if (previous != step.Parent) return null;
+                if (!follow && previous != step.Parent) return null;
+                follow = false;
                 run.Sections.Add(road);
                 run.Reverse.Add(reverse);
                 at = previous;

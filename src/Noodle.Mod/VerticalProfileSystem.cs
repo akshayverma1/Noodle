@@ -1,6 +1,8 @@
+using System.Collections.Generic;
 using Colossal.Mathematics;
 using Game;
 using Game.Common;
+using Game.Prefabs;
 using Game.Tools;
 using Unity.Collections;
 using Unity.Entities;
@@ -13,6 +15,7 @@ namespace Noodle.Mod
     internal struct PlannedCurve : IComponentData
     {
         internal Bezier4x3 Curve;
+        internal int Index;
     }
 
     public sealed partial class VerticalProfileSystem : GameSystemBase
@@ -36,6 +39,7 @@ namespace Noodle.Mod
         {
             var plan = tool.Submitted;
             if (plan == null) return;
+            List<Cut> cuts = null;
             using (var definitions = pending.ToEntityArray(Allocator.Temp))
             foreach (var entity in definitions)
             {
@@ -45,26 +49,49 @@ namespace Noodle.Mod
                 var current = course.m_Curve;
                 Bezier4x3 requested = default;
                 float2 interval = default;
-                bool matched = EntityManager.HasComponent<PlannedCurve>(entity) &&
-                    CourseSlice.Match(EntityManager.GetComponentData<PlannedCurve>(entity).Curve, current,
-                        out interval, out requested);
+                bool tagged = EntityManager.HasComponent<PlannedCurve>(entity);
+                var tag = tagged ? EntityManager.GetComponentData<PlannedCurve>(entity) : default;
+                bool matched = tagged && CourseSlice.Match(tag.Curve, current, out interval, out requested);
+                bool preserve = creation.m_Original == Entity.Null &&
+                    (plan.CopySources != null || plan.Move?.Added > 0);
+                int index = matched ? tag.Index : -1;
                 if (!matched && creation.m_Original == Entity.Null)
                 {
                     for (int i = 0; i < plan.Courses.Length; ++i)
                     {
                         if (plan.TypeAt(i) != creation.m_Prefab || plan.OriginalAt(i) != Entity.Null ||
-                            !CourseSlice.Match(plan.Courses[i].m_Curve, current, out interval, out requested)) continue;
-                        matched = interval.x > 0 || interval.y < 1;
-                        if (matched) break;
+                            !CourseSlice.Match(plan.Courses[i].m_Curve, current, out var span, out var piece)) continue;
+                        if (span.x == 0 && span.y == 1) continue;
+                        index = i;
+                        interval = span;
+                        requested = piece;
+                        matched = true;
+                        break;
                     }
                 }
                 if (!matched) continue;
+                // CourseSplit recalculates the left and right elevation from
+                // terrain on every new definition, including a Move grip.
+                // Restore the source metadata before GenerateNodes reads it.
+                if (preserve && index >= 0 && index < plan.Courses.Length && plan.TypeAt(index) == creation.m_Prefab)
+                {
+                    var original = plan.Courses[index];
+                    var profile = new StructureProfile(original.m_StartPosition.m_Elevation,
+                        original.m_Elevation, original.m_EndPosition.m_Elevation);
+                    profile.Apply(ref course, EntityManager.GetComponentData<NetGeometryData>(creation.m_Prefab),
+                        interval.x > 0, interval.y < 1);
+                    var source = plan.CopySources?[index] ?? plan.SplitSource(index);
+                    if (source != Entity.Null)
+                        RoadAttachments.Restore(EntityManager, entity, source, plan.CopyFlipped);
+                    if (plan.Move != null && (interval.x > 0 || interval.y < 1))
+                        (cuts ??= new List<Cut>()).Add(new Cut(index, entity, interval));
+                }
                 // Adjacent parts share exactly the same new node. Use the
                 // interpolated road height at internal cuts, never change
                 // the height of an external attachment.
-                if (interval.x > 0 && course.m_StartPosition.m_Entity == Entity.Null)
+                if ((interval.x > 0 || preserve) && course.m_StartPosition.m_Entity == Entity.Null)
                     course.m_Curve.a.y = course.m_StartPosition.m_Position.y = requested.a.y;
-                if (interval.y < 1 && course.m_EndPosition.m_Entity == Entity.Null)
+                if ((interval.y < 1 || preserve) && course.m_EndPosition.m_Entity == Entity.Null)
                     course.m_Curve.d.y = course.m_EndPosition.m_Position.y = requested.d.y;
                 if (math.abs(course.m_Curve.a.y - requested.a.y) > .025f ||
                     math.abs(course.m_Curve.d.y - requested.d.y) > .025f) continue;
@@ -72,6 +99,54 @@ namespace Noodle.Mod
                 course.m_Curve.c.y = requested.c.y;
                 course.m_Length = MathUtils.Length(course.m_Curve);
                 EntityManager.SetComponentData(entity, course);
+            }
+            if (cuts != null) RestoreMoveCourses(plan, cuts);
+        }
+
+        private readonly struct Cut
+        {
+            internal readonly int Index;
+            internal readonly Entity Id;
+            internal readonly float2 Interval;
+            internal Cut(int index, Entity id, float2 interval)
+            { Index = index; Id = id; Interval = interval; }
+        }
+
+        // Terrain under a dragged road may suggest a new quay or portal.
+        // Rejoin only that kind of cut in our transient definitions. Leave
+        // actual junctions, length limits and auxiliary networks alone.
+        private void RestoreMoveCourses(RoadPlan plan, List<Cut> cuts)
+        {
+            cuts.Sort((a, b) => a.Interval.x.CompareTo(b.Interval.x));
+            for (int i = plan.Move.Cut; i < plan.Move.Cut + plan.Move.Added; i++)
+            {
+                var parts = cuts.FindAll(c => c.Index == i);
+                if (parts.Count < 2 || !EntityManager.HasComponent<PlannedCurve>(parts[0].Id)) continue;
+                var course = plan.Courses[i];
+                int seed = (int)math.hash(course.m_Curve.a);
+                bool Complete()
+                {
+                    float t = 0;
+                    for (int j = 0; j < parts.Count; ++j)
+                    {
+                        var part = parts[j];
+                        var creation = EntityManager.GetComponentData<CreationDefinition>(part.Id);
+                        var piece = EntityManager.GetComponentData<NetCourse>(part.Id);
+                        if (creation.m_RandomSeed != unchecked(seed + j) || creation.m_Owner != Entity.Null ||
+                            math.abs(t - part.Interval.x) > .0002f) return false;
+                        if (j == 0 ? piece.m_StartPosition.m_Entity != course.m_StartPosition.m_Entity :
+                            !StructureProfile.TerrainCut(piece.m_StartPosition)) return false;
+                        if (j == parts.Count - 1 ? piece.m_EndPosition.m_Entity != course.m_EndPosition.m_Entity :
+                            !StructureProfile.TerrainCut(piece.m_EndPosition)) return false;
+                        t = part.Interval.y;
+                    }
+                    return t == 1;
+                }
+                if (!Complete()) continue;
+                course.m_StartPosition.m_Flags |= CoursePosFlags.DisableMerge;
+                course.m_EndPosition.m_Flags |= CoursePosFlags.DisableMerge;
+                EntityManager.SetComponentData(parts[0].Id, course);
+                for (int j = 1; j < parts.Count; ++j) EntityManager.DestroyEntity(parts[j].Id);
             }
         }
     }

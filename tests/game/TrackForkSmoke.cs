@@ -2,6 +2,7 @@
 // resulting routes with the independent, live track pathfinder.
 using System;
 using System.Collections.Generic;
+using Colossal.Mathematics;
 using Game.Net;
 using Game.Simulation;
 using Game.Tools;
@@ -16,6 +17,98 @@ namespace Noodle.Mod
         private int forkFailures;
         private bool skipFork, skipMerge, entryTowardStart;
         private float3 outbound, inbound, branchEnd, mainEnd;
+
+        private HighwayPick ForkEnd(Entity id, Entity node)
+        {
+            var em = EntityManager;
+            var ends = em.GetComponentData<Edge>(id);
+            var far = ends.m_Start == node ? ends.m_End : ends.m_Start;
+            if (!HighwayPick.TryPick(em, id, em.GetComponentData<Node>(far).m_Position, WorkMode.Smooth,
+                left, out var pick, out var why)) throw new Exception(why);
+            return pick;
+        }
+
+        private void QueueSmoothForkHistory()
+        {
+            var em = EntityManager;
+            RunRecord record = null;
+            RoadPlan proposed = null;
+            editorChecks.Enqueue(("Apply, undo and redo Smooth across a three-lane highway fork", 64, step =>
+            {
+                if (step == 0)
+                {
+                    // This is the zero-degree split built at interaction 164
+                    // with Anarchy enabled. Later checks switched it off.
+                    SetTestAnarchy(true);
+                    tool.Command("smooth");
+                    tool.Command("reset");
+                    tool.PickNetwork(ForkEnd(rampJoin.First.Id, rampJoin.Node));
+                    tool.PickNetwork(ForkEnd(rampJoin.Second.Id, rampJoin.Node));
+                    tool.Command("set-bend:1");
+                }
+                if (step == 16)
+                {
+                    proposed = tool.Pending;
+                    if (proposed?.Courses.Length != 3) throw new Exception("Incomplete fork preview " + tool.BuildStatus);
+                    record = new RunRecord(em, proposed);
+                    Apply("Smooth highway fork");
+                }
+                if (step == 32 || step == 64)
+                {
+                    if (!tool.CanUndo || tool.MoveNote != "") throw new Exception("Missing fork history " + tool.MoveNote);
+                    for (int i = 0; i < proposed.Courses.Length; ++i)
+                        if (!JoinPoint.Same(em.GetComponentData<Curve>(proposed.OriginalAt(i)).m_Bezier, proposed.Courses[i].m_Curve))
+                            throw new Exception("Built fork arm differs from the aligned preview " + i);
+                    if (step == 32) tool.Command("undoMove");
+                    else SetTestAnarchy(false);
+                }
+                if (step == 48)
+                {
+                    if (!tool.CanRedo || record.Read(em, false) == null || tool.Design.Chain?.Count != 2)
+                        throw new Exception("Undo did not restore the fork and selection " + tool.MoveNote);
+                    tool.Command("redoMove");
+                }
+            }));
+        }
+
+        // Exercise the live compositions without editing the fixture needed
+        // by the following test. Both the main line and the other branch
+        // must stay on their own lanes after a nonzero bend.
+        private void CheckSmoothFork(Entity trunk, Entity node, Entity branch)
+        {
+            var em = EntityManager;
+            var design = new NetworkDesign();
+            design.Switch(WorkMode.Smooth);
+            design.Select(ForkEnd(trunk, node));
+            design.Select(ForkEnd(branch, node));
+            design.Bend = 1;
+            string message = design.Prepare(em, null, tool.Highways, out var plan);
+            if (plan == null || plan.Courses.Length != 3 || plan.OriginalAt(0) != trunk || plan.OriginalAt(1) != branch)
+                throw new Exception("Missing fork in Smooth " + message);
+            var axis = plan.Courses[0].m_Curve;
+            bool reverse = plan.Courses[0].m_StartPosition.m_Entity == node;
+            if (reverse) axis = MathUtils.Invert(axis);
+            var f = math.normalize(axis.d.xz - axis.c.xz);
+            var normal = MathUtils.Right(f);
+            var slots = new List<float>(RoadRun.LaneOffsets(em, design.Chain.Sections[0], reverse, tool.Highways));
+            for (int i = 1; i <= 2; ++i)
+            {
+                var c = plan.Courses[i];
+                bool invert = c.m_EndPosition.m_Entity == node;
+                var arm = invert ? MathUtils.Invert(c.m_Curve) : c.m_Curve;
+                if (math.dot(f, math.normalize(arm.b.xz - arm.a.xz)) < .99999f) throw new Exception("Kink at Smooth fork");
+                var section = i == 1 ? design.Chain.Sections[1] : design.Chain.Branches[0];
+                foreach (var x in RoadRun.LaneOffsets(em, section, invert, tool.Highways))
+                {
+                    int slot = slots.FindIndex(y => math.distance(arm.a.xz + normal * x, axis.d.xz + normal * y) < .05f);
+                    if (slot < 0) throw new Exception("Smooth missed a lane at the fork");
+                    slots.RemoveAt(slot);
+                }
+            }
+            if (slots.Count != 0) throw new Exception("Smooth left an unmatched lane");
+            Mod.Log.Info("PASS Smooth fork preserves physical lanes and both tangents");
+        }
+
         private void RunTrackForks()
         {
             int step = trackStep++;
@@ -154,6 +247,11 @@ namespace Noodle.Mod
                     {
                         Verify("out", first, GradeEdge(outbound, false));
                         Verify("back", GradeEdge(inbound, true), first);
+                        if (type.Offsets.Length == 2)
+                        {
+                            var chain = RouteProbe.Chain(em, first, GradeEdge(outbound, false), track: true);
+                            CheckSmoothFork(first, chain[1], chain[2]);
+                        }
                     }
                     else
                     {

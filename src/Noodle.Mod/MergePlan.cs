@@ -24,15 +24,20 @@ namespace Noodle.Mod
             plan = null;
             First = Incoming = Returning = null;
             bool track = Pick.First.Rail;
-            if (Pick.First.Track != EndPick.First.Track) return "Choose two one-way roads or two matching one-way tracks.";
-            if (Pick.First.Id == EndPick.First.Id || (Pick.Out > 0) == (EndPick.Out > 0) ||
-                Inlet.In != 0 || Outlet.Out != 0)
+            bool path = Pick.First.Path;
+            if (!Pick.First.SameNetwork(EndPick.First)) return Pick.First.NextHint;
+            if (Pick.First.Id == EndPick.First.Id) return "Choose open ends on two different sections.";
+            bool sharedPaths = path && Pick.Out > 0 && Pick.In > 0 && EndPick.Out > 0 && EndPick.In > 0;
+            if (!sharedPaths && ((Pick.Out > 0) == (EndPick.Out > 0) || Inlet.In != 0 || Outlet.Out != 0))
                 return "Choose one end that leads into the merge and another that leads away.";
             int f = Inlet.Out, b = Outlet.In;
-            First = track ? catalog.TrackVariant(Inlet.First.Track, true, FirstChoice) :
+            First = path ? catalog.PathVariant(Inlet.First.Type, FirstChoice, merge: true) :
+                track ? catalog.TrackVariant(Inlet.First.Track, true, FirstChoice) :
                 catalog.Variant(Inlet.First.Type, f, b, FirstChoice);
             Incoming = catalog.Find(Inlet.First.Type);
             Returning = catalog.Find(Outlet.First.Type);
+            if (path && (First == null || Incoming == null || Returning == null || !HighwayCatalog.Available(em, First.Prefab)))
+                return "Choose unlocked paths for both sides and a two-way path for the merge.";
             if (First == null || !HighwayCatalog.Available(em, First.Prefab, track))
                 return track ? "Choose an unlocked two-way track of the same kind." :
                     $"Choose an unlocked two-way road with {f} lanes one way and {b} the other.";
@@ -54,8 +59,8 @@ namespace Noodle.Mod
             SecondOffset = Mean(Returning.DrivingOffsets) -
                 Mean(First.Reverse ? First.ForwardOffsets : First.BackwardOffsets);
             if (!MergeSolver.TryCreate(End(Inlet), End(Outlet), FirstOffset, SecondOffset, Taper, Run, Across,
-                Bearing, Grade, ByHeight ? Rise : (double?)null, out var merge, Eased, clearJunction: !Anarchy || track,
-                sharedTrack: track && First.Offsets.Length == 1))
+                Bearing, Grade, ByHeight ? Rise : (double?)null, out var merge, Eased, clearJunction: !Anarchy || track || path,
+                sharedTrack: path || track && First.Offsets.Length == 1))
                 return "The bend is too tight. Lengthen the merge or change the direction.";
             Path = merge.Approach;
             Other = merge.Return;

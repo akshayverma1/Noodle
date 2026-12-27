@@ -6,8 +6,9 @@ param([switch]$Interactive, [switch]$Interactions, [switch]$Loop, [switch]$Round
     [switch]$Slide, [switch]$LoopUnder, [switch]$ReturnLoop, [switch]$Eased, [switch]$Flat, [switch]$Scan, [switch]$Mirror,
     [switch]$Flyover, [switch]$Underpass, [switch]$Examples, [switch]$Works, [switch]$Tour, [switch]$Pictures, [switch]$Inspect, [switch]$ReviewRoads, [switch]$ReviewGrades,
     [double]$Radius = 0, [ValidateRange(10,125)][int]$Spiral, [ValidateRange(0,89.99)][double]$Angle,
-    [ValidateRange(0,1800)][int]$Seconds = 0, [switch]$Gallery)
+    [ValidateRange(0,1800)][int]$Seconds = 0, [switch]$Gallery, [switch]$Logo)
 $ErrorActionPreference = 'Stop'
+if ($Logo -and $PSBoundParameters.Count -ne 1) { throw 'Run Logo alone on a fresh Plains map.' }
 if ($Gallery -and @($PSBoundParameters.Keys | Where-Object { $_ -notin 'Gallery','Development' }).Count) {
     throw 'Use Gallery on a fresh Plains map, optionally with Development for zero-gap ramps.'
 }
@@ -135,6 +136,10 @@ try {
     if ($Development -and ($loadout | Where-Object { Test-Path -LiteralPath (Join-Path $_.Path 'Anarchy.dll') })) {
         $arguments += ' --noodleAnarchy'
     }
+    if ($Logo) {
+        $arguments += ' --noodleLogo'
+        $env:NOODLE_TEST_COPY = Join-Path $out 'TestCity.bin'
+    }
     if ($Gallery) {
         $arguments += ' --noodleGallery --noodleFlat'
         $env:NOODLE_TEST_COPY = Join-Path $out 'TestCity.bin'
@@ -203,6 +208,16 @@ body * { visibility: hidden !important; }
         throw 'No new Noodle log. Check Logs\Modding.log and Logs\SceneFlow.log.'
     }
     Copy-Item -LiteralPath $log -Destination $out
+    if ($Logo) {
+        $logoFolder = Join-Path $out 'Logo'
+        if ($game.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '\] +PASS logo\s*$' -Quiet) -or
+            !(Test-Path -LiteralPath $logoFolder -PathType Container) -or
+            @(Get-ChildItem -LiteralPath $logoFolder -File -Filter '*.png' | Where-Object Length -gt 0).Count -ne 8) {
+            throw "Incomplete logo captures. See $out\Noodle.log"
+        }
+        Write-Output "Logo captures in $logoFolder"
+        return
+    }
     if ($Gallery) {
         if ($game.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '\] +PASS gallery\s*$' -Quiet)) {
             throw "Incomplete captures. See $out\Noodle.log"

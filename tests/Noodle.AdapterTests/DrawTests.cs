@@ -10,14 +10,43 @@ namespace Noodle.AdapterTests
 {
     internal static class DrawTests
     {
+        private static void ElevationSteps()
+        {
+            foreach (string field in new[] { "step", "defaultStep" })
+            {
+                double value = 10;
+                void Expect(string command, double target)
+                {
+                    if (!DesignValue.EditStep(command, field, value, out value) || value != target)
+                        throw new InvalidOperationException($"Expected {target} m from {command}, got {value} m");
+                }
+                Expect("set-" + field + ":0.375", .375);
+                foreach (double preset in new[] { 1.25, 2.5, 5, 10, 1.25 }) Expect(field + "+", preset);
+                foreach (double preset in new[] { 10, 5, 2.5, 1.25, 10 }) Expect(field + "-", preset);
+                Expect("set-" + field + ":0,375", .375);
+                Expect(field + "-", 10);
+                string other = field == "step" ? "defaultStep" : "step";
+                Program.Check(!DesignValue.EditStep(other + "+", field, value, out _) &&
+                    !DesignValue.EditStep("set-" + other + ":1.25", field, value, out _) &&
+                    !DesignValue.EditStep("set-" + field + ":0", field, value, out _),
+                    field + " accepts a custom elevation step and wraps the four presets independently");
+            }
+            var draw = new DrawSession();
+            draw.Edit("set-step:0.375");
+            draw.Edit("height+");
+            Program.Check(draw.Step == .375 && draw.Height == .375, "Draw advances by the exact typed step");
+        }
+
         internal static void Run()
         {
+            ElevationSteps();
             bool Near(double a, double b) => Math.Abs(a - b) < .00001;
             var s = new DrawSession();
             DrawPoint P(float x, float z, float y = 102) => new DrawPoint(new float3(x, y, z));
             s.Add(P(0, 10));
             var candidate = s.Candidate(P(100, 10, 105));
             candidate.Solve();
+            Program.Check(!candidate.CanResetValues, "A computed Draw grade does not need resetting");
             Program.Check(!s.FinishOnRelease(0, false, true) && candidate.FinishOnRelease(1, false, true) &&
                 !candidate.FinishOnRelease(1, true, true) && !candidate.FinishOnRelease(1, false, false) &&
                 !candidate.FinishOnRelease(0, false, true),
@@ -67,6 +96,15 @@ namespace Noodle.AdapterTests
             s.Solve(Hill);
             Program.Check(Near(s.Path.At(0).Z, 98.75) && Near(s.Path.At(96).Z, 104.375) && Near(s.Path.At(192).Z, 100),
                 "Changing elevation in review shifts the full profile");
+            Program.Check(s.CanResetValues, "Draw remembers changed point heights even when the current offset is zero");
+            s.Edit("g3");
+            s.Edit("reverse");
+            s.Edit("intersections-off");
+            s.ResetValues();
+            s.Solve(Hill);
+            Program.Check(!s.CanResetValues && s.Count == 2 && s.Review && s.Eased && s.Intersections && !s.Reverse &&
+                s.AutoGrade && Near(s.Path.At(0).Z, 100) && Near(s.Path.At(96).Z, 105) && Near(s.Path.At(192).Z, 100),
+                "Draw reset restores terrain heights and keeps the reviewed points and curvature preference");
             int rings = 0;
             foreach (bool eased in new[] { false, true })
             foreach (int direction in new[] { -1, 1 })
@@ -105,10 +143,21 @@ namespace Noodle.AdapterTests
                 DrawPoint.CrossesAtGrade(Cross(0, 10), host, out var seam) && Near(seam.x, 0) &&
                 !DrawPoint.CrossesAtGrade(Cross(1.25f), host, out _) &&
                 !DrawPoint.CrossesAtGrade(Cross(-9), host, out _) &&
-                !DrawPoint.CrossesAtGrade(NetUtils.StraightCurve(
+                DrawPoint.CrossesAtGrade(NetUtils.StraightCurve(
                     new float3(-50, 102, 5), new float3(50, 102, 15)), host, out _) &&
                 !DrawPoint.CrossesAtGrade(Cross(0, 30), host, out _),
-                "Draw joins transverse crossings at grade, including subdivision seams, but leaves bridges, tunnels and grazes separate");
+                "Draw joins shallow crossings at grade and subdivision seams, leaving bridges and tunnels separate");
+            foreach (float degrees in new[] { .1f, 5.7f, 10f, 14f, 15f, 89.9f, 90f, 90.1f, 165f, 170f })
+            {
+                float angle = math.radians(degrees);
+                var centre = new float3(0, 102, 10);
+                var arm = new float3(math.cos(angle), 0, math.sin(angle)) * 120;
+                bool joined = DrawPoint.CrossesAtGrade(NetUtils.StraightCurve(centre - arm, centre + arm), host,
+                    out var crossing, out var skipped);
+                if (joined != (degrees > 1) || skipped == joined || !Near(crossing.x, .5))
+                    throw new Exception("Draw angle " + degrees + " at " + crossing);
+            }
+            Program.Check(true, "Draw detects shallow through perpendicular crossings and reports a nearly parallel contact");
 
             // The stock roadbed depressed the terrain by about 20 cm in a
             // 150 m drawing. The old fit made multiple 4 m pieces and put a

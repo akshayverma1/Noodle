@@ -126,7 +126,7 @@ namespace Noodle.Mod
                 !EntityManager.HasBuffer<ConnectedEdge>(original) || EntityManager.HasComponent<Fixed>(original))
                 return false;
             var edges = EntityManager.GetBuffer<ConnectedEdge>(original, true);
-            bool Supported(Entity edge) => EntityManager.HasComponent<Road>(edge) ||
+            bool Supported(Entity edge) => EntityManager.HasComponent<Road>(edge) || Pathway.IsEdge(EntityManager, edge) ||
                 EntityManager.HasComponent<Game.Prefabs.PrefabRef>(edge) &&
                 EntityManager.HasComponent<Game.Prefabs.TrackData>(EntityManager.GetComponentData<Game.Prefabs.PrefabRef>(edge).m_Prefab);
             return edges.Length == 2 && Supported(edges[0].m_Edge) && Supported(edges[1].m_Edge);

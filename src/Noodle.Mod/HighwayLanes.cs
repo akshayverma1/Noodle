@@ -14,7 +14,7 @@ namespace Noodle.Mod
     internal sealed partial class HighwayLanes
     {
         internal const float SnapMetres = 8f;
-        private const string PickHighway = "Pick a road lane or an open track end.";
+        private const string PickHighway = "Pick a point on a road, track or path.";
         private const string LaneDrop = "Lanes change along this edge. Pick a uniform section.";
 
         // LaneSystem creates one directed cubic per lane, or two cubics meeting at
@@ -38,15 +38,21 @@ namespace Noodle.Mod
         private readonly float t;
 
         internal Entity Edge { get; }
-        private HighwaySection track;
-        internal TrackTypes Track => track?.Track ?? TrackTypes.None;
-        internal bool Rail => track != null;
+        private HighwaySection section;
+        internal TrackTypes Track => section?.Track ?? TrackTypes.None;
+        internal bool Rail => section?.Rail == true;
+        internal bool Path => section?.Path == true;
+        internal Entity JunctionNode { get; private set; }
+        internal bool AtJunction => JunctionNode != Entity.Null;
+        internal float3 JunctionPosition { get; private set; }
+        private int junctionDegree;
         internal int Count => order.Count;
         internal int NearestLane { get; }
         internal float Station { get; }
         internal bool Reversed => pieces[order[0]].Delta.x > pieces[order[0]].Delta.y;
         internal int Opposite { get; private set; }
         internal bool Along => Station > 0 && Station < 1;
+        internal bool TwoWayBranch => Opposite > 0 && (Along || AtJunction || Transition?.Continuous == true);
         internal Entity FreeNode(EntityManager em, bool outgoing)
         {
             bool end = outgoing != Reversed;
@@ -83,6 +89,8 @@ namespace Noodle.Mod
         // curve back from a taper, so include the gap to the road mouth.
         internal float SnapDistance(float3 hit, bool outgoing)
         {
+            if (AtJunction) return math.abs(hit.y - JunctionPosition.y) > 6 ? float.PositiveInfinity :
+                math.distance(hit.xz, JunctionPosition.xz);
             var curve = Curve(NearestLane);
             var point = outgoing ? curve.d : curve.a;
             if (Transition != null)
@@ -112,10 +120,105 @@ namespace Noodle.Mod
             if (Transition != null) return Transition.Pose(laneNumber);
             Bezier4x3 curve = Curve(laneNumber);
             float3 p = MathUtils.Position(curve, t);
+            if (AtJunction) p = JunctionPosition;
             float2 dir = math.normalize(MathUtils.Tangent(curve.xz, t));
             // Reflect plan Z to screen-down Y. Reflection also reverses signed curvature.
             return new LanePose(p.x, -p.z, p.y, dir.x, -dir.y, -MathUtils.Curvature(curve.xz, t),
                 CurvatureRate(curve, t));
+        }
+
+        // Open ends keep their actual tangent. A new branch can turn at
+        // the node, so Straight can always follow the chord there.
+        internal LanePose JoinPose(LanePose p, LanePose other, bool start, bool curve, bool shared, bool reverse,
+            double transition, double clearance = 0, double inset = 0, bool otherFixed = false, bool otherReverse = false)
+        {
+            if (!AtJunction && !shared && !((Path || Rail) && Along)) return p;
+            var chord = new double2(other.X - p.X, other.Y - p.Y) * (start ? 1 : -1);
+            if (math.lengthsq(chord) <= .0001) return p;
+            var direction = math.normalize(chord);
+            if (curve && (Path || Rail))
+                direction = BranchHeading(p, other, start, direction, reverse, otherFixed, otherReverse,
+                    math.length(chord) * transition, clearance, inset);
+            else if (curve && shared)
+            {
+                var tangent = new double2(p.Tx, p.Ty);
+                if (Opposite > 0)
+                {
+                    // Project the normal onto the host to bow both ends in
+                    // the same direction regardless of edge storage order.
+                    var normal = new double2(-direction.y, direction.x);
+                    double side = math.dot(tangent, normal) * (start ? 1 : -1);
+                    tangent *= reverse ? -side : side;
+                }
+                direction = math.normalize(2 * direction + tangent);
+            }
+            return new LanePose(p.X, p.Y, p.Z, direction.x, direction.y);
+        }
+
+        private double2 BranchHeading(LanePose p, LanePose other, bool start, double2 direction,
+            bool reverse, bool otherFixed, bool otherReverse, double lead, double clearance, double inset)
+        {
+            var tangent = math.normalize(new double2(p.Tx, p.Ty));
+            var target = math.normalize(new double2(other.Tx, other.Ty));
+            var normal = new double2(-direction.y, direction.x);
+            double alignment = math.dot(tangent, target);
+            bool parallel = math.abs(alignment) >= math.cos(math.radians(5.0));
+            bool returning = alignment < 0;
+            if (parallel && Opposite > 0)
+            {
+                // Use the same axis at both picks. A pair across the gap
+                // makes a U, a staggered pair makes a crossover. Flipping
+                // either end exchanges these shapes, flipping both mirrors it.
+                var axis = math.normalize(tangent + math.sign(alignment) * target);
+                double along = math.dot(axis, direction);
+                double across = math.dot(axis, normal);
+                bool acrossGap = math.abs(across) > math.abs(along);
+                double facing = otherFixed ? math.sign(alignment) * (acrossGap ? -1 : 1) :
+                    math.sign(acrossGap ? (start ? across : -across) : along);
+                tangent *= reverse ? -facing : facing;
+                returning = acrossGap ^ reverse ^ (!otherFixed && otherReverse);
+            }
+            else if (!parallel && Opposite > 0)
+            {
+                double side = math.dot(tangent, normal) * (start ? 1 : -1);
+                double along = math.dot(tangent, direction);
+                if (Rail) side = math.sign(math.abs(along) > .001 ? along : side);
+                tangent *= reverse ? -side : side;
+            }
+
+            // At a through junction the new branch must fan out a little.
+            // Leave the tangents opposed enough for the return-curve solver
+            // even with 5° of skew. A long approach needs a shallower angle
+            // so the straight part of the return stays inside the gap.
+            double forward = math.dot(tangent, direction);
+            double bearing = math.atan2(tangent.x * direction.y - tangent.y * direction.x, forward);
+            double2 Turn(double angle)
+            {
+                double turn = math.clamp(bearing, -angle, angle);
+                return math.cos(turn) * tangent + math.sin(turn) * new double2(-tangent.y, tangent.x);
+            }
+            if (parallel && (returning || math.abs(forward) <= .1))
+            {
+                double opening = math.acos(math.min(1, math.abs(forward)));
+                return Turn(math.min(math.radians(12.0), opening * .5));
+            }
+
+            if (Rail && forward >= -.001)
+            {
+                // Aim to clear both track beds before the first spiral
+                // boundary. The native node cut reaches back into that span.
+                if (clearance == 0)
+                {
+                    double radius = math.max(4, section.Width * .5);
+                    clearance = section.Width * .5 + radius + .1;
+                    inset = radius * .5;
+                }
+                double run = math.max(.01, math.min(NativeFit.MaxLength, lead) - inset);
+                double divergence = math.asin(math.min(.5, clearance / run));
+                return Turn(math.min(math.abs(bearing) * 2 / 3, divergence));
+            }
+            // A flipped branch can face away from the target.
+            return math.normalize((Rail ? .25 - forward : 2) * direction + tangent);
         }
 
         // Signed d(curvature)/d(distance). Reversing traversal reverses
@@ -169,14 +272,19 @@ namespace Noodle.Mod
                 error = "";
                 return true;
             }
+            if ((snap || node) && outgoing.HasValue && TryJunction(em, edge, hit, outgoing.Value, out road))
+            {
+                error = "";
+                return true;
+            }
             if (!em.HasComponent<Game.Net.Edge>(edge))
             {
                 if (!FreeEnd(em, edge)) return false;
                 edge = em.GetBuffer<ConnectedEdge>(edge, true)[0].m_Edge;
             }
 
-            if (outgoing.HasValue && !em.HasComponent<Road>(edge))
-                return TryTrackEnd(em, edge, hit, outgoing.Value, snap || node, out road, out error);
+            if (outgoing.HasValue && (!em.HasComponent<Road>(edge) || Pathway.IsEdge(em, edge)))
+                return TryAxisPoint(em, edge, hit, outgoing.Value, snap || node, out road, out error);
             var lanes = new List<Piece>();
             if (!ReadLanes(em, edge, lanes, null)) return false;
             var ends = em.GetComponentData<Game.Net.Edge>(edge);
@@ -184,21 +292,72 @@ namespace Noodle.Mod
                 lanes, out road, out error, outgoing);
         }
 
-        // A track end is a complete cross-section. Never split a rail
-        // segment as if it were a road ramp, or use a nearby switch.
-        private static bool TryTrackEnd(EntityManager em, Entity edge, float3 hit, bool outgoing, bool snap,
+        private static bool TryAxisPoint(EntityManager em, Entity edge, float3 hit, bool outgoing, bool snap,
             out HighwayLanes result, out string error)
         {
             result = null;
-            error = "Pick an open track end away from stations, switches and crossings.";
+            error = PickHighway;
             var section = HighwaySection.Read(em, edge, true);
-            if (section?.Rail != true) return false;
+            if (section == null || !section.Rail && !section.Path) return false;
             var axis = section.Axis;
             bool end = math.distancesq(hit.xz, axis.d.xz) < math.distancesq(hit.xz, axis.a.xz);
             float3 mouth = end ? axis.d : axis.a;
             var node = end ? section.Ends.m_End : section.Ends.m_Start;
-            if (HighwaySection.Degree(em, node) != 1 ||
-                math.distance(mouth.xz, hit.xz) > (snap ? math.max(SnapMetres, section.Width * .5f) : 1)) return false;
+            float radius = snap ? math.max(SnapMetres, section.Width * .5f) : 1;
+            radius = math.min(radius, math.distance(axis.a.xz, axis.d.xz) * .3f);
+            if (HighwaySection.Degree(em, node) == 1 && math.distance(mouth.xz, hit.xz) <= radius)
+                return TryEnd(section, end, outgoing, out result, out error);
+            error = section.Path ? "Pick a point on the path." : "Pick a point on the track.";
+            if (MathUtils.Distance(axis.xz, hit.xz, out float t) > math.max(3, section.Width * .5f) || t <= 0 || t >= 1)
+                return false;
+            result = BranchPoint(section, t);
+            error = "";
+            return true;
+        }
+
+        // Keep the actual node and the chosen approach separate. The new
+        // branch attaches to the node, without cutting or sliding any arm.
+        internal static bool AtNode(HighwaySection section, Entity node, float3 position, int degree,
+            bool outgoing, out HighwayLanes result)
+        {
+            bool end = section.Ends.m_End == node;
+            result = null;
+            if (degree < 2 || !end && section.Ends.m_Start != node ||
+                !TryEnd(section, end, outgoing, out result, out _)) return false;
+            result.JunctionNode = node;
+            result.JunctionPosition = position;
+            result.junctionDegree = degree;
+            return true;
+        }
+
+        internal static bool TryJunction(EntityManager em, Entity target, float3 hit, bool outgoing, out HighwayLanes result)
+        {
+            result = null;
+            bool direct = em.HasComponent<Node>(target);
+            var node = target;
+            if (!direct && (!HighwaySection.TryNearestEnd(em, target, hit, out node, out var near, out var far) ||
+                math.distance(hit.xz, near.xz) > math.min(SnapMetres, .3f * math.distance(near.xz, far.xz)))) return false;
+            int degree = HighwaySection.Degree(em, node);
+            if (degree < 2) return false;
+            var position = em.GetComponentData<Node>(node).m_Position;
+            float best = float.PositiveInfinity;
+            foreach (var link in em.GetBuffer<ConnectedEdge>(node, true))
+            {
+                var section = HighwaySection.Read(em, link.m_Edge, true);
+                // Ordinary two-arm roads use the lane transition picker.
+                if (section == null || degree == 2 && !section.Rail && !section.Path ||
+                    !AtNode(section, node, position, degree, outgoing, out var candidate)) continue;
+                float distance = link.m_Edge == target ? -1 : MathUtils.Distance(section.Axis.xz, hit.xz, out _);
+                if (distance >= best) continue;
+                result = candidate;
+                best = distance;
+            }
+            return result != null;
+        }
+
+        internal static bool TryEnd(HighwaySection section, bool end, bool outgoing, out HighwayLanes result, out string error)
+        {
+            result = null;
             var indices = new List<int>();
             for (int i = 0; i < section.Snapshot.Count; ++i)
             {
@@ -210,16 +369,30 @@ namespace Noodle.Mod
                 error = outgoing ? "Pick the end that traffic travels towards." : "Pick the end that traffic travels away from.";
                 return false;
             }
-            result = new HighwayLanes(edge, section.Snapshot, indices, indices[0], outgoing ? 1 : 0)
+            result = new HighwayLanes(section.Id, section.Snapshot, indices, indices[0], outgoing ? 1 : 0)
             {
-                track = section, Opposite = outgoing == end ? section.Backward : section.Forward
+                section = section, Opposite = outgoing == end ? section.Backward : section.Forward
             };
             error = "";
             return true;
         }
 
-        internal bool IsCurrent(EntityManager em) => Rail ? track.Current(em) :
-            Transition != null ? Transition.Current(em) : ReadLanes(em, Edge, null, pieces);
+        internal static HighwayLanes BranchPoint(HighwaySection host, float t)
+        {
+            // Track lane curves are trimmed at both ends. Use the full
+            // centreline parameter for the cut, as for a path.
+            bool reverse = host.Forward == 0;
+            var piece = reverse ? new Piece(MathUtils.Invert(host.Axis), new float2(1, 0)) :
+                new Piece(host.Axis, new float2(0, 1));
+            return new HighwayLanes(host.Id, new[] { piece }, new List<int> { 0 }, 0, reverse ? 1 - t : t)
+                { section = host, Opposite = reverse ? 0 : host.Backward };
+        }
+
+        internal bool IsCurrent(EntityManager em) => Transition != null ? Transition.Current(em) :
+            section != null ? section.Current(em) && (!AtJunction ||
+                HighwaySection.Degree(em, JunctionNode) == junctionDegree &&
+                em.GetComponentData<Node>(JunctionNode).m_Position.Equals(JunctionPosition)) :
+            ReadLanes(em, Edge, null, pieces);
 
         // The catalog, existing lane snapshots and temporary preview links
         // must agree about the prefab. Each has its own entity checks.
@@ -247,8 +420,10 @@ namespace Noodle.Mod
             foreach (var sub in em.GetBuffer<SubLane>(edge, true))
             {
                 var lane = sub.m_SubLane;
-                // Road picks reject any stale child. Tracks only inspect physical track lanes.
-                if (!rail && !Live(em, lane)) return false;
+                // An auxiliary lane may already have been deleted when the
+                // game refreshes the buffer. Revalidate every selected lane
+                // by identity, geometry and count against the live snapshot.
+                if (!rail && !Live(em, lane)) continue;
                 if (!em.HasComponent<EdgeLane>(lane) || em.HasComponent<MasterLane>(lane) ||
                     em.HasComponent<SecondaryLane>(lane)) continue;
                 bool shared = false;

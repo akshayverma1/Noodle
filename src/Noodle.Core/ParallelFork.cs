@@ -12,6 +12,9 @@ namespace Noodle.Core
         public double TaperLength { get; }
         public double Grade { get; }
         public double Rise { get; }
+        // At the end of the taper this fraction of its length projects
+        // along the chosen exit heading. The rest follows the main road.
+        public const double TurnFraction = 4.0 / 9;
 
         // Preserve the edge opposite the changed lanes. The sign is always
         // relative to the driver, independent of the stored curve direction.
@@ -37,6 +40,24 @@ namespace Noodle.Core
         public static double ConnectorOffset(double lane, IReadOnlyList<float> connector, bool right) =>
             lane - OutsideLane(connector, right);
 
+        // Divide measures the mouth in the original frame and the run in
+        // the turned frame. At the end of a taper T, TryCreate advances
+        // T * ((1 - f) * original + f * turned). Project the desired arm
+        // centre onto these axes so both runs start at the same station
+        // and their perpendicular gap stays exact, even at a right angle.
+        public static bool TryDivideArm(LanePose origin, double mouth, double centre, double taper, double run,
+            double grade, double? rise, out ParallelFork fork, double approachDegrees, bool clearJunction, double turnDegrees)
+        {
+            fork = null;
+            if (!(taper > 0 && Abs(turnDegrees) <= 90)) return false;
+            double angle = turnDegrees * PI / 180;
+            double along = 1 - TurnFraction + TurnFraction * Cos(angle);
+            double adjusted = taper - centre * Sin(angle) / along;
+            double lateral = centre * Cos(angle) + (taper - adjusted) * TurnFraction * Sin(angle);
+            return TryCreate(ForkSolver.Offset(origin, mouth), lateral - mouth, adjusted, run,
+                grade, rise, out fork, approachDegrees, clearJunction, turnDegrees);
+        }
+
         private ParallelFork(ConnectPath path, List<NativeSegment> segments, double taper, double grade, double rise)
         {
             Path = path;
@@ -49,10 +70,16 @@ namespace Noodle.Core
         // The lane mouths can share the first few metres. Keep the first
         // bend smooth and end the taper with zero slope and curvature.
         public static bool TryCreate(LanePose origin, double offset, double taper, double run,
-            double grade, double? rise, out ParallelFork fork, double? approachDegrees = null, bool clearJunction = false)
+            double grade, double? rise, out ParallelFork fork, double? approachDegrees = null, bool clearJunction = false) =>
+            TryCreate(origin, offset, taper, run, grade, rise, out fork, approachDegrees, clearJunction, 0);
+
+        // Signed relative to the outward construction axis. The junction
+        // angle and lane alignment stay fixed while the straight run turns.
+        public static bool TryCreate(LanePose origin, double offset, double taper, double run,
+            double grade, double? rise, out ParallelFork fork, double? approachDegrees, bool clearJunction, double departureDegrees)
         {
             fork = null;
-            if (!origin.IsValid || !(taper > 0 && run >= 0) || !LanePose.Finite(grade) ||
+            if (!origin.IsValid || !(taper > 0 && run >= 0 && Abs(departureDegrees) <= 90) || !LanePose.Finite(grade) ||
                 !LanePose.Finite(rise ?? 0) || !(taper + run + Abs(offset) <= NativeFit.MaxSegments * NativeFit.MaxLength)) return false;
             double norm = Sqrt(origin.Tx * origin.Tx + origin.Ty * origin.Ty);
             double tx = origin.Tx / norm, ty = origin.Ty / norm;
@@ -79,7 +106,20 @@ namespace Noodle.Core
                 (1 - weight) * Spline(t, 3) / 6);
             double Velocity(double t) => offset * (weight * 3 * (1 - t) * (1 - t) +
                 (1 - weight) * 1.5 * Spline(t, 2));
-            double Speed(double t) => Sqrt(taper * taper + Velocity(t) * Velocity(t));
+            // Blend velocity between the two unit headings with two
+            // quadratics meeting at the existing 2/3 knot. Their integral
+            // is exactly cubic on each span and keeps curvature continuous.
+            double angle = departureDegrees * PI / 180;
+            double cos = Cos(angle), sin = Sin(angle);
+            double Turn(double t) => t <= 2.0 / 3 ? 1.5 * t * t : 1 - 3 * (1 - t) * (1 - t);
+            double Integral(double t) => t <= 2.0 / 3 ? .5 * t * t * t :
+                t - 1 + TurnFraction + (1 - t) * (1 - t) * (1 - t);
+            double Speed(double t)
+            {
+                double turn = taper * Turn(t);
+                double x = taper + (cos - 1) * turn, y = Velocity(t) + sin * turn;
+                return Sqrt(x * x + y * y);
+            }
             double Length(double end)
             {
                 // Composite Simpson quadrature of the true horizontal speed.
@@ -98,8 +138,12 @@ namespace Noodle.Core
             if (!LanePose.Finite(slope) || !LanePose.Finite(height)) return false;
             LanePose At(double x, double y, double z) => new LanePose(
                 origin.X + tx * x - ty * y, origin.Y + ty * x + tx * y, z, tx, ty);
-            LanePose Control(double t, double handle = 0) => At(taper * (t + handle),
-                Side(t) + Velocity(t) * handle, origin.Z);
+            LanePose Control(double t, double handle = 0)
+            {
+                double turn = taper * (Integral(t) + Turn(t) * handle);
+                return At(taper * (t + handle) + (cos - 1) * turn,
+                    Side(t) + Velocity(t) * handle + sin * turn, origin.Z);
+            }
             var curves = new List<LanePose[]>();
             var segments = new List<NativeSegment>();
             void Add(LanePose a, LanePose b, LanePose c, LanePose d)
@@ -120,8 +164,8 @@ namespace Noodle.Core
                     Add(Control(a), Control(a, (b - a) / 3), Control(b, (a - b) / 3), Control(b));
                 }
             }
-            if (weight == 1) Section(0, 1, (int)Ceiling(arc / NativeFit.MaxLength));
-            else if (!clearJunction) Section(0, 1, 3 * (int)Ceiling(arc / (3 * NativeFit.MaxLength)));
+            if (weight == 1 && departureDegrees == 0) Section(0, 1, (int)Ceiling(arc / NativeFit.MaxLength));
+            else if (!clearJunction && weight != 1) Section(0, 1, 3 * (int)Ceiling(arc / (3 * NativeFit.MaxLength)));
             else
             {
                 double cut = Length(2.0 / 3);
@@ -134,7 +178,9 @@ namespace Noodle.Core
                 // Convert it exactly to cubic handles without moving the
                 // road sideways, even if a long run has extra nodes.
                 var profile = VerticalCurve.Between(origin.Z, origin.Z + height, run);
-                LanePose Straight(double x, double handle = 0) => At(taper + x + handle, offset,
+                LanePose Straight(double x, double handle = 0) => At(
+                    taper + (cos - 1) * taper * TurnFraction + cos * (x + handle),
+                    offset + sin * (taper * TurnFraction + x + handle),
                     profile.Height(x) + handle * profile.Grade(x) * .01);
                 for (int k = 1; k < profile.Knots.Count; ++k)
                 {

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using Colossal.Mathematics;
 using Game.Net;
 using Game.Tools;
+using Noodle.Core;
 using Unity.Entities;
 using Unity.Mathematics;
 using UnityEngine.InputSystem;
@@ -43,6 +44,54 @@ namespace Noodle.Mod
     public sealed partial class ConnectTool
     {
         private Handle parallelPress;
+
+        // Both path fixtures start due east. Exercise the actual map grips
+        // in world space, independently of the camera and panel controls.
+        internal void TestAlignmentDrag(float degrees, float offset)
+        {
+            CollectHandles();
+            Handle Find(Grip kind, string icon)
+            {
+                int index = Array.FindIndex(handles, 0, handleCount, h => h.Kind == kind);
+                if (index < 0 || Symbols[(int)kind] != icon) throw new Exception("Missing " + icon + " grip");
+                return handles[index];
+            }
+            var rotate = Find(Grip.Rotate, "rotate");
+            var shift = Find(Grip.Across, "offset");
+            var original = rotate.Direction;
+            float angle = math.radians(degrees);
+            var target = math.cos(angle) * original + math.sin(angle) * MathUtils.Right(original);
+            DragAlignment(shift, new float2(5, -offset));
+            DragAlignment(rotate, target - original);
+        }
+
+        internal void CheckAlignmentDrag(float degrees, float offset)
+        {
+            float angle = math.radians(degrees);
+            var forward = new float2(math.cos(angle), -math.sin(angle));
+            var normal = MathUtils.Right(forward);
+            bool divide = Design.Mode == WorkMode.Divide;
+            var pivot = divide ? Design.Pick.Position.xz + new float2((float)(Design.Taper * (1 - ParallelFork.TurnFraction)), 0) :
+                (Design.Inlet.Position.xz + Design.Outlet.Position.xz) * .5f;
+            if (Math.Abs(Design.Bearing - degrees) > .01 || Math.Abs(Design.Across - offset) > .01)
+                throw new Exception("Map drag changed the wrong angle or offset");
+            void CheckEnd(ConnectPath path, float expected)
+            {
+                var tip = path.At(path.Length);
+                if (math.distance(new float2((float)tip.Tx, -(float)tip.Ty), forward) > .0001f ||
+                    math.abs(math.dot(At(tip).xz - pivot, normal) - expected) > .01f)
+                    throw new Exception("Incorrect turn or side offset at " + Design.Mode + " end");
+            }
+            if (divide)
+            {
+                float side = Design.Pick.Right ? 1 : -1;
+                if (Math.Abs(Design.Gap - 18) > .01) throw new Exception("Turning the pair changed its gap");
+                CheckEnd(Design.Path, offset + side * (18 + Design.First.Width) * .5f);
+                CheckEnd(Design.Other, offset - side * (18 + Design.Second.Width) * .5f);
+            }
+            else CheckEnd(Design.Stem, offset);
+            Mod.Log.Info("PASS " + Design.Mode + " map rotation and side offset");
+        }
 
         // Capture the real map grip once per press. Calculate each cursor
         // position from the straight source, independently of the grip axis.
@@ -142,19 +191,19 @@ namespace Noodle.Mod
                 Need(ok && pick.Node == node, "No pick at " + at + " " + reason);
                 return pick;
             }
-            void CheckGrips(bool moved)
+            void CheckGrips(bool moved, float centreRise = 0)
             {
                 Need(d.Selection.Length == grips.Count && d.Placing, "Selection lost");
                 foreach (var grip in grips)
                 {
                     var position = EntityManager.GetComponentData<Node>(grip.Node).m_Position;
-                    Need(math.distance(position, grip.Position + (moved ? delta : float3.zero)) < .015f,
+                    Need(math.distance(position, grip.Position + (moved ? delta : float3.zero) + new float3(0, centreRise, 0)) < .015f,
                         "Group displacement changed at " + position);
                 }
             }
             if (step == 0)
             {
-                quitAt = UnityEngine.Time.realtimeSinceStartup + 240;
+                quitAt = UnityEngine.Time.realtimeSinceStartup + 360;
                 var courses = new List<NetCourse>();
                 var types = new List<Entity>();
                 void Straight(float3 from, float3 to, int lanes, float3? logical = null, bool street = false, int back = 0)
@@ -340,8 +389,18 @@ namespace Noodle.Mod
                 tool.Command("reset");
                 tool.Command("single");
                 grips.Clear();
+                // Existing roads can have independent vertical and lateral
+                // mouth offsets at one logical node. The profile used to
+                // reject a move before it even reached the native preview.
+                var rightId = GradeEdge(P(350, 62), false);
+                var right = EntityManager.GetComponentData<Curve>(rightId);
+                right.m_Bezier.a.y += .125f;
+                right.m_Bezier.b.y += .125f;
+                right.m_Length = MathUtils.Length(right.m_Bezier);
+                EntityManager.SetComponentData(rightId, right);
                 var seam = NodeAt(P(225, 60), WorkMode.Move);
-                Need(seam.Second != null && math.distance(seam.First.Axis.d, seam.Second.Axis.a) > 1.95f,
+                Need(seam.Second != null && math.abs(math.distance(seam.FromEnd ? seam.First.Axis.d : seam.First.Axis.a,
+                    seam.Second.Ends.m_Start == seam.Node ? seam.Second.Axis.a : seam.Second.Axis.d) - 2) < .015f,
                     "Fixture lacks a real offset");
                 grips.Add(seam);
                 tool.PickNetwork(seam);
@@ -351,20 +410,30 @@ namespace Noodle.Mod
             {
                 Need(tool.CanBuild, "Offset node would not move");
                 groupEdits = tool.Pending.Moves;
+                var axes = groupEdits[0].Source.Axes;
+                Need(math.abs(axes[0].d.y - axes[1].a.y) > .1f && groupEdits[0].Path != null,
+                    "Missing vertical seam or profile");
                 tool.ReleaseMove(true, true);
             }
             if (step == 138)
             {
-                CheckGrips(true);
+                // The fixture raised one mouth without refreshing the old
+                // node. Cities II centres the logical grip between the two.
+                CheckGrips(true, .0625f);
                 var grip = d.Pick;
-                Need(math.distance(grip.First.Axis.d, grip.Second.Axis.a) < .015f, "Offset not closed");
+                var before = groupEdits[0].Source;
+                var after = groupEdits[0].Target;
+                Need(after.Read(EntityManager, 1) != null &&
+                    math.distance(after.Axes[0].d - before.Axes[0].d, delta) < .015f &&
+                    math.distance(after.Axes[1].a - before.Axes[1].a, delta) < .015f &&
+                    math.distance(grip.Position, after.Positions[1]) < .015f, "Offset mouths moved relative to the grip");
                 tool.Command("undoMove");
             }
             if (step == 150)
             {
-                CheckGrips(false);
+                CheckGrips(false, .0625f);
                 Need(groupEdits[0].Source.Read(EntityManager, 1) != null, "Undo changed an offset mouth");
-                Mod.Log.Info("PASS move and exact undo at a shared node with 2 m offset mouths");
+                Mod.Log.Info("PASS move and exact undo at a shared node with 2 m lateral and 0.125 m vertical offsets");
                 tool.Command("split");
                 rampJoin = NodeAt(P(185, 365), WorkMode.Split);
                 Need(rampJoin.HoldLast, "Far end is not attached");
@@ -386,6 +455,7 @@ namespace Noodle.Mod
                 var next = EntityManager.GetComponentData<Curve>(GradeEdge(P(430, 365), false)).m_Bezier;
                 Need(math.distance(next.a, P(300, 365)) < .015f && HighwayLanes.Straight(next), "Ramp moved the next road");
                 StraightLanes(rampJoin.First.Id, rampJoin.Second.Id, true, "Attached ramp");
+                CheckSmoothFork(rampJoin.First.Id, rampJoin.Node, rampJoin.Second.Id);
                 Mod.Log.Info("PASS ramp aligned the through lanes without rotating or moving the next road");
                 tool.Command("connect");
                 Need(HighwayLanes.TryPick(EntityManager, GradeEdge(loopStart, false), loopStart, out a, out _), "Loop A");
@@ -426,6 +496,7 @@ namespace Noodle.Mod
                 Mod.Log.Info("PASS Connect matched both highway widths and streets, remembered separate choices and restored Auto");
                 Picks(a, b);
                 tool.Command("loop");
+                tool.Command("over");
                 tool.Command("road-" + ramp.Index);
                 if (tool.Session.Slide) tool.Command("slide");
             }
@@ -495,6 +566,7 @@ namespace Noodle.Mod
                 if (!tool.CanBuild) TracePreview();
                 tool.Command("reset");
                 tool.Command("loop");
+                Need(!tool.Session.Over, "A new loop should start on Under.");
                 Need(HighwayLanes.TryPick(EntityManager, GradeEdge(P(315, -310), false), P(315, -310), out a, out _), "Short A");
                 Need(HighwayLanes.TryPick(EntityManager, GradeEdge(P(385, -270), true), P(385, -270), out b, out _), "Short B");
                 tool.Session.Pick(a);
@@ -702,10 +774,15 @@ namespace Noodle.Mod
             if (step == 496)
             {
                 Need(World.GetExistingSystemManaged<ConnectUISystem>().ToggleEvents == 1, "Old shortcut still active");
-                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftCtrl, Key.LeftShift, Key.F9));
-                InputSystem.QueueStateEvent(testKeys, new KeyboardState());
+                // Exercise a normal held chord after rebinding. The default
+                // binding above separately covers same-update press/release.
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftCtrl, Key.LeftShift));
             }
-            if (step == 502)
+            if (step == 498)
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftCtrl, Key.LeftShift, Key.F9));
+            if (step == 500)
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState());
+            if (step == 505)
             {
                 var ui = World.GetExistingSystemManaged<ConnectUISystem>();
                 try
@@ -720,7 +797,7 @@ namespace Noodle.Mod
                     InputSystem.RemoveDevice(testKeys);
                 }
             }
-            if (step == 507)
+            if (step == 510)
             {
                 Need(ConnectUISystem.ShortcutLabel(Mod.Settings.ToggleToolbar) == "Ctrl + Shift + N", "Restore shortcut");
                 Mod.Log.Info("PASS rebind toolbar to Ctrl + Shift + F9 and restore default in memory");

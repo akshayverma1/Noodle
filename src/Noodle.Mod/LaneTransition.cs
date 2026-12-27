@@ -77,7 +77,7 @@ namespace Noodle.Mod
     {
         internal LaneTransition Transition { get; private set; }
         internal int ChangedLanes => Transition == null || Transition.Shared ? 0 : Count - Transition.Through;
-        internal Entity Attachment(EntityManager em, bool outgoing) => Transition != null && Transition.Exit == outgoing
+        internal Entity Attachment(EntityManager em, bool outgoing) => AtJunction ? JunctionNode : Transition != null && Transition.Exit == outgoing
             ? Transition.Node : FreeNode(em, outgoing);
 
         // Follow a drag through ordinary nodes on this road. Walking the
@@ -88,7 +88,7 @@ namespace Noodle.Mod
             out HighwayLanes result)
         {
             result = null;
-            if (Rail || !math.all(math.isfinite(hit)) || !em.HasComponent<Curve>(Edge)) return false;
+            if (!math.all(math.isfinite(hit)) || !em.HasComponent<Curve>(Edge)) return false;
             Entity edge = Edge;
             float Distance(Entity id) => MathUtils.Distance(em.GetComponentData<Curve>(id).m_Bezier.xz, hit.xz, out _);
             float best = Distance(edge);
@@ -101,10 +101,11 @@ namespace Noodle.Mod
                     if (HighwaySection.Degree(em, node) != 2) return;
                     var pair = em.GetBuffer<ConnectedEdge>(node, true);
                     var other = pair[0].m_Edge == edge ? pair[1].m_Edge : pair[0].m_Edge;
-                    if (other == edge || !em.HasComponent<Road>(other) || !em.HasComponent<Curve>(other) ||
-                        !Live(em, other)) return;
+                    if (other == edge || !em.HasComponent<Curve>(other) || !Live(em, other)) return;
                     float d = Distance(other);
-                    if (d + .01f >= best || HighwaySection.Read(em, other) == null) return;
+                    if (d + .01f >= best) return;
+                    var candidate = HighwaySection.Read(em, other, Path || Rail);
+                    if (candidate == null || candidate.Path != Path || candidate.Track != Track) return;
                     next = other;
                     best = d;
                 }
@@ -127,7 +128,7 @@ namespace Noodle.Mod
         }
 
         internal static bool TrySnapTransition(EntityManager em, Entity target, float3 hit,
-            bool exit, bool leftHand, out HighwayLanes road)
+            bool exit, bool leftHand, out HighwayLanes road, bool path = false)
         {
             road = null;
             bool direct = em.HasComponent<Node>(target);
@@ -141,9 +142,9 @@ namespace Noodle.Mod
             if (first == second || !direct && first != target && second != target) return false;
             var pos = em.GetComponentData<Node>(node).m_Position;
             if (!direct && (math.abs(hit.y - pos.y) > 6 || math.distancesq(hit.xz, pos.xz) > 64 * 64)) return false;
-            var u = HighwaySection.Read(em, first);
-            var v = HighwaySection.Read(em, second);
-            if (u == null || v == null) return false;
+            var u = HighwaySection.Read(em, first, path);
+            var v = HighwaySection.Read(em, second, path);
+            if (u == null || v == null || u.Path != path || v.Path != path) return false;
             // A regular two-way node has two valid approaches. Use the
             // nearer carriageway instead of the buffer's storage order.
             TryTransition(node, pos, u, v, hit, exit, leftHand, direct, out road, allowShared: true);
@@ -237,6 +238,7 @@ namespace Noodle.Mod
             int selected = order[useRight ? count - 1 : 0];
             road = new HighwayLanes(wide.Id, wide.Snapshot, order, selected, exit ? 1 : 0)
             {
+                section = wide.Path ? wide : null,
                 Opposite = opposite,
                 Transition = new LaneTransition { Node = node, Wide = wide, Narrow = narrow, Exit = exit,
                     Position = pos, Mouth = mouth, Forward = forward, Through = through, ReturnThrough = returning,

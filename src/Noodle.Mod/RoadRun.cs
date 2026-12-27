@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using Colossal.Mathematics;
 using Game.Net;
-using Game.Prefabs;
-using Game.Simulation;
 using Game.Tools;
 using Noodle.Core;
 using Unity.Entities;
@@ -14,13 +12,14 @@ namespace Noodle.Mod
     // A simple path of existing edges. Storage order is independent of the
     // click order and the driving direction. All edits reuse the original
     // entities, including the nodes between the picks.
-    internal sealed class RoadRun
+    internal sealed partial class RoadRun
     {
         internal readonly List<HighwaySection> Sections = new List<HighwaySection>();
         internal readonly List<bool> Reverse = new List<bool>();
         internal int Pivot, Forward, Backward;
         internal int[] Degrees;
         internal List<HighwaySection> Branches;
+        private Fork[] forks;
         internal int Insert = -1;
         internal Entity NodeAt(int i) => i == Count ? End : From(i);
         internal int Count => Sections.Count;
@@ -29,6 +28,79 @@ namespace Noodle.Mod
         private Entity From(int i) => Reverse[i] ? Sections[i].Ends.m_End : Sections[i].Ends.m_Start;
         internal Entity To(int i) => Reverse[i] ? Sections[i].Ends.m_Start : Sections[i].Ends.m_End;
         internal Bezier4x3 Axis(int i) => Reverse[i] ? MathUtils.Invert(Sections[i].Axis) : Sections[i].Axis;
+
+        internal Bezier4x3[] SurveyMedians(EntityManager em, HighwayCatalog catalog, out float[] offsets)
+        {
+            offsets = new float[Count];
+            var axes = new Bezier4x3[Count];
+            for (int i = 0; i < Count; ++i)
+            {
+                offsets[i] = MedianOffset(em, Sections[i], Reverse[i], catalog);
+                axes[i] = Axis(i);
+            }
+            if (Degrees != null && !Sections[0].Path)
+            {
+                int anchor = 0, narrowest = int.MaxValue;
+                for (int i = 1; i < Count; ++i)
+                {
+                    if (Degrees[i] < 3 || !MatchFork(em, catalog, axes, i, out var fork, out int lanes)) continue;
+                    (forks ??= new Fork[Count])[i] = fork;
+                    int branch = fork.TrunkFirst ? i : i - 1;
+                    if (lanes < narrowest || lanes == narrowest && Sections[branch].Id.Index < Sections[anchor].Id.Index)
+                    {
+                        anchor = branch;
+                        narrowest = lanes;
+                    }
+                }
+                if (forks != null) FollowForks(offsets, forks, anchor);
+            }
+            CenterMedians(axes, offsets);
+            return axes;
+        }
+
+        private bool MatchFork(EntityManager em, HighwayCatalog catalog, Bezier4x3[] axes, int i,
+            out Fork fork, out int lanes)
+        {
+            fork = default;
+            lanes = 0;
+            var node = NodeAt(i);
+            var before = Sections[i - 1];
+            var after = Sections[i];
+            HighwaySection side = null;
+            foreach (var edge in em.GetBuffer<ConnectedEdge>(node, true))
+            {
+                if (edge.m_Edge == before.Id || edge.m_Edge == after.Id) continue;
+                var candidate = HighwaySection.ReadHeight(em, edge.m_Edge);
+                if (!before.SameNetwork(candidate)) continue;
+                // A crossing has no single complementary branch.
+                if (side != null) return false;
+                side = candidate;
+            }
+            if (side == null) return false;
+            var left = LaneOffsets(em, before, Reverse[i - 1], catalog);
+            var right = LaneOffsets(em, after, Reverse[i], catalog);
+            lanes = math.min(left.Length, right.Length);
+            bool Try(bool trunkFirst, out Fork match)
+            {
+                bool reverse = (side.Ends.m_End == node) == trunkFirst;
+                var other = LaneOffsets(em, side, reverse, catalog);
+                return Fork.TryMatch(side.Id, trunkFirst, axes[trunkFirst ? i - 1 : i],
+                    axes[trunkFirst ? i : i - 1], reverse ? MathUtils.Invert(side.Axis) : side.Axis,
+                    trunkFirst ? left : right, trunkFirst ? right : left, other, out match);
+            }
+            return left.Length >= right.Length && Try(true, out fork) ||
+                right.Length >= left.Length && Try(false, out fork);
+        }
+
+        internal float3 SmoothDisplacement(int i, Bezier4x3[] fitted, float3 guideDelta)
+        {
+            if (forks == null || forks[i].Side == Entity.Null) return guideDelta;
+            var fork = forks[i];
+            int trunk = fork.TrunkFirst ? i - 1 : i;
+            return fork.Mouth(fitted[trunk]) - fork.Mouth(Axis(trunk));
+        }
+        internal Bezier4x3 CenteredAxis(EntityManager em, int i) => Recenter(Axis(i),
+            em.GetComponentData<Node>(NodeAt(i)).m_Position, em.GetComponentData<Node>(NodeAt(i + 1)).m_Position);
 
         // The selected edge can already have a kink at its boundary. Match
         // the piece that will stay in the city, signed in A-to-B order.
@@ -63,27 +135,20 @@ namespace Noodle.Mod
             if (HighwaySection.Degree(em, node) != 2) return null;
             var edges = em.GetBuffer<ConnectedEdge>(node, true);
             var next = edges[edges[0].m_Edge == prior.Id ? 1 : 0].m_Edge;
-            var road = HighwaySection.Read(em, next, prior.Rail);
-            return road?.Type == prior.Type ? road : null;
+            var road = HighwaySection.ReadHeight(em, next);
+            return prior.SameNetwork(road) ? road : null;
         }
 
-        private bool Extend(HighwaySection road, bool reverse, bool before, bool moveJoin = false)
+        private bool Extend(HighwaySection road, bool reverse, bool before)
         {
             if (road == null || Count >= NativeFit.MaxSegments || Sections.Exists(s => s.Id == road.Id)) return false;
             int f = reverse ? road.Backward : road.Forward, b = reverse ? road.Forward : road.Backward;
             if (Count == 0) { Forward = f; Backward = b; }
             else
             {
-                if (Sections[0].Type != road.Type || Forward != f || Backward != b) return false;
-                var next = reverse ? MathUtils.Invert(road.Axis) : road.Axis;
-                var first = before ? next.d : Axis(Count - 1).d;
-                var second = before ? Axis(0).a : next.a;
-                // A through node can join offset mouths after a lane change.
-                // Only a deliberately selected, degree-two Move node may
-                // close that seam. Never propagate a drag through it by proximity.
-                if (math.distance(first, second) > .025f &&
-                    (!moveJoin || math.abs(first.y - second.y) > .025f ||
-                     math.distance(first.xz, second.xz) > road.Width * .5f)) return false;
+                // Offset mouths can share a node at a lane change. The
+                // gesture preserves each mouth relative to its own node.
+                if (!Sections[0].SameNetwork(road)) return false;
                 var node = before == reverse ? road.Ends.m_End : road.Ends.m_Start;
                 if (node == (before ? End : Start)) return false;
             }
@@ -98,7 +163,7 @@ namespace Noodle.Mod
         {
             var run = new RoadRun();
             if (!run.Extend(pick.First, !pick.FromEnd, false)) return null;
-            if (pick.Second != null && !run.Extend(pick.Second, pick.Second.Ends.m_End == pick.Node, false, true)) return null;
+            if (pick.Second != null && !run.Extend(pick.Second, pick.Second.Ends.m_End == pick.Node, false)) return null;
             run.Pivot = 1;
             if (pick.Interior) run.Insert = 0;
             bool group = selection?.Count > 1;
@@ -115,11 +180,10 @@ namespace Noodle.Mod
             }
             bool Visit(bool before, ref double distance)
             {
-                if (distance >= range || run.Count + (pick.Interior ? 1 : 0) >= NativeFit.MaxSegments) return false;
+                if (distance >= range || run.Count + (pick.Interior && !whole ? 1 : 0) >= NativeFit.MaxSegments) return false;
                 var at = before ? run.Start : run.End;
                 var next = Next(em, at, run.Sections[before ? 0 : run.Count - 1]);
-                if (next == null || !run.Extend(next, before ? next.Ends.m_Start == at : next.Ends.m_End == at, before,
-                    selection?.Contains(at) == true))
+                if (next == null || !run.Extend(next, before ? next.Ends.m_Start == at : next.Ends.m_End == at, before))
                     return false;
                 if (before)
                 {
@@ -155,37 +219,45 @@ namespace Noodle.Mod
             return run;
         }
 
-        // Enumerating targets and resolving a click must stop at exactly the
-        // same places, including a junction that can be an end but not a bend.
-        internal static RoadRun Between(EntityManager em, HighwayPick start, HighwayPick finish, bool allowSingle = false,
-            HashSet<Entity> targets = null)
+        // Network Tools' connected-edge adjustment (RoadShapeToolSystem.Jobs.cs,
+        // Luca Rager, MIT). Translate each branch endpoint and handle together
+        // in three dimensions. Both endpoints can be on the same selected run.
+        internal bool IncludeBranches(EntityManager em, Dictionary<Entity, float3> positions, Bezier4x3[] fitted,
+            Action<HighwaySection, Bezier4x3> add)
         {
-            if (start.Node == finish?.Node || HighwaySection.Degree(em, start.Node) < 1) return null;
-            var adjacent = em.GetBuffer<ConnectedEdge>(start.Node, true);
-            RoadRun best = null;
-            for (int i = 0; i < adjacent.Length; ++i)
+            var seen = new HashSet<Entity>();
+            foreach (var road in Sections) seen.Add(road.Id);
+            float3 Change(Entity node) => positions.TryGetValue(node, out var pos)
+                ? pos - em.GetComponentData<Node>(node).m_Position : default;
+            Bezier4x3 Align(HighwaySection arm, Bezier4x3 c)
             {
-                var run = new RoadRun();
-                Entity at = start.Node;
-                var edge = HighwaySection.ReadStretch(em, adjacent[i].m_Edge, allowSingle, start.First.Track);
-                while (edge != null && run.Extend(edge, edge.Ends.m_End == at, false))
+                if (forks == null) return c;
+                for (int i = 1; i < Count; ++i)
                 {
-                    at = run.End;
-                    if (HighwaySection.Degree(em, at) < 1) break;
-                    if (allowSingle || run.Count >= 2) targets?.Add(at);
-                    if (at == finish?.Node)
-                    {
-                        if (allowSingle || run.Count >= 2)
-                        {
-                            if (run.Sections[0].Id == start.First.Id) return run;
-                            if (best == null || best.Count > run.Count) best = run;
-                        }
-                        break;
-                    }
-                    edge = Next(em, at, edge);
+                    var fork = forks[i];
+                    if (fork.Side == arm.Id)
+                        c = fork.AlignSide(fitted[fork.TrunkFirst ? i - 1 : i], c, arm.Ends.m_Start == NodeAt(i));
+                }
+                return c;
+            }
+            for (int i = 1; i < Count; ++i)
+            {
+                var node = NodeAt(i);
+                if (Degrees[i] <= 2 || math.lengthsq(Change(node)) < 1e-8f &&
+                    (forks == null || forks[i].Side == Entity.Null)) continue;
+                var connected = em.GetBuffer<ConnectedEdge>(node, true);
+                for (int j = 0; j < connected.Length; ++j)
+                {
+                    var id = connected[j].m_Edge;
+                    if (!seen.Add(id)) continue;
+                    var arm = HighwaySection.ReadHeight(em, id);
+                    if (arm == null || !em.HasComponent<Node>(arm.Ends.m_Start) || !em.HasComponent<Node>(arm.Ends.m_End))
+                        return false;
+                    add(arm, Align(arm, TranslateEnds(arm.Axis, Change(arm.Ends.m_Start), Change(arm.Ends.m_End))));
+                    (Branches ??= new List<HighwaySection>()).Add(arm);
                 }
             }
-            return best;
+            return true;
         }
 
         internal bool Current(EntityManager em)
@@ -202,17 +274,47 @@ namespace Noodle.Mod
 
     internal sealed partial class NetworkDesign
     {
-        private string PrepareRun(EntityManager em, TerrainSystem terrain, out RoadPlan plan)
+        // The first Count entries are always the selected route in A-to-B
+        // order. Each individual curve keeps its original storage direction.
+        // Add any moving side arms once, after the route, for exact replay.
+        private RoadPlan Relocate(EntityManager em, Dictionary<Entity, float3> positions, Bezier4x3[] fitted)
+        {
+            var courses = new List<NetCourse>(Chain.Count);
+            var originals = new List<Entity>(Chain.Count);
+            var types = new List<Entity>(Chain.Count);
+            float3 Position(Entity node) => positions.TryGetValue(node, out var pos)
+                ? pos : em.GetComponentData<Node>(node).m_Position;
+            void Add(HighwaySection road, Bezier4x3 curve)
+            {
+                var course = RoadPlan.Course(curve, road.Ends.m_Start, road.Ends.m_End, 0, 1);
+                course.m_StartPosition.m_Position = Position(road.Ends.m_Start);
+                course.m_EndPosition.m_Position = Position(road.Ends.m_End);
+                ElevationProfile.KeepOffsets(em, ref course, road.Id);
+                courses.Add(course);
+                types.Add(road.Type);
+                originals.Add(road.Id);
+            }
+            for (int i = 0; i < Chain.Count; ++i)
+                Add(Chain.Sections[i], Chain.Reverse[i] ? MathUtils.Invert(fitted[i]) : fitted[i]);
+            if (!Chain.IncludeBranches(em, positions, fitted, Add)) return null;
+            var plan = new RoadPlan(types[0], courses.ToArray(), types: types.ToArray(), originals: originals.ToArray()) { Design = this };
+            plan.Heights = HeightEdits.For(em, plan);
+            return plan;
+        }
+
+        internal Bezier4x3[] SmoothGuide;
+
+        private string PrepareRun(EntityManager em, HighwayCatalog catalog, out RoadPlan plan)
         {
             plan = null;
-            Chain = RoadRun.Between(em, Pick, EndPick);
-            if (Chain == null) return "Choose a stretch with at least one node between the ends and no junctions along it.";
+            Chain = Route.Between(em, EndPick);
+            if (Chain == null) return "Select connected nodes with at least one node between them.";
             int count = Chain.Count;
+            var axes = Chain.SurveyMedians(em, catalog, out var medians);
             var knots = new LanePose[count + 1];
-            var last = Chain.Axis(count - 1);
             for (int i = 0; i <= count; ++i)
             {
-                var curve = i == count ? last : Chain.Axis(i);
+                var curve = axes[i == count ? count - 1 : i];
                 float3 p = i == count ? curve.d : curve.a;
                 float2 t = math.normalizesafe(i == count ? curve.d.xz - curve.c.xz : curve.b.xz - curve.a.xz);
                 knots[i] = new LanePose(p.x, -p.z, p.y, t.x, -t.y);
@@ -221,32 +323,41 @@ namespace Noodle.Mod
             double? final = Chain.BoundaryGrade(em, false);
             NativeSegment[] fitted;
             var survey = new LanePose[count][];
-            for (int i = 0; i < count; i++) survey[i] = Points(Chain.Axis(i));
+            for (int i = 0; i < count; i++) survey[i] = Points(axes[i]);
             if (!ThroughSolver.TrySmooth(knots, Bend, Eased, EvenGrade, initial, final, out fitted, out _, survey, Smoothing))
                 return "This section doubles back too sharply. Pick a shorter stretch or reduce the bend.";
-            var courses = new NetCourse[count];
-            var originals = new Entity[count];
+            var positions = new Dictionary<Entity, float3>();
+            positions.Add(Chain.End, em.GetComponentData<Node>(Chain.End).m_Position);
             var curves = new LanePose[count][];
-            var heights = terrain.GetHeightData(true);
-            var type = Chain.Sections[0].Type;
-            if (!em.HasComponent<PlaceableNetData>(type)) return "Choose an editable road or track.";
-            var limit = em.GetComponentData<NetGeometryData>(type).m_ElevationLimit;
+            SmoothGuide = new Bezier4x3[count];
             for (int i = 0; i < count; ++i)
             {
-                var old = Chain.Sections[i];
-                var curve = RoadPlan.Cubic(fitted[i], false);
+                var curve = SmoothGuide[i] = RoadPlan.Cubic(fitted[i], false);
                 curves[i] = Points(curve);
-                if (Chain.Reverse[i]) curve = MathUtils.Invert(curve);
-                courses[i] = RoadPlan.Course(curve, old.Ends.m_Start, old.Ends.m_End, 0, 1);
-                originals[i] = old.Id;
-                ElevationProfile.SetOffsets(ref heights, ref courses[i], limit);
+            }
+            var physical = new Bezier4x3[count];
+            for (int i = 0; i < count; ++i) physical[i] = RoadPlan.OffsetAxis(SmoothGuide[i], -medians[i]);
+            for (int i = 0; i < count; ++i)
+            {
+                // At a fork the logical node follows the trunk, even when
+                // its fitted guide is several tracks away from the middle.
+                var node = Chain.NodeAt(i);
+                var position = em.GetComponentData<Node>(node).m_Position;
+                if (i > 0) position += Chain.SmoothDisplacement(i, physical, SmoothGuide[i].a - axes[i].a);
+                positions.Add(node, position);
             }
             if (!ConnectPath.TryFromBeziers(curves, out Path)) return "Choose a shorter stretch to edit.";
-            if (Path.FoldsInsideEdge(Chain.Sections[0].Width))
-                return "This turn folds back on itself. Reduce the bend or choose a longer stretch.";
-            plan = new RoadPlan(type, courses, originals: originals) { Design = this };
-            plan.Heights = HeightEdits.For(em, terrain, plan);
-            return Chain.Sections[0].Rail ? "Checking track…" : "Checking road…";
+            var result = Relocate(em, positions, physical);
+            if (result == null) return "A side connection here is fixed. Choose an end at this junction.";
+            for (int i = 0; i < result.Courses.Length; ++i)
+            {
+                var road = i < count ? Chain.Sections[i] : Chain.Branches[i - count];
+                if (!ConnectPath.TryFromBeziers(new[] { Points(result.Courses[i].m_Curve) }, out var section) ||
+                    section.FoldsInsideEdge(road.Width))
+                    return "This turn folds back on itself. Reduce the bend or choose a longer stretch.";
+            }
+            plan = result;
+            return "Checking the curve…";
         }
     }
 }

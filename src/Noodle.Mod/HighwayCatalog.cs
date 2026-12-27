@@ -9,7 +9,7 @@ using Flags = Game.Prefabs.RoadFlags;
 
 namespace Noodle.Mod
 {
-    // One entry per unlocked road or track. Counts describe the actual
+    // One entry per unlocked road, track or path. Counts describe the actual
     // normal cross-section, never a guess from the display name. This also
     // works for Road Builder designs that have never been placed in the city.
     internal sealed class HighwayCatalog
@@ -21,7 +21,10 @@ namespace Noodle.Mod
             internal bool Reverse, Standard, Highway, Custom, RegularStreet;
             internal TrackTypes Track;
             internal bool Rail => Track != TrackTypes.None;
-            internal int Group => Rail ? 3 : Highway ? 1 : 2;
+            internal bool Path, CycleOnly;
+            internal bool Road => !Path && !Rail;
+            internal int Group => Path ? 4 : Rail ? 3 : Highway ? 1 : 2;
+            internal bool Matches(HighwaySection section) => section.Track == Track && section.Path == Path;
             internal string Name;
             internal float Width, Speed;
             internal float[] Offsets, ForwardOffsets, BackwardOffsets;
@@ -110,6 +113,17 @@ namespace Noodle.Mod
             return atA ?? (b == null ? null : entry.Facing(b.Count, b.Opposite)) ?? entry;
         }
         internal Entry Find(Entity prefab) => entries.Find(e => e.Prefab == prefab);
+        internal Entry PathVariant(Entity source, int choice, bool merge = false)
+        {
+            var entry = choice == 0 ? Find(source) : At(choice);
+            if (entry?.Path != true) return null;
+            if (!merge || entry.Back != 0) return entry;
+            // Opposing dedicated cycle paths need a two-way cycleway on
+            // the shared stem. Never replace them with a sidewalk.
+            if (choice != 0) return null;
+            return entries.Find(p => p.CycleOnly && p.Back > 0 && !p.Custom) ??
+                entries.Find(p => p.CycleOnly && p.Back > 0);
+        }
         internal Entry Stock(int lanes) => lanes >= 1 && lanes <= Standard.Length ? At(Standard[lanes - 1]) : null;
 
         // A track fork uses a one-way branch. Prefer a double track when
@@ -155,9 +169,9 @@ namespace Noodle.Mod
         // cross families, but they must retain the requested traffic pattern.
         internal Entry Variant(Entity source, int lanes, int back, int choice = 0)
         {
-            if (choice != 0) return At(choice)?.Rail == false ? At(choice).Facing(lanes, back) : null;
+            if (choice != 0) return At(choice)?.Road == true ? At(choice).Facing(lanes, back) : null;
             var prior = Find(source);
-            if (prior == null || prior.Rail) return null;
+            if (prior?.Road != true) return null;
             if (prior.Fits(lanes, back)) return prior.Facing(lanes, back);
             if (back == 0 && prior.Highway && !prior.Custom && Stock(lanes) != null) return Stock(lanes);
             return AutomaticVariant(entries, prior, lanes, back);
@@ -170,7 +184,7 @@ namespace Noodle.Mod
             for (int i = 0; i < options.Count; i++)
             {
                 var item = options[i];
-                if (item.Rail || item.Highway != prior.Highway || !item.Fits(lanes, back) ||
+                if (!item.Road || item.Highway != prior.Highway || !item.Fits(lanes, back) ||
                     !item.Highway && !item.RegularStreet) continue;
                 float score = (item.Custom == prior.Custom ? 0 : 4) + Math.Abs(item.Speed - prior.Speed) * 3 +
                     Math.Abs(item.Width - prior.Width - (lanes + back - prior.Lanes - prior.Back) * 4);
@@ -184,17 +198,18 @@ namespace Noodle.Mod
         internal static bool Available(EntityManager em, Entity prefab, bool includeTracks = false) =>
             em.Exists(prefab) && !em.HasComponent<Game.Common.Deleted>(prefab) &&
             em.HasComponent<PlaceableNetData>(prefab) &&
-            (em.HasComponent<RoadData>(prefab) || includeTracks && em.HasComponent<TrackData>(prefab)) &&
+            (em.HasComponent<RoadData>(prefab) || em.HasComponent<PathwayData>(prefab) ||
+             includeTracks && em.HasComponent<TrackData>(prefab)) &&
             em.HasComponent<NetGeometryData>(prefab) &&
             (!em.HasComponent<Locked>(prefab) || !em.IsComponentEnabled<Locked>(prefab));
 
-        private static string DisplayName(string id, bool highway, bool custom)
+        private static string DisplayName(string id, bool highway, bool custom, bool path = false)
         {
             var locale = Game.SceneFlow.GameManager.instance.localizationManager.activeDictionary;
             if (locale != null && locale.TryGetValue("Assets.NAME[" + id + "]", out var title) &&
                 !string.IsNullOrWhiteSpace(title) && title != id) return title.Trim();
             if (!string.IsNullOrWhiteSpace(id) && !Guid.TryParse(id, out _) && (!custom || id.Length < 55)) return id;
-            return highway ? "Custom highway" : "Custom road";
+            return path ? "Custom path" : highway ? "Custom highway" : "Custom road";
         }
 
         internal void Refresh(EntityManager em, PrefabSystem prefabs, EntityQuery roads,
@@ -209,15 +224,16 @@ namespace Noodle.Mod
                 {
                     if (!Available(em, p, true) || !em.HasBuffer<NetGeometrySection>(p) ||
                         !prefabs.TryGetPrefab<NetGeometryPrefab>(p, out var asset)) continue;
-                    bool rail = !em.HasComponent<RoadData>(p);
-                    var road = rail ? default : em.GetComponentData<RoadData>(p);
+                    bool path = em.HasComponent<PathwayData>(p);
+                    bool rail = !path && !em.HasComponent<RoadData>(p);
+                    var road = rail || path ? default : em.GetComponentData<RoadData>(p);
                     var track = rail ? em.GetComponentData<TrackData>(p) : default;
-                    // Station pieces and internal variants can be placeable
-                    // too. Only offer track types in the construction menu.
-                    if (rail ? !(asset is TrackPrefab) || !em.HasComponent<UIObjectData>(p) ||
-                        em.GetComponentData<UIObjectData>(p).m_Group == Entity.Null ||
+                    // Station and building pieces can be placeable, too.
+                    if ((rail || path) && (!em.HasComponent<UIObjectData>(p) ||
+                        em.GetComponentData<UIObjectData>(p).m_Group == Entity.Null)) continue;
+                    if (path ? !(asset is PathwayPrefab) : rail ? !(asset is TrackPrefab) ||
                         !TrackGeometry.Supported(track.m_TrackType) : !(asset is RoadPrefab)) continue;
-                    bool highway = !rail && (road.m_Flags & Flags.UseHighwayRules) != 0;
+                    bool highway = !rail && !path && (road.m_Flags & Flags.UseHighwayRules) != 0;
                     var data = em.GetComponentData<NetGeometryData>(p);
                     if ((data.m_Flags & (GeometryFlags.RequireElevated | GeometryFlags.Marker | GeometryFlags.OnWater)) != 0 ||
                         !(data.m_DefaultWidth > 0)) continue;
@@ -231,6 +247,7 @@ namespace Noodle.Mod
                     var layout = new NetCompositionData();
                     NetCompositionHelpers.CalculateCompositionData(ref layout, pieces.AsArray(), pieceData, matches);
                     int forward = 0, backward = 0;
+                    bool walking = false;
                     var offsets = new List<float>();
                     var forwardOffsets = new List<float>();
                     var backwardOffsets = new List<float>();
@@ -244,7 +261,16 @@ namespace Noodle.Mod
                             if (!em.HasComponent<NetLaneData>(lane.m_Lane)) continue;
                             var laneFlags = em.GetComponentData<NetLaneData>(lane.m_Lane).m_Flags | lane.m_ExtraFlags;
                             if ((laneFlags & (LaneFlags.Master | LaneFlags.Secondary | LaneFlags.Virtual)) != 0) continue;
-                            if (rail)
+                            if (path)
+                            {
+                                if ((laneFlags & LaneFlags.Pedestrian) != 0)
+                                {
+                                    walking = true;
+                                    laneFlags |= LaneFlags.Twoway;
+                                }
+                                else if (!Pathway.IsCycleLane(em, lane.m_Lane)) continue;
+                            }
+                            else if (rail)
                             {
                                 if (!em.HasComponent<TrackLaneData>(lane.m_Lane) ||
                                     (em.GetComponentData<TrackLaneData>(lane.m_Lane).m_TrackTypes & track.m_TrackType) == 0) continue;
@@ -265,6 +291,18 @@ namespace Noodle.Mod
                             if (shared || !backLane) { ++forward; forwardOffsets.Add(x); }
                             offsets.Add(x);
                         }
+                    }
+                    if (path)
+                    {
+                        // Target the whole path, retaining the travel direction
+                        // on a dedicated one-way cycleway.
+                        bool both = forward > 0 && backward > 0 || forward + backward == 0;
+                        entries.Add(new Entry { Prefab = p, Path = true, Lanes = 1, Back = both ? 1 : 0,
+                            Reverse = forward == 0 && backward > 0, CycleOnly = !walking && forward + backward > 0,
+                            Width = data.m_DefaultWidth, Name = DisplayName(name, false, !asset.isBuiltin, true),
+                            Custom = !asset.isBuiltin, Speed = em.GetComponentData<PathwayData>(p).m_SpeedLimit,
+                            ForwardOffsets = new[] { 0f }, BackwardOffsets = new[] { 0f }, Offsets = new[] { 0f } });
+                        continue;
                     }
                     if (forward + backward == 0 || Math.Max(forward, backward) > DesignValue.MaxLanes) continue;
                     bool reverse = backward > forward;

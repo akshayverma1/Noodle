@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Colossal;
 using Colossal.IO.AssetDatabase;
+using Colossal.Json;
 using Game.Input;
 using Game.Modding;
 using Game.Settings;
@@ -30,16 +31,42 @@ namespace Noodle.Mod
         public bool Bloss { get; set; }
 
         [SettingsUISection(General, Geometry)]
-        [SettingsUISlider(min = 0, max = 2000, step = DesignValue.ReachStep, unit = Unit.kFloatTwoFractions, updateOnDragEnd = true)]
-        public float MoveReach { get; set; }
+        [SettingsUISlider(min = .001f, max = 100, step = .001f, unit = Unit.kFloatTwoFractions, updateOnDragEnd = true)]
+        public float DefaultStep { get; set; }
+
+        // Keep old saves readable. Only the persisted MoveReach uses zero
+        // for an unlimited stretch, never the editable distance control.
+        private float manualReach;
+
+        [Exclude]
+        [SettingsUISection(General, Geometry)]
+        public bool FullStretch { get; set; }
+
+        [SettingsUISection(General, Geometry)]
+        [SettingsUIHideByCondition(typeof(NoodleSettings), nameof(HideReach))]
+        [SettingsUISlider(min = 1, max = 2000, step = 1, unit = Unit.kFloatTwoFractions, updateOnDragEnd = true)]
+        public float MoveReach
+        {
+            get => FullStretch ? 0 : manualReach;
+            set
+            {
+                FullStretch = value <= 0;
+                if (!FullStretch) manualReach = value;
+            }
+        }
+
+        private bool HideReach() => FullStretch;
 
         [SettingsUISection(General, Geometry)]
         public bool AutoAngle { get; set; }
 
         [SettingsUISection(General, Geometry)]
+        [SettingsUIDisableByCondition(typeof(NoodleSettings), nameof(DisableManualAngle))]
         [SettingsUISlider(min = 0, max = (float)DesignValue.MaxAngle, step = (float)DesignValue.AngleStep,
             unit = Unit.kFloatTwoFractions, updateOnDragEnd = true)]
         public float RampAngle { get; set; }
+
+        private bool DisableManualAngle() => AutoAngle;
 
         [SettingsUISection(General, Geometry)]
         [SettingsUISlider(min = DesignValue.MinTransition, max = DesignValue.MaxTransition, step = 1, unit = Unit.kInteger, updateOnDragEnd = true)]
@@ -75,7 +102,9 @@ namespace Noodle.Mod
         internal void ResetGeometry()
         {
             Bloss = false;
-            MoveReach = 0;
+            DefaultStep = 10;
+            manualReach = DesignValue.DefaultReach;
+            FullStretch = true;
             AutoAngle = true;
             RampAngle = DesignValue.DefaultAngle;
             EndTransitions = DesignValue.DefaultTransition;
@@ -118,8 +147,12 @@ namespace Noodle.Mod
                 "Choose a shortcut to show or hide Noodle. You can always click the bowl in the top left.");
             Add(nameof(settings.Bloss), "Use Bloss transitions",
                 "Ease more gently into each bend in Draw, Connect, Merge and Smooth. Turn off to use clothoids.");
+            Add(nameof(settings.FullStretch), "Move along the full stretch",
+                "Let nearby nodes follow your drag along the full stretch. Turn this off to limit the distance.");
             Add(nameof(settings.MoveReach), "Move reach (m)",
-                "Choose how far nearby nodes follow your drag. Set 0 for the whole stretch.");
+                "Choose how far nearby nodes follow your drag in Elastic mode.");
+            Add(nameof(settings.DefaultStep), "Default elevation step (m)",
+                "Set the starting step for height and clearance. Type a precise value in Noodle’s settings panel.");
             Add(nameof(settings.AutoAngle), "Automatic ramp angle",
                 $"In Connect, let shared lanes fork at {DesignValue.DefaultAngle}° or more. With Anarchy on, a dedicated lane can continue straight into the ramp.");
             Add(nameof(settings.RampAngle), "Manual ramp angle (°)",

@@ -149,6 +149,7 @@ namespace Noodle.Mod
                     if (slide)
                     {
                         tool.Command("loop");
+                        tool.Command("over");
                         tool.Command("road-" + tool.Highways.Stock(1).Index);
                         void Pick(float3 p, bool start)
                         {

@@ -28,6 +28,7 @@ namespace Noodle.AdapterTests
                 DrawTests.Run();
                 SessionTests.Run();
                 CutTests.Run();
+                StructureTests.Run();
                 DrivingTests.Run();
                 return 0;
             }

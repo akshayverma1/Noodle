@@ -167,6 +167,7 @@ namespace Noodle.Mod
                 {
                     Connect();
                     tool.Command("loop");
+                    tool.Command("over");
                     if (!tool.Session.Slide) tool.Command("slide");
                     Need(HighwayLanes.TryPick(EntityManager, GradeEdge(P(315, -310), false), P(315, -310), out a, out _), "Slide A");
                     Need(HighwayLanes.TryPick(EntityManager, GradeEdge(P(385, -270), true), P(385, -270), out b, out _), "Slide B");
@@ -266,6 +267,60 @@ namespace Noodle.Mod
                 }));
             }
 
+            editorChecks.Enqueue(("Curve again between the junctions of a kept-lane U-turn", 62, step =>
+            {
+                var u = P(225, -635);
+                var v = P(225, -515);
+                void PickPair(bool existing)
+                {
+                    void Pick(bool first, float3 at)
+                    {
+                        var edge = GradeEdge(P(125, at.z - origin.z), first);
+                        Need(HighwayLanes.TryPick(EntityManager, edge, at, out var pick, out _, first, left) &&
+                            pick.AtJunction == existing, "Could not pick the approach");
+                        tool.Session.Pick(pick);
+                    }
+                    Pick(true, u);
+                    Pick(false, v);
+                }
+                if (step == 0)
+                {
+                    Connect();
+                    Anarchy(true);
+                    tool.Command("curve");
+                    PickPair(false);
+                    tool.Command("keep");
+                }
+                if (step == 16)
+                {
+                    var plan = tool.Pending;
+                    Need(plan?.Reference != null && plan.Start.After == null && plan.End.After == null &&
+                        plan.Start.Pose.Tx > .9 && plan.End.Pose.Tx < -.9 &&
+                        math.abs(plan.Start.Pose.Ty) > .15 && math.abs(plan.End.Pose.Ty) > .15,
+                        "U-turn did not separate from the through lanes");
+                    Apply("Kept-lane U-turn");
+                }
+                if (step == 31)
+                {
+                    Need(tool.Session.A == null && tool.Session.B == null, "Picks survived the first build");
+                    PickPair(true);
+                    tool.Command("curve");
+                }
+                if (step == 46)
+                {
+                    var curve = tool.Pending?.Reference;
+                    Need(tool.CanBuild && curve != null && curve.At(curve.Length * .5).X > u.x + 15,
+                        "Second connection lost its curve");
+                    tool.Command("straight");
+                }
+                if (step == 62)
+                {
+                    var chord = tool.Pending?.Reference;
+                    Need(chord != null && math.abs(chord.Length - 120) < .2, "Straight did not restore the chord");
+                    tool.Command("reset");
+                }
+            }));
+
             editorChecks.Enqueue(("Slope hover includes the last edge and retains the selected stretch", 30, step =>
             {
                 if (step == 0)
@@ -355,8 +410,60 @@ namespace Noodle.Mod
                     tool.Command("reset");
                 }
             }));
+            editorChecks.Enqueue(("Escape cancels Move, keeps Draw and leaves the toolbar open", 16, step =>
+            {
+                if (step == 0)
+                {
+                    tool.Command("move");
+                    tool.Command("reset");
+                    tool.PickNetwork(NodeAt(Row(2, 0), WorkMode.Move));
+                    tool.PlaceNetwork(Row(2, 0) + new float3(0, 0, 3));
+                    Need(d.Placed && tool.HandleCancel(escape: true) && !d.Placed && tool.Active && !tool.ToolbarOnly,
+                        "Escape did not discard just the pending move");
+                    tool.Command("draw");
+                    tool.PlaceDrawPoint(new DrawPoint(Row(2, 0)));
+                    tool.Editing = true;
+                    try { tool.HandleCancel(escape: true); }
+                    finally { tool.Editing = false; }
+                    tool.AboutToken = 17;
+                    try
+                    {
+                        tool.HandleCancel(escape: true);
+                        tool.PlaceDrawPoint(new DrawPoint(Row(3, 0)));
+                        tool.Command("finish");
+                        Need(tool.Draft.Review, "About swallowed the Draw action");
+                        tool.Command("extend");
+                        tool.Command("back");
+                    }
+                    finally { tool.AboutToken = 0; }
+                }
+                if (step == 4)
+                {
+                    Need(tool.Active && tool.Drawing && tool.Draft.Count == 1, "Field or dialog Escape reached the map");
+                    tool.HandleCancel(escape: true);
+                }
+                if (step == 9)
+                {
+                    tool.HandleCancel(escape: true);
+                    Need(!tool.Active && tool.ToolbarOnly && tool.Pending == null, "Escape hid the toolbar");
+                    tool.Command("draw");
+                }
+                if (step == 12)
+                {
+                    Need(tool.Active && tool.Drawing && tool.Draft.Count == 1, "Escape lost the draft");
+                    tool.Command("cancel");
+                }
+                if (step == 16)
+                {
+                    Need(!tool.Visible, "Explicit toggle did not dismiss the toolbar");
+                    tool.Command("open");
+                    tool.Command("draw");
+                    tool.Command("reset");
+                }
+            }));
             QueueToolbarChecks();
             QueueRampRetry(Anarchy);
+            if (globalAnarchy != null) QueueParallelTrackCheck();
             QueueHoverChecks(Connect);
             QueueSelectionChecks(Connect, Anarchy);
             editorChecks.Enqueue(("Snap to ordinary nodes and drag A and B both ways", 15, step =>
@@ -458,6 +565,63 @@ namespace Noodle.Mod
                 }));
             }
 
+            // These fixtures are also used by Smooth and Slope. Undo the
+            // redo as well, so those checks see the original layout.
+            foreach (bool junction in new[] { true, false })
+            {
+                MoveEdit[] edits = null;
+                HighwayPick moveGrip = null;
+                editorChecks.Enqueue((junction ? "Move a four-way junction" : "Move a two-to-four lane change", 80, step =>
+                {
+                    if (step == 0)
+                    {
+                        Anarchy(false);
+                        tool.Command("move");
+                        tool.Command("reset");
+                        tool.Command("single");
+                        moveGrip = NodeAt(junction ? P(155, 520) : P(-440, -315), WorkMode.Move);
+                        Need(moveGrip.BoundaryDegree == (junction ? 4 : 2), "Wrong Move grip");
+                        tool.PickNetwork(moveGrip);
+                        tool.PlaceNetwork(moveGrip.Position + new float3(0, 0, 3));
+                    }
+                    if (step == 16)
+                    {
+                        var plan = tool.Pending;
+                        edits = plan?.Moves;
+                        Need(tool.CanBuild && edits?.Length == (junction ? 4 : 1) &&
+                            plan.Courses.Length == (junction ? 4 : 2), "Missing Move approaches");
+                        if (!junction) Need(plan.TypeAt(0) != plan.TypeAt(1), "Changed lane layout");
+                        var seen = new HashSet<Entity>();
+                        int index = 0;
+                        foreach (var part in edits)
+                            for (int i = 0; i < part.Source.Count; i++, index++)
+                            {
+                                var old = part.Run.Sections[i];
+                                var c = plan.Courses[index];
+                                Need(plan.OriginalAt(index) == old.Id && seen.Add(old.Id) && plan.TypeAt(index) == old.Type &&
+                                    c.m_StartPosition.m_Entity == old.Ends.m_Start && c.m_EndPosition.m_Entity == old.Ends.m_End &&
+                                    c.m_Curve.a.y == old.Axis.a.y && c.m_Curve.d.y == old.Axis.d.y, "Replaced, duplicated or reversed an approach");
+                                Need(math.distance(part.Target.Positions[part.Pivot], d.Target) < .01f, "Grip moved off target");
+                                // A surviving boundary can be a direct link to the
+                                // actual node, while the grip needs a moved copy.
+                                bool atStart = old.Ends.m_Start == moveGrip.Node;
+                                Need(plan.Heights.Check(EntityManager, old.Id, old.Ends, index,
+                                    atStart ? .5f : 0, atStart ? 1 : .5f) == null &&
+                                    plan.Heights.Check(EntityManager, old.Id, old.Ends, index, 0, 1) != null,
+                                    "Misclassified an unchanged or moved native node");
+                            }
+                        Apply("Move a shared grip");
+                    }
+                    if (step != 32 && step != 48 && step != 64 && step != 80) return;
+                    bool movedNow = step == 32 || step == 64;
+                    Need(!tool.MoveBusy && d.Selection.Length == 1 && d.Selection[0].Node == moveGrip.Node,
+                        "Missing or duplicate grip after Move");
+                    foreach (var edit in edits)
+                        Need((movedNow ? edit.Target : edit.Source).Read(EntityManager, edit.Pivot) != null,
+                            "Move history changed an approach or its road type");
+                    tool.Command(step == 80 ? "reset" : movedNow ? "undoMove" : "redoMove");
+                }));
+            }
             QueueSlopeChecks(Anarchy);
             var south = P(-375, -684);
             var north = P(-375, -396);
@@ -550,6 +714,169 @@ namespace Noodle.Mod
                 }
             }));
             QueueElevatedChecks(Anarchy);
+
+            // Reuse one physical road so replay has to restore overlapping
+            // edits in order, including the full vertical control polygon.
+            RunRecord gradeEdit = null, smoothEdit = null;
+            MoveEdit moved = null;
+            Entity startNode = default, endNode = default, gripNode = default;
+            RunRecord adjusted = null;
+            editorChecks.Enqueue(("Slope, Move and Smooth share history and restore selections", 164, step =>
+            {
+                if (step == 0)
+                {
+                    Anarchy(false);
+                    tool.Command("slope");
+                    tool.Command("reset");
+                    var a = NodeAt(Row(1, 0), WorkMode.Slope);
+                    var b = NodeAt(Row(5, 0), WorkMode.Slope);
+                    startNode = a.Node;
+                    endNode = b.Node;
+                    gripNode = NodeAt(Row(3, 0), WorkMode.Move).Node;
+                    tool.PickNetwork(a);
+                    tool.PickNetwork(b);
+                }
+                if (step == 6)
+                {
+                    tool.Command("slope-crest");
+                    tool.Command("set-rise:8");
+                }
+                if (step == 15)
+                {
+                    var edit = tool.Pending;
+                    Need(tool.CanBuild && edit?.Courses.Length == 4, "Cannot grade the test road");
+                    var c = edit.Courses[0].m_Curve;
+                    Need(ConnectTool.SectionGrade(c, false) > 0 && ConnectTool.SectionGrade(c, true) < 0,
+                        "Grade did not follow the selection");
+                    gradeEdit = new RunRecord(EntityManager, edit);
+                    Apply("Raise ground road without changing its type");
+                }
+                if (step == 28)
+                {
+                    var run = gradeEdit.Read(EntityManager, true);
+                    Need(run != null && tool.CanUndo && !tool.CanRedo, "Slope missing from history");
+                    foreach (var edge in run.Sections)
+                        Need(math.all(ElevationProfile.Stored(EntityManager, edge.Id) == 0) &&
+                            !PreviewGeometry.OpenBridge(EntityManager, edge.Id), "Slope added a structure");
+                    tool.Command("move");
+                    tool.Command("single");
+                    var pos = EntityManager.GetComponentData<Node>(gripNode).m_Position;
+                    Need(HighwayPick.TryPick(EntityManager, gripNode, pos, WorkMode.Move, left, out var pick, out _), "Move pick");
+                    tool.PickNetwork(pick);
+                    tool.PlaceNetwork(pos + new float3(4, 0, 9));
+                }
+                if (step == 39)
+                {
+                    moved = tool.Pending?.Move;
+                    Need(tool.CanBuild && moved != null, "Could not drag raised node");
+                    for (int i = 0; i < moved.Source.Count; ++i)
+                        Need(moved.Source.Axes[i].y.Equals(moved.Target.Axes[i].y), "Drag changed the height profile");
+                    Apply("Move graded section");
+                }
+                if (step == 52)
+                {
+                    Need(moved.Target.Read(EntityManager, moved.Pivot) != null, "Move missing");
+                    tool.Command("smooth");
+                    tool.PickNetwork(NodeAt(Row(1, 0), WorkMode.Smooth));
+                    tool.PickNetwork(NodeAt(Row(5, 0), WorkMode.Smooth));
+                    tool.Command("set-bend:3");
+                }
+                if (step == 64)
+                {
+                    Need(tool.CanBuild && tool.Pending?.Courses.Length == 4, "Cannot smooth graded section");
+                    smoothEdit = new RunRecord(EntityManager, tool.Pending);
+                    // Model a switch at which the game finalises the node
+                    // centre and handles differently from the proposal.
+                    var proposal = tool.Pending;
+                    var predicted = (Game.Tools.NetCourse[])proposal.Courses.Clone();
+                    predicted[1].m_StartPosition.m_Position.x += 1;
+                    predicted[1].m_Curve.b.z += 2;
+                    adjusted = new RunRecord(EntityManager, new RoadPlan(proposal.Prefab, predicted,
+                        types: proposal.Types, originals: proposal.Originals) { Design = proposal.Design });
+                    Apply("Smooth after move");
+                }
+                if (step == 77)
+                {
+                    Need(smoothEdit.Read(EntityManager, true) != null, "Smooth missing");
+                    Need(adjusted.Read(EntityManager, true) == null, "Unconfirmed geometry should not match");
+                    Need(adjusted.Capture(EntityManager, true, (_, __) => { }, out var issue) != null, issue);
+                    Need(adjusted.Read(EntityManager, true) != null && adjusted.Read(EntityManager, false) == null,
+                        "Native geometry was not recorded independently of the previous shape");
+                    // A stricter optional limit must not prevent replay of a
+                    // recorded grade, including the steeper original profile.
+                    tool.TestRoadLimit = 0;
+                    tool.TestLimits = true;
+                    tool.Command("slope");
+                    tool.Command("undoMove");
+                }
+                if (step < 91 || (step - 91) % 14 != 0) return;
+                int index = (step - 91) / 14;
+                bool redo = index >= 3;
+                var mode = new[] { WorkMode.Smooth, WorkMode.Move, WorkMode.Slope, WorkMode.Slope, WorkMode.Move, WorkMode.Smooth }[index];
+                Need(!tool.MoveBusy && d.Mode == mode, "Wrong tool after replay " + index);
+                if (mode == WorkMode.Move)
+                    Need(d.Pick?.Node == gripNode && (redo ? moved.Target : moved.Source).Read(EntityManager, moved.Pivot) != null,
+                        "Lost move selection or shape");
+                else
+                    Need(d.Pick?.Node == startNode && d.EndPick?.Node == endNode && d.Chain?.Count == 4 &&
+                        (mode == WorkMode.Slope ? gradeEdit : smoothEdit).Read(EntityManager, redo) != null,
+                        "Lost route or shape after " + mode);
+                Need(tool.CanRedo == (index < 5), "Wrong redo state");
+                if (index < 5) tool.Command(index < 2 ? "undoMove" : "redoMove");
+                else { tool.TestLimits = false; tool.TestRoadLimit = NoodleSettings.RoadDefault; }
+            }));
+            MoveEdit inserted = null;
+            editorChecks.Enqueue(("Move inserts a grip on a graded ground road and rebinds shared history", 88, step =>
+            {
+                if (step == 0)
+                {
+                    var run = smoothEdit.Read(EntityManager, true);
+                    Need(run != null, "Missing restored alignment");
+                    tool.Command("move");
+                    tool.Command("reset");
+                    tool.Command("single");
+                    var host = run.Sections[1];
+                    var pos = Colossal.Mathematics.MathUtils.Position(host.Axis, .45f);
+                    Need(HighwayPick.TryPick(EntityManager, host.Id, pos, WorkMode.Move, left, out var pick,
+                        out _, snap: false) && pick.Interior, "No interior grip");
+                    tool.PickNetwork(pick);
+                    tool.PlaceNetwork(pos + new float3(0, 0, 3));
+                }
+                if (step == 14)
+                {
+                    inserted = tool.Pending?.Move;
+                    Need(tool.CanBuild && inserted?.Added == 2, "Cannot insert the new grip");
+                    Apply("Move between raised nodes");
+                }
+                if (step == 30 || step == 88)
+                {
+                    var run = inserted.Target.Read(EntityManager, inserted.Pivot);
+                    Need(run?.Count == 2 && d.Pick?.Node == run.NodeAt(1), "Inserted node not restored");
+                    Need(math.abs(d.Pick.Position.y - inserted.Seed.Origin.y) < .01f, "Inserted node changed height");
+                    foreach (var edge in run.Sections) Need(math.all(ElevationProfile.Stored(EntityManager, edge.Id) == 0),
+                        "Insert added a wall or bridge");
+                    if (step == 30) tool.Command("undoMove");
+                }
+                if (step == 44)
+                {
+                    Need(d.Pick?.Interior == true && inserted.Source.Read(EntityManager, inserted.Pivot) != null,
+                        "Expected a recreated edge and a point on it");
+                    tool.Command("undoMove");
+                }
+                if (step == 58)
+                {
+                    Need(d.Mode == WorkMode.Smooth && d.Chain?.Count == 4 && d.Pick?.Node == startNode &&
+                        d.EndPick?.Node == endNode, "Earlier Smooth edit held a stale edge");
+                    tool.Command("redoMove");
+                }
+                if (step == 72)
+                {
+                    Need(d.Mode == WorkMode.Smooth && tool.CanRedo && d.Chain?.Count == 4, "No Smooth redo");
+                    tool.Command("redoMove");
+                }
+            }));
+            QueuePathChecks();
+            if (globalAnarchy != null) QueueSmoothForkHistory();
         }
     }
 }

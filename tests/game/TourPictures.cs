@@ -8,6 +8,62 @@ namespace Noodle.Mod
     public sealed partial class MapSmokeTest
     {
         private string pictures;
+        private float logoStart;
+
+        // Time the live UI independently of frame rate. Advance only one
+        // step per frame so screenshot requests finish before a UI change.
+        private void RunLogoPictures()
+        {
+            if (frame < 80) { frame++; return; }
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            float elapsed = now - logoStart;
+            void Command(string action)
+            {
+                tool.Command(action);
+                logoStart = UnityEngine.Time.realtimeSinceStartup;
+                frame++;
+            }
+            void Capture(float delay, string name, bool toolbar = false)
+            {
+                if (elapsed < delay) return;
+                if (tool.ToolbarOnly != toolbar || tool.Active == toolbar || !toolbar && tool.Design.Mode != WorkMode.Connect)
+                    throw new Exception("Unexpected Noodle state for " + name);
+                Mod.Log.Info($"Logo {name} at {elapsed:F3}s");
+                UnityEngine.ScreenCapture.CaptureScreenshot(Path.Combine(pictures, name + ".png"));
+                frame++;
+            }
+            switch (frame)
+            {
+                case 80:
+                    pictures = Directory.CreateDirectory(Path.Combine(PictureFolder(), "Logo")).FullName;
+                    Command("open");
+                    break;
+                case 81: Capture(.35f, "01-toolbar", true); break;
+                case 82: Capture(1.2f, "02-toolbar", true); break;
+                case 83: Capture(3.2f, "03-toolbar", true); break;
+                case 84: Command("connect"); break;
+                case 85: Capture(.35f, "04-panel"); break;
+                case 86: Capture(1.2f, "05-panel"); break;
+                case 87: Capture(3.2f, "06-panel"); break;
+                case 88: Command("cancel"); break;
+                case 89:
+                    if (elapsed < .8f) return;
+                    if (tool.Active || tool.ToolbarOnly) throw new Exception("Noodle did not close");
+                    Command("open");
+                    break;
+                case 90:
+                    if (elapsed >= .2f) Command("connect");
+                    break;
+                case 91: Capture(.55f, "07-reopened"); break;
+                case 92: Capture(1.4f, "08-reopened"); break;
+                case 93:
+                    Mod.Log.Info("PASS logo");
+                    frame = 500;
+                    quitAt = now + 3;
+                    break;
+            }
+        }
+
         private void BeginTourPictures()
         {
             if (!Has("Pictures") || !roundTrip || !Requested()) return;

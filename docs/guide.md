@@ -1,31 +1,35 @@
 # Noodle tool guide
 
-[Online guide](https://github.com/akshayverma1/Noodle/wiki) · [What can I select?](#what-can-i-select) · [Move](#move) · [Draw](#draw) · [Connect](#connect) · [Tracks](#tracks) · [Loop](#loop) · [Ramp](#ramp) · [Divide and Merge](#divide-and-merge) · [Slope](#slope) · [Smooth](#smooth) · [Parallel](#parallel) · [Settings](#settings)
+[Online guide](https://github.com/akshayverma1/Noodle/wiki) · [What can I select?](#what-can-i-select) · [Move](#move) · [Draw](#draw) · [Connect](#connect) · [Paths](#paths) · [Tracks](#tracks) · [Loop](#loop) · [Ramp](#ramp) · [Divide and Merge](#divide-and-merge) · [Slope](#slope) · [Smooth](#smooth) · [Parallel](#parallel) · [Settings](#settings)
 
-Click the bowl or press **Ctrl + Shift + N** to show the toolbar. Change the shortcut in **Options → Noodle → Keyboard shortcut**. Hover over a button to see its name and what to pick. Click **×** in the tool panel or click the active tool again to close the panel and leave the toolbar visible. Choose the same tool to resume your draft. Click the bowl again to put Noodle away.
+Click the bowl at the top left or press **Ctrl + Shift + N** to show the toolbar. The bowl animates once when you first open the toolbar and once beside the first tool you choose. Use the same button or shortcut to put Noodle away. Change the shortcut in **Options → Noodle → Keyboard shortcut**.
 
-**Right-click** steps back one pick. With no points selected, it closes the tool and keeps the toolbar visible. **Esc** cancels a numeric edit or a pending move first. Otherwise it closes Noodle. Switching tools usually starts a fresh draft.
+Hover over a tool to see what to pick. Click the bowl beside the tool name to open **About Noodle** for the installed version, documentation, feedback, credits and a link to support the project.
+
+**Esc** closes the tool and leaves the toolbar visible, just like **×** or clicking the active tool. It cancels a field edit, a pending move or a history review first. In About, Esc closes that panel. Choose the same tool to resume your draft. **Right-click** steps back one pick or returns to the toolbar when there are no picks left. Switching tools usually starts a fresh draft.
+
+**Reset** appears when you change a tool value. It restores the defaults for the current draft and keeps the points you picked, the connection shape and your edit history. For example, you can return to automatic grades and lane choices without picking A and B again. Draw keeps your points and clears their elevation offsets. Move discards the pending displacement. Your saved settings and view options stay as they are.
 
 Use **Anarchy**’s own button or shortcut to change its settings. Noodle follows your choice, including when you switch tools or close the panel. Cities II decides whether a collision, steep grade or low crossing prevents construction.
 
 ## What can I select?
 
-In **Slope**, **Smooth** and **Parallel**, click A to see which nodes can be B. Grey circles mark available ends. Hover to see the route and click to keep it outlined. To extend or shorten it, click another grey node. A stays put. Right-click to go back one step.
+In **Slope**, **Smooth** and **Parallel**, click A to see which nodes can be B. Grey circles mark available ends. Hover to see the route and click to keep it outlined. Pick B on the arm you want. Noodle measures the shortest route in metres. Hover over a segment to include that approach, or click directly on a node. To extend or shorten the route, click another grey node. A stays put. Right-click to go back one step.
 
 | Tool | What determines the selection |
 | --- | --- |
 | Slope | Follow the connected network through road changes and junctions. A road passing overhead has no shared node. Point at a segment to choose that approach when routes tie. |
-| Smooth | Leave at least one node between the ends. A bend needs a movable interior node. End the stretch at a junction or a change of road type. |
-| Parallel | A single segment is enough. Follow one continuous road or track of the same type and lane layout. A sharp corner is fine. A junction or change of type can be an endpoint. |
-| Move | Pick an open end, an ordinary two-section node or a point along a section. Elastic movement stops at branches and changes of type. A building connection can prevent inserting a new node. |
-| Connect | For a road, use a point along a lane, a through node or an open end. An existing intersection with several branches cannot take another Connect pick. The two picks need separate sections. For tracks, use matching open ends. |
+| Smooth | Leave at least one node between the ends. Follow the through route across lane changes, tram stops and changes of structure. At a fork, pick B beyond the junction on the desired arm. |
+| Parallel | A single segment is enough. Follow a continuous road, track or path. Each section needs an available type for the copy. |
+| Move | Select a node at a junction or lane change, an open end or a point along a section. A selected junction moves its connected approaches together. A building connection can prevent inserting a new node. |
+| Connect | Pick a point on a compatible road, track or path, an existing junction or an open end. The two picks need separate sections. |
 | Draw | Use Auto to cross a road at its height. Keep crossings at least 3 m apart and cross a given section once per build. Start a new stretch for a second crossing. |
 | Ramp | Start at a compatible open end, along a road or at a through node. Adding or removing lanes needs a suitable unlocked road. Use Keep to share a lane. |
 | Divide and Merge | Divide starts at an open two-way end. Merge needs two open one-way ends with traffic in opposite directions. |
 
 If **Build** is unavailable, hover over it to see why. Noodle checks whether the chosen roads join and whether traffic can use the connection. If the game highlights an overlap, you can adjust the shape or use your usual Anarchy settings.
 
-Noodle tries to carry upgrades onto the new sections. If an upgrade or a building’s road access is at risk, you’ll see a note and can still build in one click.
+Noodle checks each section’s type, structure and functional upgrades. It warns if a decoration will be missing from a copy or a building’s access is at risk. If splitting an existing section would remove a decoration, review the highlighted change before confirming.
 
 - **Orange** marks a building the game would demolish or a section or node outside your selection that would change. A new junction, for example, could absorb a short section next to it. Choose **Confirm changes** to include those edits.
 - **Yellow** marks a junction where traffic can get through, but the game flags a turn as unsafe. You can build immediately.
@@ -37,10 +41,14 @@ An individual Move or Smooth stretch can include up to 128 sections. Parallel ca
 
 Click a node, then **Shift-click** more nodes to add them. Shift-click a selected node to remove it. The panel counts the selection. Drag any selected node and the others travel by the same distance in the same direction. This also works across separate roads. Use **Clear** to drop the selection.
 
-- **Elastic** lets neighbouring nodes follow the drag. Higher stiffness moves fewer neighbours. Change **Settings → Reach** to limit how far the pull spreads. A reach of 0 lets the pull fade over the full stretch. On a loop, the pull follows the road around the bend. Passing over another part of the loop doesn’t pull that part along with you.
+- **Elastic** lets neighbouring nodes follow the drag. Higher stiffness moves fewer neighbours. Change **Settings → Reach** to limit how far the pull spreads. Select **Full stretch** (∞) to let the pull fade over the full stretch. Type a distance to set a limit again. On a loop, the pull follows the road around the bend. Passing over another part of the loop doesn’t pull that part along with you.
 - **One node** becomes **Selection** when you select a group. Only the selected nodes change position.
 - **Whole road** translates an isolated stretch without changing its shape. For a road attached to a junction, try Elastic.
 - **Alt-click** a through node to switch between a sharp corner and a smooth bend in Elastic or One node mode. You can also use **Corner** in the panel. Noodle remembers marked corners in the current city session.
+
+The dashed line marks the original alignment. The green line follows the proposed centre of each section. At a lane change the approaches keep their own widths and offsets.
+
+A sideways drag keeps the original heights, including crests and dips between nodes. The grade can change when you stretch a section. Ground roads shape the terrain as they move. Use the height control for an intentional vertical move.
 
 A click between two nodes leaves the road alone. An elastic drag there adds a node. Release over the map to commit a valid drag. If you type an offset instead, review the preview and click **Move**.
 
@@ -50,11 +58,11 @@ A click between two nodes leaves the road alone. An elastic drag there adds a no
 2. Change **Stiffness** to preview the same pull with a different amount of movement at neighbouring nodes. **Cancel** keeps your last applied shape.
 3. Click **Apply stiffness**. Press **Ctrl + Z** once to restore the first drag and again to undo the drag itself. **Ctrl + Y** redoes one edit at a time.
 
-Move history lasts for the current city session. If the game changes a road or its connections, Noodle can decline to replay an old edit. Other tools commit with **Build** and have no Move history.
+**Move**, **Slope** and **Smooth** share one undo history for the current city session. Use the **Undo** or **Redo** arrows at the top right. Noodle switches to the tool that made the edit, highlights its selection and brings it into view if it was off screen. If the replay would affect other objects, review the orange highlights. **Cancel** keeps your position in the history. **Ctrl + Shift + Z** also redoes an edit. A new edit clears the redo list. If the route or its connections have changed, Noodle can decline to replay the edit. History covers network geometry. It can’t restore demolished buildings.
 
 ## Draw
 
-Choose a road or track. **Draw** follows terrain by default. Click to place points and drag them to reshape the curve. Use **[** and **]** to change the next point’s elevation. Click the first point to close a ring. Press **Enter** or click the last point to review. Choose **Extend** to continue or **Build** to place it.
+Choose a road, track or path. **Draw** follows terrain by default. Click to place points and drag them to reshape the curve. Use **[** and **]** to change the next point’s elevation. Click the first point to close a ring. Press **Enter** or click the last point to review. Choose **Extend** to continue or **Build** to place it.
 
 ### Make an intersection
 
@@ -62,11 +70,11 @@ Check **Create intersections** in Draw to join roads at the same height. This al
 
 - For a **T-junction**, start or finish on the road you want to join. Aim at a node to reuse it or pick a point between nodes.
 - For a **four-way intersection**, place points on opposite sides of an existing road so your line crosses it at the same height. Look for the green circle at the crossing.
-- To **cross without joining**, uncheck **Create intersections**. You can still snap to open road ends. With overlaps allowed, you can build the roads at the same height first. Use **Slope** on one road later to turn the crossing into an overpass.
+- To **cross without joining**, uncheck **Create intersections**. You can still snap to open road ends. Choose an elevated section for an overpass. Raising a ground road with **Slope** keeps its ground treatment.
 
 Create intersections starts on when a city loads. Draw remembers your choice when you clear a draft or switch tools.
 
-Use open ends to extend roads or tracks. Intersections work on roads. Leave space between a new junction and an existing junction or lane change. If the route crosses the same section twice, build one crossing at a time.
+Snap to an existing junction or a node where the lane count changes. With **Create intersections** on, place a point directly on a compatible track to make a switch. Tracks that just cross stay separate. If a road or path crosses another at a nearly parallel angle, check the preview and snap an explicit point to join them. If the route crosses the same section twice, build one crossing at a time.
 
 Once you place two points, **Build** checks the road between the points you’ve placed. The extra line to your cursor stays out of the build. You can build directly without clicking **Finish** first.
 
@@ -80,6 +88,14 @@ Choose the lane where traffic should leave at A and the lane it should reach at 
 
 **Round a corner.** If the two roads point into a corner, **Curve** uses the longer approach as a straight run before or after the turn. Between parallel roads running the same way you’ll get an S-curve. For opposing one-way ends, **Curve** makes a U-turn if there’s room. **Straight** draws a direct link with angled joins. Drag **Bend** to move the middle sideways, or set it to 0 to restore the automatic shape.
 
+**Choose the approach.** On a two-way branch, select **Curve**, then try **Flip A** or **Flip B** to bring the curve in from the other side of that point. Each button changes one end independently. The arrows show the approach, and the existing network keeps its traffic directions. An open end already has a fixed approach. Use **Straight** for a direct connection.
+
+**Make a U-turn.** On parallel two-way paths or tracks, pick A and B across the gap from each other. **Curve** turns back towards the second line. Flip both ends to mirror the U. If B is farther along the line, Curve starts with an S-shaped crossover. Flip one end for a return bend. On one-way lines the arrows determine the available approaches.
+
+**Connect again.** After building, look for the instruction to pick A. Once A is selected, the panel asks for B even if A is off screen. To draw inside an existing road curve, pick the incoming road at its junction and the outgoing road at the other junction. With an automatic ramp angle, a one-way connection uses the space between those approaches and the direct line.
+
+**Set the grade.** Choose **Auto** beside Entry grade or Exit grade to recalculate it from A and B. Drag either handle to fine-tune the same connection with your manual grade. Picking a new pair or going back to pick B again restores Auto. In **Height m**, **Elevation step** sets the increment for **Midpoint rise**. Loops also use this step for **Clearance**.
+
 **Wrap a ramp around an overpass.** Pick A just after the bridge and B on the outside lane approaching the bridge below. With perpendicular roads, **Curve** can make the whole 270° turn in one connection. The ramp follows the lane directions at both ends. Choose **Loop** when the new road itself needs to cross over or under its entry.
 
 Open **Connector road**. **Recommended** starts with the one-lane one-way highway when it’s unlocked. As you pick A and B, their road types appear here too. A shared road type appears once, marked **A + B**.
@@ -92,23 +108,31 @@ Open **Connector road**. **Recommended** starts with the one-lane one-way highwa
 
 Noodle checks that the chosen lanes at A and B connect. The game may also allow turns from other lanes. If a turn is marked unsafe, try another lane at A or B or keep the route as it is.
 
+## Paths
+
+Open **Draw → Road, track or path → Paths** to choose a path. In **Connect**, click along a path to add a branch, or use an existing node or end. The new junction appears when you build. **Curve** uses the directions of the paths at the joins to shape the approaches. **Straight** takes the direct line between your picks. Noodle checks existing walking and cycling connections separately. **Ramp** adds a branch, **Divide** forks an open path and **Merge** joins two paths into one. The arms of a pedestrian fork carry walkers both ways.
+
+Choose **Move**, **Slope**, **Smooth** or **Parallel** to edit or copy standalone paths. A sidewalk built into a street belongs to that street. Fixed and building-owned paths stay outside the selection.
+
 ## Tracks
 
-**Draw** a new line by opening **Road or track → Tracks**. Search for train, subway or tram. To extend an existing line, choose **Match a snapped end** and click an open end. Lower the next point’s elevation to draw underground.
+**Draw** a new line by opening **Road, track or path → Tracks**. Search for train, subway or tram. To extend an existing line, choose **Match a snapped end** and click an open end. Lower the next point’s elevation to draw underground.
 
-**Connect** two open ends of the same kind. Pick A first. **Connector track** offers matching tracks and **Auto** continues the track at A. On one-way lines, pick the end traffic runs towards at A and the end it runs away from at B. Double track can meet a single two-way track. The preview checks the return trip too. Switch to underground view to pick a tunnel.
+In **Connect**, pick A and B on compatible tracks. You can use an open end, an existing node or a point between nodes. **Connector track** offers matching tracks and **Auto** continues the track at A. On one-way lines, pick the end traffic runs towards at A and the end it runs away from at B. Double track can meet a single two-way track. Switch to underground view to pick a tunnel.
+
+A rail junction can serve a turn in both directions and still need another branch for trains approaching from the opposite side. Try **Flip A** or **Flip B** to change which approach the curve serves. Noodle tries to keep new nodes clear of the original tracks and lets Cities II check tighter placements. If it cannot verify a turn onto the new branch, the panel shows a warning. Check your train routes after building.
 
 **Ramp** makes a one-way branch. Pick a point on a plain track or an open end. Choose **Branch off** to leave the line or **Join** to feed into it. **Track gap** sets the space between the edges. Increase **Taper length** for a gentler bend. The main track keeps its type and position.
 
 **Divide** splits an open double track or single two-way track into two one-way lines. **Merge** takes an incoming and an outgoing one-way track of the same kind. Auto prefers double track. Where available, choose a shared two-way track if you want both directions to use the same rails.
 
-**Move**, **Smooth**, **Slope** and **Parallel** work on continuous stretches of standalone track. For a tight bend, try a smaller move or give Elastic more room. Stop before junctions, stations or crossings. A street with tram rails is still a street.
+**Move**, **Smooth**, **Slope** and **Parallel** work on continuous stretches of standalone track. For a tight bend, try a smaller move or give Elastic more room. Pick the outgoing arm at a fork. Fixed station infrastructure stays in place. A street with tram rails is still a street.
 
 ## Loop
 
 Start with **Connect → Loop**. To make a single-lane loop between wide highways, choose the one-lane highway under **Recommended**. Use **Lane at A** and **Lane at B** to move the mouths to the intended lanes. The game may allow traffic from other lanes as well.
 
-Choose **Over** to put the return above the entry or **Under** for the reverse. Drag the rim to change the radius or drag the centre to move the loop. If a fit needs extra bends, you can adjust those radii individually. **Recenter loop** restores the balanced layout.
+The return defaults to **Under**. Choose **Over** to put it above the entry. Compare the grades in the profile to see which fits the two heights better. Drag the rim to change the radius or drag the centre to move the loop. If a fit needs extra bends, you can adjust those radii individually. **Recenter loop** restores the balanced layout.
 
 If Cities II reports a collision between bridge supports, **Auto** can try a larger radius. It keeps the clearance you chose. Setting a radius yourself or moving the loop centre keeps that shape fixed during this check.
 
@@ -132,6 +156,8 @@ There may be no movement if the ends are already far enough apart, the available
 
 Pick an open end, a point along a road or a lane transition. You can also split a bridge span or use a node on an elevated highway with Anarchy on or off. The through road keeps its height. Choose the side from the driver’s perspective. On a bend, **Tangent** carries the ramp straight ahead as the main road turns away.
 
+Use **Branch angle** or drag the rotate handle to turn the straight section outwards, from 0° for a parallel ramp to 90° for a right angle. The same control works on tracks and paths. Where two different road types carry the same number of through lanes, Ramp shares a lane and keeps both types.
+
 | Main road lanes | Off-ramp | On-ramp |
 | --- | --- | --- |
 | Add | Widen before the exit | Widen after the merge |
@@ -148,11 +174,17 @@ Adjust **Road gap**, **Taper length** and **Straight run** on the map or in the 
 
 ## Divide and Merge
 
-**Divide** turns an open two-way end into two separate one-way roads. Set the median gap between their edges. **Merge** takes two opposing one-way ends and continues them as a two-way road. Choose a road with enough lanes in each direction. Use **Turn** and **Side offset** to line up the result.
+**Divide** turns an open two-way end into two separate one-way roads. Set the median gap between their edges. **Merge** takes two opposing one-way ends and continues them as a two-way road. Choose a road with enough lanes in each direction.
+
+Use **Turn** or drag the curved arrow to rotate the new section. Use **Side offset** or drag the double chevron to shift it sideways. Positive values go right as you look away from the junction. Divide moves both arms together, keeping their starting points and the gap between the straight runs.
 
 ## Slope
 
-Look for the grey nodes on the map. Choose A, then hover over a connected road or track to see the stretch you’ll edit. The route can pass through junctions and changes of road type. Hover over a segment to include it through the far node, or point directly at the node you want. Click B to keep the outline visible as you adjust the slope. The profile reads from A to B.
+Look for the grey nodes on the map. Choose A, then hover over a connected road, path or track to see the stretch you’ll edit. The route can pass through junctions and changes of road type. Hover over a segment to include it through the far node, or point directly at the node you want. Click B to keep the outline visible as you adjust the slope. The profile reads from A to B.
+
+Each label shows **current grade → proposed grade**. A positive number climbs towards B. The average for each section uses the height change divided by the horizontal distance along the curve. Zoom in if the labels crowd together.
+
+Slope keeps the original road type, elevated spans, tunnels, quays and retaining walls. Ground sections still shape the terrain. Choose **Apply slope** to commit the preview.
 
 | Shape | Use it to |
 | --- | --- |
@@ -166,13 +198,19 @@ A height relative to A only equals the clearance over a crossing when A and the 
 
 ## Smooth
 
-Pick two endpoints with at least one node between them. Stay on a continuous road or track with no intermediate junctions or changes of type. **Smoothing length** removes smaller bends while keeping the larger ones. **Bend** moves the middle of the fit. Set both to 0 m to pass through every node in plan. The end positions and directions stay fixed.
+Pick two endpoints with at least one node between them. Select the desired branch by clicking beyond the junction. Smooth keeps the median aligned where a two-way road changes width and carries the ends of side roads with the junction. Where lanes or tracks split or merge, Smooth lines up each branch with its side of the wider approach. For example, at a four-track split, each double track follows its own pair of rails. The blue outline marks the selection and the green line shows the proposed curve. Choose **Apply smoothing** to commit it.
+
+**Smoothing length** removes smaller bends while keeping the larger ones. **Bend** moves the middle of the fit. Set both to 0 m to pass through every node in plan. The end positions and directions stay fixed.
 
 Try the same stretch at 0 m and 160 m. Compare the minimum radius in both previews. The curvature comb rescales as you change the smoothing length.
 
 ## Parallel
 
-Choose **Parallel** and select two nodes on a continuous road or track. Drag the orange handle to set the gap between the edges. Enter a negative **Edge gap** to overlap them. Cross the original centreline to switch sides and drag back to switch again. The side buttons use the view looking from A to B. **Same** and **Opposite** control traffic direction independently. At a sharp corner, Noodle trims the inside edges to their meeting point. On the outside, the copy follows a short arc around the corner, or meets at a point if there’s too little room for an arc. If the gap uses up a whole section on the inside, reduce it or switch sides.
+Choose **Parallel** and select two nodes on a continuous road, track or path. Drag the orange handle to set the gap between the edges. Enter a negative **Edge gap** to overlap them. Cross the original centreline to switch sides and drag back to switch again. The side buttons use the view looking from A to B. **Same** and **Opposite** control traffic direction independently. At a sharp corner, Noodle trims the inside edges to their meeting point. On the outside, the copy follows a short arc around the corner, or meets at a point if there’s too little room for an arc. If the gap uses up a whole section on the inside, reduce it or switch sides.
+
+Each piece follows the source section’s type and structure. A new arc around a corner takes its type from the preceding section in A-to-B order. If widths vary, the gap applies at the widest section. Narrower sections leave more space. Each bend is checked using its own width.
+
+With **Anarchy** on, you can build a track copy even if Noodle can’t verify every train route through a new join. Check the section numbers in the warning before running trains. Breaking an existing connection still blocks the edit.
 
 ## Settings
 
@@ -182,17 +220,18 @@ Open the sliders button from any editor. You can change all the shared preferenc
 
 | Setting | Effect |
 | --- | --- |
+| Default step | Sets the starting elevation and clearance step. Type a value in metres to three decimal places. The **−** and **+** buttons cycle through 1.25, 2.5, 5 and 10 m. Change **Elevation step** in the tool to override it for this session. |
 | Reach | Sets the spread of an elastic move along each side of the selection. |
 | Transition | **Clothoid** changes curvature at a constant rate. **Bloss** eases the rate at the ends. |
-| Ramp angle | In Connect, **Auto** starts a shared fork at 6°. If the game rejects the shape, Noodle can try 8° or 10° on loops and on curves that share a lane where the road changes width. On an elevated curve, Auto can also try up to 12° to make room for bridge supports. With Anarchy, a lane that ends or begins uses 0°. A manual angle applies to both ends. |
+| Ramp angle | In Connect, **Auto** starts a shared fork at 6° and a shared-lane U-turn at 12°. At an existing junction a one-way curve starts halfway between the selected lane and the direct line. Auto can widen the angle for a tight fork or bridge supports. With Anarchy, a dedicated lane can leave or join at 0°. A manual angle applies to both road branches. |
 | End transitions | Sets the share of the bend used by each transition. A straight approach is outside that length. |
 | Spiral length | Sets a loop’s transition length as a percentage of its radius. |
 
 At **0°** the exit starts in the exact direction of the lane. This works well when the lane ends. With **Keep**, the lane continues straight ahead, so the ramp needs room to separate. Noodle leaves room for that fork even when Anarchy is on. If the two ends use different angles, Settings shows both values. [See how we tested the fork](testing.md#test-the-fork-angle).
 
-**Enable grade limits** starts unchecked. Turn it on to use the road and rail switches. Their starting values are 6% and 1.5%. Limits apply in both directions, including with Anarchy active. Cities II can reject a build for construction or clearance errors even when you turn off Noodle’s grade limits.
+**Enable grade limits** starts unchecked. Turn it on to use the road and rail switches. Their starting values are 6% and 1.5%. Limits apply to new road and rail grades in both directions, including with Anarchy active. Paths are exempt. An existing section already above the limit can keep or reduce its peak grade. You can undo and redo recorded edits after changing the limits. Cities II can reject a build for construction or clearance errors even when you turn off Noodle’s grade limits.
 
-Open **Road profile** or **Track profile** to find the steep parts. **Min** and **Max** cover the entire section, including the approaches to a loop. Positive grades climb and negative grades descend in the direction shown on the graph. A loop can be level at both ends and still have a minimum of −5% and a maximum of +7%. Hover over either value to locate it on the map and all three graphs.
+Open **Road profile** or **Track profile** to find the steep parts. **Min** and **Max** cover the entire section, including the approaches to a loop. Positive grades climb and negative grades descend in the direction shown on the graph. A loop can be level at both ends and still have a minimum of −5% and a maximum of +7%. Hover over either value to locate it on the map and all three graphs. While you inspect a point, its grade replaces Min and Max. Move off the graphs to see the range again.
 
 Grade limits also check the fitted game segments. A short segment can be slightly steeper than the design. If a loop exceeds an enabled limit, try **Fit to** with the displayed percentage. It restores a level lower approach and fits the bends again.
 
