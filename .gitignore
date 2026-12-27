@@ -20,6 +20,7 @@
 !/docs/testing.md
 !/docs/guide.md
 !/docs/Paradox-Mods.md
+!/docs/gallery.md
 # Archive material stays local. Add only reviewed release notes here.
 !/docs/releases/
 /docs/releases/*
@@ -116,6 +117,11 @@ pdx_mods_cache.json
 !/assets/Paradox-Mods/Gallery.jpg
 !/assets/Paradox-Mods/Square.png
 !/assets/Paradox-Mods/Thumbnail.png
+!/assets/Paradox-Mods/Screenshots/
+/assets/Paradox-Mods/Screenshots/*
+!/assets/Paradox-Mods/Screenshots/0[1-9]-*.jpg
+!/assets/Paradox-Mods/Screenshots/01b-Charlotte-Overhead.jpg
+!/assets/Paradox-Mods/Screenshots/10-Clothoids.png
 
 # Local credentials and per-machine settings.
 .env

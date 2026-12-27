@@ -1,4 +1,5 @@
 # Package an existing release build without installing or publishing anything.
+param([string]$OutputDirectory = (Join-Path $PSScriptRoot '..\artifacts'))
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $release = Join-Path $root 'src\Noodle.Mod\bin\Release\net48'
@@ -8,17 +9,24 @@ if ($assembly.Name -ne 'Noodle' -or [Text.Encoding]::ASCII.GetString([IO.File]::
     throw 'Expected the release mod without the map test.'
 }
 $version = $assembly.Version.ToString(3)
-$base = Join-Path $root "artifacts\Noodle-$version-Windows"
+$outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+$base = Join-Path $outputPath "Noodle-$version-Windows"
 $folder = Join-Path $base 'Noodle'
 $archive = "$base.zip"
 if ((Test-Path -LiteralPath $base) -or (Test-Path -LiteralPath $archive)) {
-    throw "This version already exists in artifacts. Preserve the prior build or bump the version first."
+    throw "This version already exists in $outputPath. Preserve the prior build or bump the version first."
 }
 . (Join-Path $PSScriptRoot 'NoodleFiles.ps1')
 $files = @(Get-NoodleFiles)
 foreach ($name in $files) {
     $path = Join-Path $release $name
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing $name" }
+    if (!$name.EndsWith('.dll')) {
+        $source = Join-Path $root "src\Noodle.Mod\$name"
+        if ((Get-FileHash -LiteralPath $path).Hash -ne (Get-FileHash -LiteralPath $source).Hash) {
+            throw "Release copy of $name differs from source. Rebuild in Release configuration."
+        }
+    }
 
     # A changed build tool can restore absolute debug paths, even without shipping PDBs.
     # Windows strings in a DLL may start on an odd byte boundary.

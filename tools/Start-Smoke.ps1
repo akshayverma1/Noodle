@@ -6,8 +6,11 @@ param([switch]$Interactive, [switch]$Interactions, [switch]$Loop, [switch]$Round
     [switch]$Slide, [switch]$LoopUnder, [switch]$ReturnLoop, [switch]$Eased, [switch]$Flat, [switch]$Scan, [switch]$Mirror,
     [switch]$Flyover, [switch]$Underpass, [switch]$Examples, [switch]$Works, [switch]$Tour, [switch]$Pictures, [switch]$Inspect, [switch]$ReviewRoads, [switch]$ReviewGrades,
     [double]$Radius = 0, [ValidateRange(10,125)][int]$Spiral, [ValidateRange(0,89.99)][double]$Angle,
-    [ValidateRange(0,1800)][int]$Seconds = 0)
+    [ValidateRange(0,1800)][int]$Seconds = 0, [switch]$Gallery)
 $ErrorActionPreference = 'Stop'
+if ($Gallery -and @($PSBoundParameters.Keys | Where-Object { $_ -notin 'Gallery','Development' }).Count) {
+    throw 'Use Gallery on a fresh Plains map, optionally with Development for zero-gap ramps.'
+}
 $suite = if ($Interactions) { 'interaction' } elseif ($Asymmetric) { 'asymmetric' } elseif ($Tracks) { 'track' } elseif ($TrackForks) { 'track fork' }
 if ($suite -and ($Interactive -or $Works -or $Tour -or $CheckCopy -or $RoundTrip -or $Traffic -or (@($Interactions, $Asymmetric, $Tracks, $TrackForks).Where({ $_ }).Count -gt 1))) {
     throw 'Run each test suite separately on a fresh map.'
@@ -82,6 +85,12 @@ if (Test-Path -LiteralPath $once) { throw 'The game already has a pending runOnc
 if ($Development) {
     . (Join-Path $PSScriptRoot 'DevelopmentLoadout.ps1')
     $loadout = @(Get-NoodleDevelopmentMods $userData)
+    if ($Gallery) {
+        # Only the installed Anarchy integration is needed to let the
+        # shoulders touch. Leave other tools out of the gallery city.
+        $loadout = @($loadout | Where-Object { $_.Name -in 'Anarchy','Unified Icon Library' })
+        if (!($loadout | Where-Object Name -eq 'Anarchy')) { throw 'Missing Anarchy in the Development Playset.' }
+    }
     if ($CheckCopy) {
         # A recorded Road Builder road needs the same package set when the
         # release reopens it. Read only the names and versions for comparison.
@@ -125,6 +134,18 @@ try {
     $arguments = '--disableModding --disableCodeModding- --noSplash --startGame=0de682325fee4145d8f6b476abc1b49f --noodleSmoke -noaudio'
     if ($Development -and ($loadout | Where-Object { Test-Path -LiteralPath (Join-Path $_.Path 'Anarchy.dll') })) {
         $arguments += ' --noodleAnarchy'
+    }
+    if ($Gallery) {
+        $arguments += ' --noodleGallery --noodleFlat'
+        $env:NOODLE_TEST_COPY = Join-Path $out 'TestCity.bin'
+        & node (Join-Path $root 'tools\gallery-paths.mjs') (Join-Path $out 'centrelines.csv')
+        if ($LASTEXITCODE -ne 0) { throw 'Could not read the local shot plans.' }
+        # Hide the game's HUD only in this disposable copy. The tool panel,
+        # map handles and construction previews are the actual Noodle UI.
+        Add-Content -LiteralPath (Join-Path $stage 'Noodle.css') -Encoding UTF8 -Value @'
+body * { visibility: hidden !important; }
+.noodle-workspace, .noodle-workspace * { visibility: visible !important; }
+'@
     }
     if ($Interactive) { $arguments += ' --noodleInteractive' }
     if ($Interactions) { $arguments += ' --noodleInteractions' }
@@ -182,6 +203,13 @@ try {
         throw 'No new Noodle log. Check Logs\Modding.log and Logs\SceneFlow.log.'
     }
     Copy-Item -LiteralPath $log -Destination $out
+    if ($Gallery) {
+        if ($game.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '\] +PASS gallery\s*$' -Quiet)) {
+            throw "Incomplete captures. See $out\Noodle.log"
+        }
+        Write-Output "Gallery in $out\Gallery"
+        return
+    }
     if ($Development) { Test-NoodleDevelopmentLoad $loadout $userData $out }
     if ($CheckCopy) {
         $result = 'PASS standalone reload'

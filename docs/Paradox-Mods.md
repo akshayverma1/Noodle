@@ -1,31 +1,29 @@
 # Noodle | Road & Rail Tools (Beta)
 
-Draw smooth roads freehand, build flowing interchanges and reshape roads and tracks in Cities: Skylines II.
+Noodle is based on Luca Rager’s Network Tools, but with a different approach to drawing roads and tracks in Cities: Skylines II.
 
-I started modding _Cities: Skylines II_ to try out some ideas I had for a better urban design tool. One of the things I’ve always wanted to do in the game is build really smooth, flowing interchanges. And while it’s certainly possible, the process is incredibly fiddly.
-
-Take something as simple as an off-ramp.
+I’d always wanted to build smooth, flowing interchanges. Take something as simple as an off-ramp.
 
 _I’d like this lane to peel off the highway, run parallel to it for a bit and then start climbing at, say, 4% so it can cross over the other carriageway._
 
-Bézier curves are easy enough to manipulate individually. But I’d spend ages trying to get a whole bunch of them to look like one continuous sweep. I’d get one bit just right, move a node a little further down the road and have to go back and fix the first bit again.
+I’d spend ages trying to get a string of Bézier curves to look like one continuous sweep. I’d get one bit just right, move a node further down the road and have to go back and fix the first bit again.
 
 I built **Noodle** because I wanted to be able to draw that ramp as easily as I could describe it.
 
 ## What you can do with Noodle
 
-- **Connect any two points.** Pick two points anywhere along existing roads and connect them with a straight line, curve or loop. You don’t need to start or end at an existing node. You can even choose which lanes to connect at either end.
-- **Build gentle on- and off-ramps.** Let a ramp peel away gently and run alongside the highway for a bit, or do the same in reverse for an on-ramp. If the ramp slopes up or down, the slope only starts after the second node. This keeps the junction flat and helps prevent texture tearing.
-- **Build loops that fit.** Noodle fits a loop between the lanes you pick and checks the grade and clearance against surrounding roads. With **Balance** on, it even does the lane maths for you at both ends.
+- **Connect two roads.** Pick a lane at each end. Curve can turn all the way around an existing overpass in a single 270° sweep. Snap to a node or pick a point between nodes.
+- **Build gentle on- and off-ramps.** Choose how far the ramp runs alongside the highway. The fork stays level as the ramp peels away. Check the lane counts in the preview to see where the highway widens or narrows.
+- **Build loops that fit.** Noodle fits a loop between the lanes you pick. Choose which way it crosses and how far apart the decks sit. Turn on **Balance** for automatic lane maths at both ends.
 - **Split and merge highways.** Divide a two-way road into two parallel one-way roads, or bring the two back together.
 - **Draw smooth curves freehand.** Sketch a sweeping bend or a series of S-curves. Noodle uses clothoids to ease the road into and out of each turn.
 - **Lay train, subway and tram tracks.** All nine tools work on standalone tracks. Fill a gap with **Connect**, take a branch off the main line with **Ramp**, or split a double track into two one-way lines with **Divide**.
-- **Draw a parallel road.** Choose **Parallel**, pick two nodes on an existing road or track and drag to set the gap. Pull the handle across the original to switch sides. Reverse the copy to make the other carriageway.
-- **Draw at a fixed grade.** Set a 4% grade and the road climbs 4 metres for every 100 metres on the map once it eases into the slope. You don’t have to keep adjusting its elevation relative to the terrain.
-- **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath or take it to a specific elevation and hold it there. Use parabolic curves to ease from one grade to the next, just as road designers do.
-- **Move a road without losing the curve.** Drag a segment and the neighbouring curves adjust with it. Shift-click several nodes to move them together. No fiddling with node handles.
+- **Draw a parallel road.** Pick two nodes on a road or track and drag to set the gap. Drag across the original to switch sides. Reverse the copy to make the other carriageway.
+- **Draw at a fixed grade.** Once the road eases into a 4% grade, it climbs 4 metres for every 100 metres on the map.
+- **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath or hold it at a set height. Parabolic curves ease the road from one grade to the next.
+- **Move a road without losing the curve.** Drag a segment and the neighbouring curves adjust with it. Shift-click several nodes to move them together.
 - **Smooth out existing roads.** Fix awkward bends along a stretch of road you’ve already built without having to redraw it.
-- **Find the bit that looks off.** Use the curvature comb to see where a bend suddenly tightens, or inspect the curvature and elevation profiles along the road. Snapping helps you line things up as you draw.
+- **Find the bit that looks off.** Use the curvature comb to spot a bend that suddenly tightens, or inspect the curvature and elevation profiles along the road.
 
 ## A little detour into clothoids
 
@@ -39,11 +37,15 @@ You can actually see this in Noodle. Turn on the **curvature comb**. On a straig
 
 ## Trying the beta
 
-I’d love to see the interchanges you build with Noodle. I’d be just as interested in seeing the ones you _couldn’t_ quite get right. If something still feels fiddly, [report a bug or share an idea on GitHub Issues](https://github.com/akshayverma1/Noodle/issues). A screenshot and a few steps to reproduce the problem help me see what went wrong. You can also find the [tool guide on the wiki](https://github.com/akshayverma1/Noodle/wiki).
+Noodle works with the base game. You don’t need to install Network Tools or Anarchy. I used Anarchy in the turbine and ramp screenshots so the shoulders could touch with a gap of 0 m.
+
+Save a copy of your city before a large edit. Click the bowl or press **Ctrl + Shift + N** to open the toolbar. The [tool guide](https://github.com/akshayverma1/Noodle/wiki) walks you through each tool.
+
+I’d love to see the interchanges you build and the ones you _couldn’t_ quite get right. If something still feels fiddly, [share an idea or report a bug](https://github.com/akshayverma1/Noodle/issues). A screenshot and a few steps to reproduce the problem help me see what went wrong.
 
 ## Thanks
 
-A big thank you to **Luca Rager (LucaDevDesign)** for [Network Tools](https://github.com/lucarager/CS2-NetworkTools), which was the starting point for Noodle. Much of the groundwork that made this mod possible was already laid by Luca, and I'm incredibly grateful to him for making his work open source. And thanks to **macsergey** for [Network Multitool](https://steamcommunity.com/sharedfiles/filedetails/?id=2560782729) for the original _Cities: Skylines_.
+A big thank you to **Luca Rager (LucaDevDesign)** for making [Network Tools](https://github.com/lucarager/CS2-NetworkTools) open source. Noodle’s **Slope** tool adapts Luca’s work on showing nodes, finding a route between them and adjusting the adjoining roads. Thanks also to **macsergey** for [Network Multitool](https://steamcommunity.com/sharedfiles/filedetails/?id=2560782729) for the original _Cities: Skylines_.
 
 ## A note on AI
 

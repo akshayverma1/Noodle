@@ -687,6 +687,27 @@ namespace Noodle.AdapterTests
             if (!HighwayLanes.TryFromCurves(edge, start, true, true,
                 new[] { new Piece(turn, new float2(0, 1)) }, out var destination, out string error))
                 throw new InvalidOperationException(error);
+            // The same picks can wrap around an existing crossing or make
+            // a new crossover. The first choice should require only two clicks.
+            var sweep = new ConnectSession();
+            sweep.Pick(s.A);
+            var guide = sweep.Candidate(destination);
+            Check(!guide.Loop && !guide.Straight && Joins(guide) && guide.Path.Crossing == null &&
+                sweep.B == null, "Hover suggests a single return curve");
+            sweep.Pick(destination);
+            Check(!sweep.Loop && Joins(sweep) && Near(sweep.Path.Length, guide.Path.Length),
+                "Click keeps the return guide");
+            sweep.Edit("straight");
+            Check(sweep.Path == null, "Straight cannot make the long turn");
+            sweep.Edit("loop");
+            Check(sweep.Path?.Crossing != null && Joins(sweep), "Loop explicitly adds a crossing");
+            sweep.Edit("curve");
+            sweep.Edit("bend+");
+            Check(sweep.Bend > 0 && sweep.Path?.Crossing == null && Joins(sweep),
+                "Manual Curve and Bend preserve the two picks");
+            sweep.StepBack();
+            sweep.Pick(destination);
+            Check(!sweep.Loop && Joins(sweep), "Back and repick keep the selected shape");
             var loopGuide = s.Candidate(destination);
             Check(loopGuide.B == destination && loopGuide.LaneB == 1 && loopGuide.Path == null &&
                 loopGuide.Error == "" && s.B == null, "Loop guide waits for actual join angles without changing A");

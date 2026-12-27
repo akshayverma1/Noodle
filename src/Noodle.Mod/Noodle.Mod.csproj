@@ -55,6 +55,7 @@
     <Compile Include="..\..\tests\game\PracticeGround.cs" Link="PracticeGround.cs" />
     <Compile Include="..\..\tests\game\PracticeTour.cs" Link="PracticeTour.cs" />
     <Compile Include="..\..\tests\game\TourPictures.cs" Link="TourPictures.cs" />
+    <Compile Include="..\..\tests\game\Gallery*.cs" />
     <Reference Include="UnityEngine.ScreenCaptureModule" Private="false" />
     <Compile Include="..\..\tests\game\MeasureRoad.cs" Link="MeasureRoad.cs" />
   </ItemGroup>

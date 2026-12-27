@@ -145,6 +145,7 @@ namespace Noodle.Mod
                 // Hands-on practice has no frame limit. Once the initial
                 // preview is ready, never dispatch another scripted action.
                 if (frame == 500) return;
+                if (Has("Gallery")) { RunGallery(); return; }
                 if (frame == 64 && globalAnarchy != null)
                 {
                     if (!tool.Anarchy.Available || globalAnarchy.Initial != globalAnarchy.Enabled ||

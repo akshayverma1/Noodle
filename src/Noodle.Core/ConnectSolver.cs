@@ -41,11 +41,12 @@ namespace Noodle.Core
                 pieces.Add(new Clothoid(0, 0, distance, 0, count));
                 curve = new ConnectPath(points, pieces, a.Z, b.Z, entryGrade);
             }
+            else if (HeadOn(a, b)) return false;
             else if (LoopSolver.TryCorner(a, b, distance, entryGrade, eased, transition, out curve))
             {
                 if (Abs(bend) >= .01 && !curve.TryBendCorner(bend, out curve)) return false;
             }
-            else if (Opposing(a, b) || !TryBlend(a, b, out curve, eased, transition, entryGrade)) return false;
+            else if (ReturnTurn(a, b) || !TryBlend(a, b, out curve, eased, transition, entryGrade)) return false;
             else if (Abs(bend) >= .01 && curve.Length >= 1)
             {
                 var m = curve.At(curve.Length * .5);
@@ -70,6 +71,25 @@ namespace Noodle.Core
             if (a.Tx * b.Tx + a.Ty * b.Ty > -.8660254) return false;
             double x = b.X - a.X, y = b.Y - a.Y;
             return (a.Tx * y - a.Ty * x) * (b.Tx * y - b.Ty * x) < -.01;
+        }
+
+        // At a long corner the tangent intersection is behind A and beyond B.
+        // Both signed lengths in B - A = u A' + v B' are negative. One
+        // negative length alone can be an ordinary S-curve or a crossover.
+        public static bool ReturnTurn(LanePose a, LanePose b)
+        {
+            if (Opposing(a, b)) return true;
+            double det = a.Tx * b.Ty - a.Ty * b.Tx;
+            if (det * det <= 1e-12 * (a.Tx * a.Tx + a.Ty * a.Ty) * (b.Tx * b.Tx + b.Ty * b.Ty)) return false;
+            double x = b.X - a.X, y = b.Y - a.Y;
+            return (x * b.Ty - y * b.Tx) / det < 0 && (a.Tx * y - a.Ty * x) / det < 0;
+        }
+
+        private static bool HeadOn(LanePose a, LanePose b)
+        {
+            double x = b.X - a.X, y = b.Y - a.Y;
+            return a.Tx * b.Tx + a.Ty * b.Ty < 0 &&
+                Abs(a.Tx * y - a.Ty * x) < 1e-8 && Abs(b.Tx * y - b.Ty * x) < 1e-8;
         }
 
         // Tapers and offset roads use the entire span. Inserting a tangent at

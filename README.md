@@ -1,14 +1,16 @@
 <p align="center">
-  <img src="assets/Paradox-Mods/Gallery.jpg" width="100%" alt="Noodle Road &amp; Rail Tools — highways winding from a bowl of noodles across the countryside">
+  <img src="assets/Paradox-Mods/Gallery.jpg" width="100%" alt="Noodle Road & Rail Tools — highways winding from a bowl of noodles across the countryside">
 </p>
 
 # Noodle | Road & Rail Tools (Beta)
 
-Draw smooth roads freehand, build flowing interchanges and reshape roads and tracks in Cities: Skylines II.
+##### Build sweeping curves and complex interchanges with ease.
 
-[Try the beta](#trying-the-beta) · [Tool guide](https://github.com/akshayverma1/Noodle/wiki) · [Practice map](docs/practice.md) · [How it works](#how-it-works) · [Build from source](#build-from-source)
+Noodle is based on Luca Rager’s [Network Tools](https://github.com/lucarager/CS2-NetworkTools), but with a different approach to drawing roads and tracks in Cities: Skylines II.
 
-I started modding _Cities: Skylines II_ to try out some ideas I had for a better urban design tool. One of the things I’ve always wanted to do in the game is build really smooth, flowing interchanges. And while it’s certainly possible, the process is incredibly fiddly.
+[Try the beta](#trying-the-beta) · [Screenshots](docs/gallery.md) · [Tool guide](https://github.com/akshayverma1/Noodle/wiki) · [Practice map](docs/practice.md) · [How it works](#how-it-works) · [Build from source](#build-from-source)
+
+I started modding _Cities: Skylines II_ to try out some ideas I had for a better urban design tool. One of the things I’d always wanted to do in the game is build smooth, flowing interchanges.
 
 Take something as simple as an off-ramp.
 
@@ -27,7 +29,9 @@ I built **Noodle** because I wanted to be able to draw that ramp as easily as I 
 - **Build loops that fit.** Noodle fits a loop between the lanes you pick. You decide which way it crosses and how far apart the decks sit. With **Balance** on, it even does the lane maths for you at both ends.
 - **Split and merge highways.** Divide a two-way road into two parallel one-way roads, or bring the two back together.
 
-<!-- Add a photo of a ramp running parallel to the highway before climbing into a loop. -->
+[![A turbine interchange inspired by Charlotte’s I-85 and I-485 junction](assets/Paradox-Mods/Screenshots/01-Charlotte-Turbine.jpg)](docs/gallery.md)
+
+[See the ramps](assets/Paradox-Mods/Screenshots/06-Ramps.jpg) · [Preview a 270° turn with Curve](assets/Paradox-Mods/Screenshots/07-Best-Fit-Loop.jpg)
 
 ### Draw curves and slopes
 
@@ -37,7 +41,7 @@ I built **Noodle** because I wanted to be able to draw that ramp as easily as I 
 - **Draw at a fixed grade.** Set a 4% grade and the road climbs 4 metres for every 100 metres on the map once it eases into the slope. You don’t have to keep adjusting its elevation relative to the terrain.
 - **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath or take it to a specific elevation and hold it there. Use parabolic curves to ease from one grade to the next, just as road designers do.
 
-<!-- Show the elevation profile of an overpass with a level span. -->
+![Draw extending a winding road through a series of bends](assets/Paradox-Mods/Screenshots/02-Freehand.jpg)
 
 ### Refine roads you’ve already built
 
@@ -45,7 +49,9 @@ I built **Noodle** because I wanted to be able to draw that ramp as easily as I 
 - **Smooth out existing roads.** Fix awkward bends along a stretch of road you’ve already built without having to redraw it.
 - **Find the bit that looks off.** Use the curvature comb to see where a bend suddenly tightens, or inspect the curvature and elevation profiles along the road. Snapping helps you line things up as you draw.
 
-<!-- Show the same stretch of road before and after smoothing with the curvature comb on. -->
+![The same stretch of highway before and after applying Smooth](assets/Paradox-Mods/Screenshots/09-Smooth.jpg)
+
+_The roads started out identical. I used Smooth on the lower one and left both ends in place._
 
 ## A little detour into clothoids
 
@@ -61,9 +67,11 @@ Say you’re going from a straight into a bend with a radius of 100 metres. Half
 
 You can actually see this in Noodle. Turn on the **curvature comb** and look at the teeth. The tighter the bend, the longer the teeth. On a straight, they disappear. On a circular arc, they’re all the same length. On the clothoid joining the two, they grow steadily from zero to the length of the teeth on the arc.
 
+![Two 90° bends with a 100 m minimum radius. The yellow curvature comb shows how clothoids ease the road into and out of the turn.](assets/Paradox-Mods/Screenshots/10-Clothoids.png)
+
 ## Trying the beta
 
-[Noodle 0.9.0](docs/releases/0.9.0/notes.md) has been tested on the Windows Steam build of Cities: Skylines II 1.7.0f1. It works with the base game. Anarchy is optional. The current source build follows Anarchy’s global setting.
+[Noodle 0.9.0](docs/releases/0.9.0/notes.md) has been tested on the Windows Steam build of Cities: Skylines II 1.7.0f1. It works with the base game. You don’t need to install Network Tools or Anarchy. If you use Anarchy, the current source build follows its global setting.
 
 Click the bowl or press **Ctrl + Shift + N** to open the toolbar. You can change the shortcut in **Options → Noodle**. The [wiki](https://github.com/akshayverma1/Noodle/wiki) walks you through each tool. There’s also an [offline guide](docs/guide.md) in the source folder.
 
@@ -99,7 +107,7 @@ The ZIP in `artifacts` contains the mod, its geometry library, the Windows nativ
 
 ## Thanks
 
-A big thank you to **Luca Rager (LucaDevDesign)** for [Network Tools](https://github.com/lucarager/CS2-NetworkTools), which was the starting point for Noodle. Much of the groundwork that made this mod possible was already laid by Luca, and I'm incredibly grateful to him for making his work open source. And thanks to **macsergey** for [Network Multitool](https://steamcommunity.com/sharedfiles/filedetails/?id=2560782729) for the original _Cities: Skylines_.
+A big thank you to **Luca Rager (LucaDevDesign)** for making [Network Tools](https://github.com/lucarager/CS2-NetworkTools) open source. Noodle’s **Slope** tool adapts Luca’s work on showing nodes, finding a route between them and adjusting the adjoining roads. Thanks also to **macsergey** for [Network Multitool](https://steamcommunity.com/sharedfiles/filedetails/?id=2560782729) for the original _Cities: Skylines_.
 
 Some interface icons and the direction arrows on the map come from [Heroicons](src/Noodle.Mod/Icons/heroicons-LICENSE.txt). The [bowl and wordmark](assets/Logo/Colour), [toolbar icons](assets/Toolbar) and [cover art](assets/Paradox-Mods) are included here.
 

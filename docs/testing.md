@@ -21,6 +21,41 @@ The first command runs the game’s postprocessor without deploying the mod. The
 
 If you prefer a [practice session](practice.md), run it before installing. Its launcher requires an empty local Mods folder. To remove the local installation, close the game and move just the Noodle folder out of Mods.
 
+## Stage a Paradox Mods release
+
+Build Release first. From the repository root, run
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Stage-Paradox.ps1
+```
+
+The new `artifacts/Noodle-<version>-Paradox` folder holds the Windows ZIP, the expanded mod, a `Listing` folder with the description, artwork, captions and release notes, and a numbered `Gallery`. Only the contents of the expanded `Noodle` folder belong in the mod itself. The script leaves existing packages alone and stops if the staging folder already exists. It never uploads files.
+
+### Recapture the gallery
+
+The [approved images](gallery.md) ship in the repository. Recapturing them requires the local art kit with `assets/Screenshots/Source/shot-plans.json` and `assets/Screenshots/Diagram/Noodle-Clothoids.png`. With Steam running, Cities II closed and the local Mods folder empty, use a 16∶9 game resolution and run
+
+```powershell
+dotnet build src/Noodle.Mod -c Smoke
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Gallery -Development
+```
+
+This creates a paused, unsaved Plains city. For the gallery, `-Development` loads temporary copies of Anarchy and Unified Icon Library from the installed Development Playset. The harness enables Anarchy for the zero-gap ramps in 01 and 06 and restores its original setting on exit. Without Anarchy, Cities II can reject the touching shoulders.
+
+The test build places stock highways and trees, frames each scene and uses Noodle to preview the edits. It hides the base game interface in the temporary copy. The originals stay under `artifacts/sessions` along with the log and test build. Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Review-Gallery.ps1` to compare all the captures, including unsuccessful trials, in `artifacts/Gallery-Review/index.html`. For a completed run, replace the session name below with the one printed by the launcher.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Export-Gallery.ps1 -Session .\artifacts\sessions\NoodleSmoke-<id> -TurbineView east
+```
+
+The gallery opens with the 15° view of the turbine (`east`), followed by the overhead view (`01-plan.png`). To change the first shot, use `-TurbineView sweep` for the lower view with mountains or `-TurbineView main` for `01.png`.
+
+Review the full frames in `Exports` before copying them to `assets/Paradox-Mods/Screenshots`. Check the join at each ramp, the selected lanes, the build button and the two Smooth alignments. The diagram is copied from the kit without changes.
+
+The harness calls the Ramp, Curve, Smooth, Divide and Merge solvers to construct the interchange and highway scenes. It checks the lane counts and directions at all 16 turbine junctions, both ends of the divided road and both ramp junctions. Shot 01 uses 108 m tapers and 80 m parallel runs. Shot 06 uses 120 m and 48 m respectively. The harness checks the shoulder gap on each parallel run and checks for overlapping one-lane ramps beyond the first 32 m of each turbine fork.
+
+For shot 07 the game must suggest Curve on hover, pick the third lane at the existing gain and build a connected route to it. Compare `Gallery/07.png` with `Gallery/07-built.png` and check the logged lane offsets before and after construction. The cars in the stills are stationary.
+
 ## Checks without opening the game
 
 The [geometry tests](../tests/Noodle.Tests) run independently of Cities II.

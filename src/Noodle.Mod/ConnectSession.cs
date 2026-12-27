@@ -292,8 +292,8 @@ namespace Noodle.Mod
             B = road;
             LaneB = road.NearestLane;
             if (BalanceCount > 0) UpdateBalance(BalanceCount);
-            // Picking is independent of solving. A backwards destination
-            // suggests a loop only until the player explicitly chooses a shape.
+            // An outward pair can make a single sweeping return. Suggest
+            // Loop for the remaining backwards picks, respecting manual choices.
             if (!explicitShape) Loop = !CanJoinDirectly(A.Pose(LaneA), road.Pose(LaneB));
             Error = "";
             return true;
@@ -421,10 +421,11 @@ namespace Noodle.Mod
             Refit();
         }
 
-        private static bool CanJoinDirectly(LanePose a, LanePose b)
+        private bool CanJoinDirectly(LanePose a, LanePose b)
         {
             double x = b.X - a.X, y = b.Y - a.Y;
-            return a.Tx * x + a.Ty * y > 0 && b.Tx * x + b.Ty * y > 0 || ConnectSolver.Opposing(a, b);
+            return a.Tx * x + a.Ty * y > 0 && b.Tx * x + b.Ty * y > 0 ||
+                (Straight ? ConnectSolver.Opposing(a, b) : ConnectSolver.ReturnTurn(a, b));
         }
 
         internal void Edit(string command, ConnectPath display = null)

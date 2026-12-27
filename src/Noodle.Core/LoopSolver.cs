@@ -53,7 +53,7 @@ namespace Noodle.Core
             return 2 * (x + Sin((turn - spiral) / 2));
         }
 
-        // Curve takes the short turn at the intersection, Loop the long one.
+        // Curve can turn back without a crossing. Loop adds two crossing decks.
         // A symmetric spiral-arc-spiral uses the same tangent length at both
         // ends. Leave the surplus straight instead of bending away to fill it.
         internal static bool TryCorner(LanePose a, LanePose b, double distance, double grade, bool eased,
@@ -62,21 +62,25 @@ namespace Noodle.Core
             path = null;
             var (leadA, leadB, u, v, x, y) = Tangents(a, b, distance, eased);
             double turn = Wrap(v - u), det = Sin(turn);
-            if (ConnectSolver.Opposing(a, b))
+            if (ConnectSolver.ReturnTurn(a, b))
             {
                 // The tangent intersection is undefined for a half-turn.
                 // The symmetric bend displaces along the bisector. Project
                 // onto the difference of the tangents to isolate the surplus
                 // straight on the longer arm, also for slightly skew roads.
                 double ux = Cos(u), uy = Sin(u), vx = Cos(v), vy = Sin(v);
-                if (Abs(turn) < .5 * PI) return false;
+                double opening = Abs(turn);
                 if ((ux * y - uy * x) * turn < 0) turn -= Sign(turn) * 2 * PI;
+                if (Abs(turn) < .5 * PI || opening < 1e-6) return false;
                 double surplus = (x * (ux - vx) + y * (uy - vy)) / (1 - Cos(turn));
                 double runA = Max(0, surplus), runB = Max(0, -surplus);
                 double mx = x - runA * ux - runB * vx, my = y - runA * uy - runB * vy;
-                double blendRatio = Abs(turn) * transition / (1 - transition);
+                // Scale the spirals by the opening between the tangents.
+                // Using a full 270° sweep here can consume the entire gap.
+                double blendRatio = (ConnectSolver.Opposing(a, b) ? Abs(turn) : opening) * transition / (1 - transition);
                 double r = (mx * Cos(u + turn / 2) + my * Sin(u + turn / 2)) / Span(turn, blendRatio, eased);
-                if (!(r * (Abs(turn) + blendRatio) >= NativeFit.MinimumSpan)) return false;
+                double length = r * (Abs(turn) + blendRatio);
+                if (!(length >= NativeFit.MinimumSpan && length <= NativeFit.MaxLength * NativeFit.MaxSegments)) return false;
                 var hairpin = new Layout
                 {
                     LeadA = leadA, LeadB = leadB, RunA = runA, RunB = runB,

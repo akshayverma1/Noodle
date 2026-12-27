@@ -764,7 +764,7 @@ function loopControls(s) {
 function shape(s) {
     return div("noodle-block noodle-shape",
         div("noodle-row noodle-shape-row", toggle(
-            option(named("curve", "Curve"), "curve", !s.loop && !s.straight, "Follow each road into a smooth bend. Opposite directions make a U-turn."),
+            option(named("curve", "Curve"), "curve", !s.loop && !s.straight, "Follow both lanes through a smooth bend, a U-turn or a 270° ramp around a crossing."),
             option(named("straight", "Straight"), "straight", s.straight, "Join aligned ends directly, or cut straight across between opposite directions."),
             option(named("loop", "Loop"), "loop", s.loop, "Turn back over or under the entry. Drag the circle to adjust the loop."))),
         s.loop ? loopControls(s) : s.b && !s.straight ?

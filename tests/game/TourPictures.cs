@@ -11,6 +11,12 @@ namespace Noodle.Mod
         private void BeginTourPictures()
         {
             if (!Has("Pictures") || !roundTrip || !Requested()) return;
+            pictures = Directory.CreateDirectory(Path.Combine(PictureFolder(), "Tour")).FullName;
+            tool.ShowTestPreview = true;
+        }
+
+        private static string PictureFolder()
+        {
             string copy = Environment.GetEnvironmentVariable("NOODLE_TEST_COPY");
             if (string.IsNullOrEmpty(copy) || !Path.IsPathRooted(copy) || Path.GetFileName(copy) != "TestCity.bin")
                 throw new Exception("Missing test copy folder");
@@ -20,8 +26,7 @@ namespace Noodle.Mod
                 !Guid.TryParseExact(run.Name.Substring(prefix.Length), "N", out _) ||
                 run.Parent?.Name != "sessions" || run.Parent.Parent?.Name != "artifacts")
                 throw new Exception("Unexpected tour directory");
-            pictures = Directory.CreateDirectory(Path.Combine(run.FullName, "Tour")).FullName;
-            tool.ShowTestPreview = true;
+            return run.FullName;
         }
 
         private void ShowTourView(string name)

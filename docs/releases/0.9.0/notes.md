@@ -17,7 +17,7 @@ A green ring shows when you snap to a node, including where a road widens or nar
 ## Check the shape before you build
 
 - Green arrows follow traffic on the proposed connection. Two-way roads and tracks show both directions.
-- **Curve** keeps the extra length straight on the longer side of a corner. Drag **Bend** for a different shape. Set it to 0 to restore the automatic turn.
+- **Curve** can now wrap a ramp around an existing overpass in one 270° turn. Choose **Loop** for a ramp that crosses itself. Drag **Bend** to adjust a curve or set it to 0 to restore the automatic turn.
 - The grade graph shows **Min** and **Max** across the whole route. Hover over either value to find the spot, even when both ends of a loop are level.
 
 ## Lay tracks

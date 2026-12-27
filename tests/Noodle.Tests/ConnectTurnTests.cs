@@ -14,6 +14,7 @@ namespace Noodle.Tests
 
         public static void Run()
         {
+            OutwardTurns();
             int cases = 0;
             double worst = 0;
             foreach (int degrees in new[] { 55, 70, 85, 89, 90, 91, 95, 105, 110 })
@@ -125,6 +126,80 @@ namespace Noodle.Tests
             ShortRuns();
             Console.WriteLine($"{cases} forward corners including mirrored and reversed approaches, {edits} grip edits. " +
                 $"Worst native excursion outside tangent lines {worst:F6} m.");
+        }
+
+        private static void OutwardTurns()
+        {
+            // Summing signed heading changes distinguishes a continuous 270°
+            // turn from a 90° turn the other way with the same final tangent.
+            double Sweep(ConnectPath path)
+            {
+                double angle = 0;
+                for (int i = 1; i < path.Points.Count; ++i)
+                {
+                    var a = path.Points[i - 1];
+                    var b = path.Points[i];
+                    angle += Atan2(a.Tx * b.Ty - a.Ty * b.Tx, a.Tx * b.Tx + a.Ty * b.Ty);
+                }
+                return angle;
+            }
+            LanePose Reverse(LanePose p) => new LanePose(p.X, p.Y, p.Z, -p.Tx, -p.Ty);
+            bool Matches(LanePose p, LanePose q) => p.DistanceTo(q) < 1e-6 && Abs(p.Z - q.Z) < 1e-6 &&
+                Abs(p.Tx - q.Tx) < 1e-7 && Abs(p.Ty - q.Ty) < 1e-7;
+
+            foreach (var (width, height, degrees) in new[] { (50, 40, 0), (50, 50, 6), (50, 40, 12) })
+            foreach (double transition in new[] { .1, .26, .45 })
+            foreach (bool eased in new[] { false, true })
+            foreach (int side in new[] { 1, -1 })
+            foreach (bool reverse in new[] { false, true })
+            {
+                double join = degrees * PI / 180;
+                var a = new LanePose(0, 0, 10, side * Sin(join), -Cos(join));
+                var b = new LanePose(width * side, height, 0, -side * Cos(join), Sin(join));
+                if (reverse) (a, b) = (Reverse(b), Reverse(a));
+                int sign = reverse ? -side : side;
+                string id = $"outward {width}/{height}, join {degrees}°, side {side}, reversed {reverse}, " +
+                    $"eased {eased}, transition {transition}";
+                Check(ConnectSolver.TrySolve(a, b, out var path, eased: eased, transition: transition) &&
+                    !path.IsLoop && path.Crossing == null && path.Eased == eased, id);
+                Check(Matches(path.At(0), a) && Matches(path.At(path.Length), b), id + " contacts");
+                double sweep = sign * (1.5 * PI - 2 * join);
+                Check(Abs(Sweep(path) - sweep) < 1e-7 &&
+                    path.Points.All(p => sign * p.Curvature >= -1e-9), id + " sweep");
+
+                // An unequal pair of legs may also have a straight approach.
+                var turn = path.Pieces.Where(p => Abs(p.Start) + Abs(p.End) > 1e-10).ToArray();
+                Check(turn.Length == 3 && turn[0].Start == 0 && turn[2].End == 0 &&
+                    turn[0].End == turn[1].Start && turn[1].Start == turn[1].End &&
+                    turn[1].End == turn[2].Start && sign * turn[1].Start > 0, id + " spiral, arc, spiral");
+                if (eased) Check(turn.All(p => p.RateAt(0) == 0 && p.RateAt(1) == 0), id + " G3 joins");
+                if (transition == .26)
+                    Check(ConnectSolver.TrySolve(a, b, out var bent, eased: eased, bend: sign * 3) &&
+                        Matches(bent.At(0), a) && Matches(bent.At(bent.Length), b) &&
+                        Abs(bent.BendPoint.DistanceTo(path.BendPoint) - 3) < 1e-7 &&
+                        Abs(Sweep(bent) - sweep) < 1e-7 && NativeFit.TryFit(bent, out _, 3), id + " bend");
+                Check(NativeFit.TryFit(path, out var fit, 3), id + " native fit");
+                Check(Matches(fit.Segments[0].At(0), a) && Matches(fit.Segments[^1].At(1), b), id + " native contacts");
+                var cubics = fit.Segments.Select(s => new CrossingCurve(s.A, s.B, s.C, s.D)).ToArray();
+                for (int i = 0; i < cubics.Length; ++i)
+                {
+                    if (i > 0) Check(Matches(fit.Segments[i - 1].At(1), fit.Segments[i].At(0)), id + " seam");
+                    for (int j = i + 1; j < cubics.Length; ++j)
+                        Check(double.IsPositiveInfinity(cubics[i].Separation(cubics[j], sharedEnd: j == i + 1)),
+                            id + $" self-crossing between native sections {i} and {j}");
+                }
+            }
+
+            var start = new LanePose(0, 0, 0, 1, 0);
+            foreach (int x in new[] { -90, 90 })
+                Check(!ConnectSolver.TrySolve(start, new LanePose(x, 0, 0, -1, 0), out _),
+                    $"collinear opposing tangents at {x} m");
+            Check(ConnectSolver.TrySolve(start, new LanePose(90, 0, 0, 1, 0), out var straight) &&
+                Abs(straight.Length - 90) < 1e-7, "collinear forward curve");
+            Check(ConnectSolver.TrySolve(start, new LanePose(50, 40, 0, 0, 1), out var corner) &&
+                Abs(Sweep(corner) - PI / 2) < 1e-7, "forward quarter turn");
+            Check(ConnectSolver.TrySolve(start, new LanePose(0, 80, 0, -1, 0), out var hairpin) &&
+                Abs(Sweep(hairpin) - PI) < 1e-7, "parallel half turn");
         }
 
         private static void ShortRuns()

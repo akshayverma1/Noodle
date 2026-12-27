@@ -74,7 +74,7 @@ namespace Noodle.Core
                 if (!pose.IsValid) return false;
                 plan.Add(pose);
             }
-            if (ConnectSolver.Opposing(plan[0], plan[plan.Count - 1]) && LoopSolver.Crosses(plan)) return false;
+            if (ConnectSolver.ReturnTurn(plan[0], plan[plan.Count - 1]) && LoopSolver.Crosses(plan)) return false;
             var ends = new int[Pieces.Count];
             for (int i = 0; i < ends.Length; i++)
             {

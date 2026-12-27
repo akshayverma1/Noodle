@@ -78,7 +78,9 @@ Choose the lane where traffic should leave at A and the lane it should reach at 
 
 **Read the arrows.** The green arrows show the directions available on the connector. A one-way ramp has one direction even between two-way roads. A two-way connection shows opposing arrows, one on each side. On a shared single track they sit a little way apart along the rails. The white arrow at each pick follows the particular lane you selected.
 
-**Round a corner.** If the two roads point into a corner, **Curve** uses the longer approach as a straight run before or after the turn. Between parallel roads running the same way you’ll get an S-curve. For opposing one-way ends, **Curve** makes a U-turn if there’s room. **Straight** draws a direct link with angled joins. Use **Loop** for a crossing with separate levels. Drag **Bend** to move the middle sideways, or set it to 0 to restore the automatic shape.
+**Round a corner.** If the two roads point into a corner, **Curve** uses the longer approach as a straight run before or after the turn. Between parallel roads running the same way you’ll get an S-curve. For opposing one-way ends, **Curve** makes a U-turn if there’s room. **Straight** draws a direct link with angled joins. Drag **Bend** to move the middle sideways, or set it to 0 to restore the automatic shape.
+
+**Wrap a ramp around an overpass.** Pick A just after the bridge and B on the outside lane approaching the bridge below. With perpendicular roads, **Curve** can make the whole 270° turn in one connection. The ramp follows the lane directions at both ends. Choose **Loop** when the new road itself needs to cross over or under its entry.
 
 Open **Connector road**. **Recommended** starts with the one-lane one-way highway when it’s unlocked. As you pick A and B, their road types appear here too. A shared road type appears once, marked **A + B**.
 

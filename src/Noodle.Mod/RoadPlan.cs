@@ -252,7 +252,7 @@ namespace Noodle.Mod
             var geometry = em.GetComponentData<NetGeometryData>(prefab);
             var width = geometry.m_DefaultWidth;
             double dx = end.X - start.X, dy = end.Y - start.Y;
-            bool mustAdvance = !s.Loop && !ConnectSolver.Opposing(start, end);
+            bool mustAdvance = !s.Loop && !ConnectSolver.ReturnTurn(start, end);
             foreach (var p in path.Points)
             {
                 if (mustAdvance && p.Tx * dx + p.Ty * dy <= 0)
