@@ -6,7 +6,7 @@
     height: 100vh;
     pointer-events: none;
 }
-.noodle-launcher, .noodle-panel, .noodle-tooltip {
+.noodle-launcher, .noodle-panel {
     pointer-events: auto;
     color: #f4f8fc;
     font-size: 15rem;
@@ -25,7 +25,8 @@
     box-shadow: 0 4rem 18rem rgba(0, 0, 0, .4);
 }
 .noodle-editor { left: 60rem; }
-.noodle-row { display: flex; flex-direction: row; align-items: center; }
+.noodle-row, .noodle-button, .noodle-pin { display: flex; flex-direction: row; align-items: center; }
+.noodle-badge, .noodle-check { display: flex; align-items: center; justify-content: center; margin-right: 8rem; }
 .noodle-flex, .noodle-label, .noodle-title { flex-grow: 1; }
 .noodle-secondary { color: #bacee0; font-size: 13.5rem; }
 .noodle-icon {
@@ -41,9 +42,6 @@
 .noodle-named { justify-content: center; pointer-events: none; }
 .noodle-named .noodle-icon { margin-right: 5rem; }
 .noodle-button {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
     justify-content: center;
     height: 32rem;
     flex-shrink: 0;
@@ -69,12 +67,11 @@
 .noodle-header .noodle-action { margin-left: 2rem; }
 .noodle-header .noodle-icon-logo-small { margin-right: 7rem; }
 .noodle-header .noodle-icon { opacity: 1; }
-.noodle-header .noodle-action .noodle-icon { width: 20rem; height: 20rem; }
+.noodle-header .noodle-action .noodle-icon, .noodle-switches .noodle-action .noodle-icon { width: 20rem; height: 20rem; }
 .noodle-title { font-size: 18rem; font-weight: bold; }
 .noodle-tools {
     width: 48rem;
     padding: 4rem;
-    flex-direction: column;
     overflow-y: auto;
     background-color: #102331;
 }
@@ -97,7 +94,6 @@
 .noodle-switches .noodle-button + .noodle-button { margin-left: 4rem; }
 .noodle-switches .noodle-action { background-color: #293e50; }
 .noodle-switches .noodle-action.noodle-selected { background-color: #147ba8; }
-.noodle-switches .noodle-action .noodle-icon { width: 20rem; height: 20rem; }
 .noodle-switches { justify-content: flex-start; }
 .noodle-pill { height: 32rem; padding: 0 7rem; font-size: 13.5rem; color: #c7d5e1; background-color: #293e50; }
 .noodle-pill .noodle-icon { width: 16rem; height: 16rem; opacity: .73; }
@@ -117,13 +113,13 @@
 .noodle-steps .noodle-choice .noodle-toggle { width: 255rem; }
 .noodle-policy-heading { margin-top: 9rem; }
 .noodle-policy { margin-top: 4rem; }
-.noodle-policy .noodle-toggle { width: 100%; }
+.noodle-policy .noodle-toggle, .noodle-shape-row .noodle-toggle { width: 100%; }
 .noodle-policy .noodle-toggle .noodle-button { flex-basis: auto; padding: 0 7rem; }
 .noodle-ramp-direction .noodle-toggle { flex-grow: 1; flex-shrink: 1; flex-basis: 0; }
 .noodle-ramp-direction .noodle-toggle + .noodle-toggle { margin-left: 8rem; }
 .noodle-block { padding-top: 1rem; margin-top: 8rem; border-top: 1rem solid #31485b; }
 .noodle-shape-row, .noodle-section-title { margin-top: 7rem; }
-.noodle-shape-row .noodle-toggle { width: 100%; }
+.noodle-slope .noodle-shape-row .noodle-toggle .noodle-button,
 .noodle-draw .noodle-shape-row .noodle-toggle .noodle-button { flex-basis: auto; }
 .noodle-section-title { font-size: 15rem; font-weight: bold; }
 .noodle-summary { font-size: 15rem; color: #b0e6fd; font-weight: bold; }
@@ -133,8 +129,8 @@
 .noodle-from { color: #7bdcff; }
 .noodle-to { color: #ffc474; }
 .noodle-badge {
-    width: 21rem; height: 21rem; margin-right: 8rem; border-radius: 11rem;
-    color: #14283a; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 13rem;
+    width: 21rem; height: 21rem; border-radius: 11rem;
+    color: #14283a; font-weight: bold; font-size: 13rem;
 }
 .noodle-a { background-color: #6ed8ff; }
 .noodle-b { background-color: #ffb660; }
@@ -170,7 +166,7 @@
 .noodle-input { flex-grow: 1; width: 0; min-width: 0; padding: 0 3rem; text-align: right; font-weight: bold; }
 .noodle-unit { color: #bacee0; flex-shrink: 0; }
 .noodle-track { position: relative; height: 15rem; margin: 1rem 6rem 0 0; pointer-events: auto; }
-.noodle-track > div { position: absolute; pointer-events: none; }
+.noodle-track > div, .noodle-grid > div, .noodle-segment, .noodle-dot { position: absolute; pointer-events: none; }
 .noodle-rail, .noodle-fill { top: 6rem; left: 0; height: 3rem; border-radius: 2rem; }
 .noodle-rail { width: 100%; background-color: #3e5b70; }
 .noodle-fill { background-color: #44b8e9; }
@@ -196,7 +192,6 @@
 .noodle-picker { left: 422rem; width: 372rem; }
 .noodle-picker-top { padding: 12rem 14rem 6rem; flex-shrink: 0; }
 .noodle-picker-top .noodle-toggle { margin-top: 6rem; }
-.noodle-picker-top .noodle-toggle .noodle-button { flex-grow: 1; }
 .noodle-auto { width: 100%; }
 .noodle-search-row { margin-top: 10rem; }
 .noodle-search-row .noodle-button { margin-left: 6rem; }
@@ -216,7 +211,6 @@
 .noodle-example-row { justify-content: space-between; margin-top: 7rem; }
 .noodle-example-row .noodle-button { width: 169rem; }
 .noodle-inspector .noodle-auto { margin-top: 8rem; }
-.noodle-advanced { margin-top: 7rem; }
 .noodle-actions {
     padding: 14rem; border-top: 1rem solid #395365; flex-shrink: 0;
     background-color: #142331;
@@ -246,7 +240,7 @@
     box-shadow: 0 3rem 14rem rgba(0, 0, 0, .35); pointer-events: none;
 }
 .noodle-pin {
-    position: absolute; display: flex; flex-direction: row; align-items: center; justify-content: center;
+    position: absolute; justify-content: center;
     width: 28rem; height: 28rem; margin: -14rem 0 0 -14rem;
     border: 2rem solid #f9fbff; border-radius: 15rem; background-color: #d36017;
     box-shadow: 0 2rem 5rem rgba(0, 0, 0, .5); pointer-events: none;
@@ -261,13 +255,9 @@
 .noodle-advanced > .noodle-section-title:first-child { padding-top: 0; margin-top: 0; }
 .noodle-check-button { padding: 0; font-weight: bold; }
 .noodle-check {
-    display: flex;
-    align-items: center;
-    justify-content: center;
     flex-shrink: 0;
     width: 19rem;
     height: 19rem;
-    margin-right: 8rem;
     border: 1rem solid #63839b;
     border-radius: 4rem;
     background-color: #0c1b27;
@@ -296,10 +286,8 @@
 .noodle-extreme:hover, .noodle-extreme:hover span { color: #fff; }
 .noodle-slope-profile { padding: 10rem 4rem 0; }
 .noodle-limit-readout { margin-top: 6rem; font-size: 13rem; color: #b0dced; }
-.noodle-slope .noodle-shape-row .noodle-toggle .noodle-button { flex-basis: auto; }
 .noodle-elevation .noodle-reading { color: #7fe5c0; }
 .noodle-grid { position: relative; width: 320rem; height: 40rem; background-color: #152a3a; }
-.noodle-grid > div { position: absolute; pointer-events: none; }
 .noodle-vertical, .noodle-probe { top: 0; width: 1rem; height: 40rem; background-color: #283f51; }
 .noodle-quarter { left: 80rem; }
 .noodle-half { left: 160rem; }
@@ -308,21 +296,17 @@
 .noodle-elevation .noodle-zero { background-color: #283f51; }
 .noodle-trace { top: 0; left: 0; width: 320rem; height: 40rem; }
 .noodle-segment {
-    position: absolute;
     height: 2rem;
     transform-origin: left center;
-    pointer-events: none;
 }
 .noodle-curvature .noodle-segment { background-color: #fda6d8; }
 .noodle-elevation .noodle-segment { background-color: #7fe5c0; }
 .noodle-probe { background-color: #f4f8fc; }
 .noodle-dot {
-    position: absolute;
     width: 7rem;
     height: 7rem;
     left: -3rem;
     border-radius: 4rem;
     background-color: #ffffff;
-    pointer-events: none;
 }
 .noodle-distance { margin-top: 5rem; justify-content: space-between; color: #b9cede; font-size: 14rem; }
