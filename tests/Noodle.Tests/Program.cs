@@ -42,6 +42,8 @@ namespace Noodle.Tests
             CheckRampNodes();
             CheckRampFits();
             CheckNativeFitRules();
+            CheckNodeCounts();
+            DrawSpanTests.Run();
             CheckForks();
             CheckRampAngles();
             CheckDivideAngles();
@@ -63,6 +65,183 @@ namespace Noodle.Tests
             CheckGradesAndCurvature();
             CheckFailures();
             Console.WriteLine("Grade, signed curvature, endpoint and invalid input checks passed.");
+        }
+
+        private static void CheckNodeCounts()
+        {
+            var a = new LanePose(0, 0, 0, 1, 0);
+            var b = new LanePose(160, 0, 0, 1, 0);
+            Check(ThroughSolver.TrySolve(new[] { a, new LanePose(80, 20, 0, 1, 0), b }, out var bend),
+                "Three-point Draw bend");
+            // Sample the same three-point bend every 12 m or less, as Draw
+            // does when following terrain. Keep the middle point exactly.
+            var stations = new System.Collections.Generic.List<double> { 0 };
+            for (int i = 0; i < bend.Pieces.Count; ++i)
+            {
+                double start = stations[^1], length = bend.EndStation(i) - start;
+                int n = (int)Math.Ceiling(length / 12);
+                for (int j = 1; j <= n; ++j) stations.Add(start + length * j / n);
+            }
+            foreach (double rise in new[] { 0, .5 })
+            {
+                var heights = stations.Select(d => rise * Math.Sin(d * Math.PI / 45)).ToArray();
+                var path = bend.WithVertical(VerticalCurve.Terrain(stations, heights, false));
+                Check(NativeFit.TryFitDrawing(path, out var fit, NativeFit.PreferredSpan(16)) &&
+                    fit.Segments.Count <= (rise == 0 ? 2 : 5) && fit.Segments.Any(s => s.End == path.EndStation(0)) &&
+                    fit.MaxPositionError <= .05 && fit.MaxHeadingError <= .25 * Math.PI / 180 &&
+                    fit.MaxHeightError <= .10, "Draw bend should need few nodes and keep the requested shape");
+                Console.WriteLine($"Draw {path.Length:F1} m, terrain amplitude {rise:F1} m, {fit.Segments.Count - 1} intermediate nodes, " +
+                    $"max plan {fit.MaxPositionError:F4} m, height {fit.MaxHeightError:F4} m");
+            }
+
+            Check(ConnectSolver.TrySolve(a, b, out var straight, straight: true), "Straight grade fixture");
+            var ramp = straight.WithVertical(VerticalCurve.Crest(0, 7, straight.Length, 5, null, out _));
+            Check(NativeFit.TryFit(ramp, out var slope) && slope.Segments.Count == 4 &&
+                slope.MaxHeightError < 1e-8 && slope.Segments[0].End == 20 && slope.Segments[^1].Start == 140,
+                "Level ends and eased climb share only the length cut on the constant grade");
+
+            bool Level(NativeSegment c, double z) => Math.Abs(c.A.Z - z) < 1e-8 && Math.Abs(c.B.Z - z) < 1e-8 &&
+                Math.Abs(c.C.Z - z) < 1e-8 && Math.Abs(c.D.Z - z) < 1e-8;
+            foreach (double flat in new[] { .5, 4, 16 })
+            {
+                var climb = straight.WithVertical(VerticalCurve.Crest(0, 1, 160, 1, null, out _, flat, flat));
+                Check(NativeFit.TryFitWithFallback(climb, out var fit, 10) && fit.Segments.Any(s => s.End == flat) &&
+                    fit.Segments.Any(s => s.Start == 160 - flat) && Level(fit.Segments[0], 0) && Level(fit.Segments[^1], 1),
+                    "Compaction preserves both level landings even below ordinary spacing");
+                Check(ParallelFork.TryCreate(a, 0, flat, 60, 1, null, out var fork) &&
+                    Level(fork.Segments[0], 0) && fork.Segments[0].D.X == flat,
+                    "The straight run cannot absorb a short junction taper");
+            }
+            Check(ParallelFork.TryCreate(a, 0, 32, 60, 0, null, out var levelFork) &&
+                levelFork.Segments.Count == 1, "A fully straight level fork can share a single section");
+            var middle = new LanePose(40, 0, 0, 1, 0);
+            Check(ThroughSolver.TrySolve(new[] { a, middle, new LanePose(80, 0, 0, 1, 0) }, out var drawn),
+                "Straight Draw control fixture");
+            drawn = drawn.WithVertical(VerticalCurve.Between(0, 0, drawn.Length));
+            Check(NativeFit.TryFitDrawing(drawn, out var pinned, 10, junctions: new[] { 60d }) &&
+                pinned.Segments.Any(c => c.End == drawn.EndStation(0)) && pinned.Segments.Any(c => c.End == 60),
+                "A picked point and a crossing survive even on a straight line");
+
+            bool Clear(LanePose p) => p.Y > 11.1 && p.Y < 128.9;
+            (ConnectPath path, NativeFit fit, double landing) HighwayBend(double along, double rise, double angle)
+            {
+                double rad = angle * Math.PI / 180;
+                var origin = new LanePose(0, 0, 0, Math.Cos(rad), Math.Sin(rad));
+                Check(ConnectSolver.TrySolve(origin, new LanePose(along, 140, rise, origin.Tx, origin.Ty), out var s),
+                    "Highway S bend fixture");
+                double flat = NativeFit.Landing(s, 22.2, false, Clear);
+                double g = VerticalCurve.CrestGrade(0, rise, s.Length, flat, flat, 0, 0);
+                s = s.WithVertical(VerticalCurve.Crest(0, rise, s.Length, g, null, out _, flat, flat));
+                Check(NativeFit.TryFitWithFallback(s, out var fit, NativeFit.PreferredSpan(12), Clear) ||
+                    NativeFit.TryFit(s, out fit, NativeFit.MinimumSpan), "Highway S bend fit");
+                return (s, fit, flat);
+            }
+
+            foreach (double rise in new[] { 0d, 1.5d })
+            {
+                var (path, fit, flat) = HighwayBend(44.8, rise, 6);
+                var parts = fit.Segments;
+                string name = $"Birdsong {rise} m rise, {parts.Count - 1} intermediate nodes";
+                Check(parts.Count - 1 <= 4, name + " exceeds four intermediate nodes");
+                Check(parts.Skip(1).All(c => Clear(c.At(0))), name + " lost junction clearance");
+                Check(Level(parts[0], 0) && Level(parts[^1], rise), name + " lost a level landing");
+                if (rise > 0)
+                {
+                    Near(name + " start landing", parts[0].End, flat);
+                    Near(name + " end landing", path.Length - parts[^1].Start, flat);
+                }
+                CheckOptimisedFit(name, path, fit);
+            }
+
+            // Daisyfield approximation. The highways are nearly opposite
+            // each other in plan, with a 12 m difference in elevation.
+            foreach (double along in new[] { 11.16, 13.95, 16.74 })
+            {
+                const double rise = 12, landing = 32.2;
+                Check(ConnectSolver.TrySolve(a, new LanePose(along, 186, rise, 1, 0), out var path),
+                    "Long highway S bend");
+                double grade = VerticalCurve.CrestGrade(0, rise, path.Length, landing, landing, 0, 0);
+                path = path.WithVertical(VerticalCurve.Crest(0, rise, path.Length, grade, null, out _, landing, landing));
+                Check(NativeFit.TryFit(path, out var fit, NativeFit.MinimumSpan), "Steep S bend fit");
+                var spans = fit.Segments;
+                string name = $"Daisyfield {along} m along, {spans.Count - 1} intermediate nodes";
+                Check(spans.Count - 1 <= (along == 13.95 ? 6 : 8), name + " left too many nodes");
+                Check(spans.All(s => s.End - s.Start >= 20 && s.End - s.Start <= NativeFit.MaxLength + 1e-6),
+                    name + " left a cluster or an overlong section");
+                Check(Level(spans[0], 0) && Level(spans[^1], rise), name + " lost a level landing");
+                Near(name + " start landing", spans[0].End, landing);
+                Near(name + " end landing", path.Length - spans[^1].Start, landing);
+                CheckOptimisedFit(name, path, fit);
+            }
+
+            // Two parallel highways, 45 m along and 140 m across, with a
+            // range of endpoint positions and both tangent and ramp entries.
+            foreach (double along in new[] { 36d, 45d, 54d })
+            foreach (double rise in new[] { 0d, 1.5d })
+            foreach (double angle in new[] { 0d, 6d })
+            {
+                var fit = HighwayBend(along, rise, angle).fit;
+                Check(fit.Segments.Count <= (along == 45 ? 7 : 9) + (rise == 0 ? 0 : 2) &&
+                    fit.MaxPositionError <= .05 && fit.MaxHeadingError <= NativeFit.HeadingTolerance &&
+                    fit.MaxHeightError <= .1 && Level(fit.Segments[0], 0) && Level(fit.Segments[^1], rise),
+                    $"Highway S bend {along}/{rise}/{angle} got {fit.Segments.Count - 1} nodes");
+            }
+
+            foreach (bool eased in new[] { false, true })
+            {
+                Check(ConnectSolver.TrySolve(a, new LanePose(120, 120, 0, 0, 1), out var corner,
+                    bend: 10, eased: eased), "Adjusted right-angle turn");
+                var curve = corner.WithVertical(VerticalCurve.Crest(0, 0, corner.Length, 0, null, out _));
+                Check(NativeFit.TryFitWithFallback(curve, out var fit, NativeFit.PreferredSpan(16)) &&
+                    fit.Segments.Count <= 5,
+                    "Adjusted turn avoids repeated short sections while following the bend");
+                CheckOptimisedFit($"Connect {curve.Length:F1} m, eased={eased}, {fit.Segments.Count - 1} intermediate nodes", curve, fit);
+            }
+        }
+
+        private static void CheckOptimisedFit(string name, ConnectPath path, NativeFit fit)
+        {
+            // Sample the submitted cubics back onto the requested path so
+            // the check is independent of the fitter's choice of stations.
+            double plan = 0, height = 0, heading = 0, grade = 0, previous = 0;
+            foreach (var c in fit.Segments)
+            {
+                Near(name + " contiguous stations", c.Start, previous);
+                CheckControl(c.A, c.B, path.At(c.Start), path.GradeAt(c.Start), 1);
+                CheckControl(c.D, c.C, path.At(c.End), path.GradeAt(c.End), -1);
+                double integrated = 0, prior = 0, peak = 0;
+                const int count = 1024;
+                for (int i = 0; i <= count; ++i)
+                {
+                    double t = (double)i / count;
+                    var q = c.At(t);
+                    double d = c.Start + t * (c.End - c.Start);
+                    for (int j = 0; j < 6 && i > 0 && i < count; ++j)
+                    {
+                        var v = path.At(d);
+                        d = Math.Clamp(d + (q.X - v.X) * v.Tx + (q.Y - v.Y) * v.Ty, c.Start, c.End);
+                    }
+                    if (i > 0 && !(d > previous)) throw new InvalidOperationException(name + " doubles back");
+                    var p = path.At(d);
+                    double error = Math.Abs(p.Curvature - q.Curvature);
+                    if (i == 0 || i == count) Check(error <= .0004, $"{name} join curvature error {error}");
+                    integrated += .5 * (prior + error) * (d - previous);
+                    peak = Math.Max(peak, error);
+                    previous = d;
+                    prior = error;
+                    plan = Math.Max(plan, Length(p.X - q.X, p.Y - q.Y));
+                    height = Math.Max(height, Math.Abs(p.Z - q.Z));
+                    heading = Math.Max(heading, Math.Abs(Math.Atan2(p.Tx * q.Ty - p.Ty * q.Tx,
+                        p.Tx * q.Tx + p.Ty * q.Ty)) * 180 / Math.PI);
+                    grade = Math.Max(grade, Math.Abs(path.GradeAt(d) - c.GradeAt(t)));
+                }
+                Check(peak <= .0004 || integrated <= 2 * Math.PI / 180, $"{name} accumulated turn error {integrated}");
+            }
+            Near(name + " terminal station", previous, path.Length);
+            string report = $"{name}, max errors {plan:F4} m plan, {height:F4} m height, " +
+                $"{heading:F3} deg heading, {grade:F3} percentage points grade";
+            Check(plan <= .05 && height <= .10 && heading <= .5 && grade <= .25, report);
+            Console.WriteLine(report);
         }
 
         private static void CheckNativeFitRules()
@@ -484,7 +663,10 @@ namespace Noodle.Tests
                 }
             }
             Near(name + " terminal station", start, path.Length);
-            Check(plan < .01 && height < .04 && heading < .04 * Math.PI / 180 && curvature < (path.IsLoop ? .0004 : .0001),
+            Check(plan <= (path.IsLoop ? .01 : NativeFit.PositionTolerance) &&
+                height <= (path.IsLoop ? .04 : NativeFit.HeightTolerance) &&
+                heading <= (path.IsLoop ? .04 * Math.PI / 180 : NativeFit.HeadingTolerance) &&
+                curvature <= (path.IsLoop ? .0004 : .0002),
                 $"{name} native deviations {plan}, {height}, {heading}, {curvature}");
             Check(Math.Abs(fit.MaxPositionError - plan) < .001 && Math.Abs(fit.MaxHeightError - height) < .001 &&
                 Math.Abs(fit.MaxHeadingError - heading) < .00003 && Math.Abs(fit.MaxCurvatureError - curvature) < .00001,

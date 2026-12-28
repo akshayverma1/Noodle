@@ -37,6 +37,10 @@ namespace Noodle.Mod
             var bend = new Bezier4x3(P(-569, 330, 11), P(-569, 351, 11.5f), P(-566, 372, 12), P(-560, 393));
             var shortA = P(-340, 190);
             var shortB = P(-235, 230);
+            // Keep two lanes in line across a drop on the long straight.
+            var wideStart = P(-686, -645, 0);
+            var laneDrop = P(-586, -645, 0);
+            var narrowEnd = P(-486, -641, 0);
             var design = tool.Design;
             void Need(bool ok, string why)
             {
@@ -72,9 +76,10 @@ namespace Noodle.Mod
                 var data = World.GetExistingSystemManaged<TerrainSystem>().GetHeightData(true);
                 var types = new List<Entity>();
                 var courses = new List<NetCourse>();
-                void Line(float3 a, float3 b, HighwayCatalog.Entry type)
+                void Line(float3 a, float3 b, HighwayCatalog.Entry type, float3? logical = null)
                 {
                     var course = RoadPlan.Course(NetUtils.StraightCurve(a, b), Entity.Null, Entity.Null, 0, 1);
+                    if (logical.HasValue) course.m_StartPosition.m_Position = logical.Value;
                     ElevationProfile.SetOffsets(ref data, ref course, em.GetComponentData<NetGeometryData>(type.Prefab).m_ElevationLimit);
                     courses.Add(course);
                     types.Add(type.Prefab);
@@ -82,6 +87,8 @@ namespace Noodle.Mod
                 foreach (var a in hosts) Line(a, a + north, highway);
                 Line(hosts[2] + north, hosts[2] + north * 2, highway);
                 Line(ground, ground + east, highway);
+                Line(wideStart, laneDrop, tool.Highways.Stock(4));
+                Line(laneDrop + new float3(0, 0, 4), narrowEnd, highway, laneDrop);
                 Line(divide, divide + north, street);
                 Line(west, west + east, street);
                 Line(tunnel, tunnel + east, street);
@@ -208,6 +215,66 @@ namespace Noodle.Mod
                     tool.Command("reset");
                 }));
             }
+
+            RoadRun original = null;
+            int dropIndex = -1;
+            RoadPlan staggered = null;
+            editorChecks.Enqueue(("Parallel Keep preserves an off-centre four-to-two lane drop", 35, step =>
+            {
+                if (step == 0)
+                {
+                    Mode("parallel", false);
+                    PickRun(wideStart, true);
+                    PickRun(narrowEnd, false);
+                    tool.Command("nodes-keep");
+                    tool.Command("set-gap:8");
+                }
+                if (step != 16 && step != 35) return;
+                if (step == 16)
+                {
+                    // Cities can subdivide the seed courses. Compare each copied section
+                    // with the actual source, including every intermediate node.
+                    original = design.Chain;
+                    staggered = tool.Pending;
+                    Need(original != null && !design.ChangeNodes && staggered?.Courses.Length == original.Count,
+                        $"Parallel changed the section count {original?.Count} to {staggered?.Courses.Length}");
+                    dropIndex = original.Sections.FindIndex(s => s.Type == highway.Prefab);
+                    Need(dropIndex > 0 && original.Sections[dropIndex-1].Type == tool.Highways.Stock(4).Prefab,
+                        "Missing four-to-two lane drop");
+                    float offset = RoadRun.Stagger(original.Axis(dropIndex - 1), original.Axis(dropIndex));
+                    Mod.Log.Info($"Parallel source has {original.Count} sections and {offset:F3} m stagger at {dropIndex}, " +
+                        $"copy has {staggered.Courses.Length} planned and {staggered.NativeCount} native sections");
+                    Need(math.abs(math.abs(offset) - 4) < .02f, "Missing source stagger");
+                }
+                float shift = staggered.Courses[0].m_Curve.a.z - wideStart.z;
+                HighwaySection previous = null;
+                for (int i = 0; i < original.Count; ++i)
+                {
+                    var source = original.Sections[i];
+                    var c = staggered.Courses[i];
+                    var actual = c.m_Curve;
+                    if (step == 16)
+                    {
+                        Need(staggered.TypeAt(i) == source.Type && (i == 0 ||
+                            staggered.Courses[i - 1].m_EndPosition.m_Position.Equals(c.m_StartPosition.m_Position)),
+                            "Preview lost the road type or shared node at " + i);
+                    }
+                    else
+                    {
+                        var copy = HighwaySection.Read(em, GradeEdge(c.m_Curve.a, true));
+                        Need(copy != null && copy.Type == source.Type && source.Current(em) &&
+                            (i == 0 || previous.Ends.m_End == copy.Ends.m_Start), "Broken lane drop at " + i);
+                        if (i == dropIndex) Route(previous.Id, copy.Id);
+                        previous = copy;
+                        actual = copy.Axis;
+                    }
+                    Need(math.cmax(math.abs(actual.z.abcd - source.Axis.a.z - shift)) < .02f &&
+                        math.abs(actual.a.x - source.Axis.a.x) < .02f && math.abs(actual.d.x - source.Axis.d.x) < .02f,
+                        $"Parallel moved a node or bent section {i} at step {step}, " +
+                        $"wanted {c.m_Curve.a} to {c.m_Curve.d}, found {actual.a} to {actual.d}");
+                }
+                if (step == 16) Apply("Parallel across the lane drop");
+            }));
 
             editorChecks.Enqueue(("Interior Move grip preserves both halves of a one-sided quay", 20, step =>
             {

@@ -87,6 +87,37 @@ namespace Noodle.AdapterTests
             bool Near(double a, double b) => Math.Abs(a - b) < .00001;
             var s = new DrawSession();
             DrawPoint P(float x, float z, float y = 102) => new DrawPoint(new float3(x, y, z));
+            var mixed = new DrawSession();
+            mixed.Add(P(0, 0));
+            mixed.Add(P(70, 0), line: true);
+            mixed.Add(P(130, 60));
+            var straightAim = mixed.Candidate(P(130, 130), line: true);
+            var curvedAim = mixed.Candidate(P(130, 130));
+            straightAim.Solve();
+            curvedAim.Solve();
+            Program.Check(!mixed.LastStraight && !curvedAim.LastStraight && straightAim.LastStraight &&
+                Near(straightAim.Path.At(35).Y, 0) && Near(straightAim.Path.At(straightAim.Path.Length - 35).X, 130) &&
+                Math.Abs(curvedAim.Path.At(curvedAim.Path.Length - 35).X - 130) > .01,
+                "Holding or releasing Shift changes only the pending Draw span at the same cursor position");
+            mixed.Add(P(130, 130), line: true);
+            mixed.Edit("finish");
+            mixed.Move(1, P(65, 0));
+            mixed.Edit("reverse");
+            mixed.Edit("set-height:5");
+            mixed.Solve();
+            Program.Check(Near(mixed.Path.EndStation(0), 65) && Near(mixed.Path.Length - mixed.Path.EndStation(1), 70) &&
+                Near(mixed.Path.At(32).Z, 107) && mixed.LastStraight,
+                "Dragging, reversing and raising an entire draft keep each straight section");
+            mixed.Edit("extend");
+            var closing = mixed.ClosingCandidate(line: true);
+            Program.Check(closing.Closed && closing.LastStraight && !mixed.Closed && mixed.Add(mixed.First, line: true) &&
+                mixed.Closed && mixed.Back() && mixed.LastStraight && mixed.Back() && !mixed.LastStraight &&
+                mixed.Count == 3, "Closing preview and Back do not change earlier straight sections");
+            mixed.Clear();
+            mixed.Add(P(0, 0));
+            mixed.Add(P(20, 0));
+            mixed.Solve();
+            Program.Check(!mixed.LastStraight && Near(mixed.Path.Length, 20), "New draft forgets previous straight sections");
             s.Add(P(0, 10));
             var candidate = s.Candidate(P(100, 10, 105));
             candidate.Solve();
@@ -202,6 +233,21 @@ namespace Noodle.AdapterTests
                     throw new Exception("Draw angle " + degrees + " at " + crossing);
             }
             Program.Check(true, "Draw detects shallow through perpendicular crossings and reports a nearly parallel contact");
+
+            s = new DrawSession();
+            s.Add(P(0, 0));
+            s.Add(P(0, 150));
+            s.Solve();
+            var route = NetUtils.StraightCurve(s.First.At, s.Last.At);
+            var shallow = NetUtils.StraightCurve(new float3(-.03f, 102, 74), new float3(1.47f, 102, 174));
+            Program.Check(DrawPoint.CrossesAtGrade(route, shallow, out var contact) &&
+                DrawPoint.NearNode(shallow, MathUtils.Position(shallow, contact.y), false) &&
+                DrawPoint.TryCrossingNode(s.Path, shallow.a, contact.x * 150, 10, out var shared) &&
+                Near(shared, 74) &&
+                !DrawPoint.TryCrossingNode(s.Path, new float3(1, 102, 76), 76, 10, out _) &&
+                !DrawPoint.TryCrossingNode(s.Path, new float3(0, 102.25f, 76), 76, 10, out _) &&
+                !DrawPoint.TryCrossingNode(s.Path, new float3(0, 102, 4), 6, 10, out _),
+                "Draw can reuse a through node across a fit seam without bending the route or adding a short end");
 
             // The stock roadbed depressed the terrain by about 20 cm in a
             // 150 m drawing. The old fit made multiple 4 m pieces and put a

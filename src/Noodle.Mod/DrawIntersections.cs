@@ -56,7 +56,7 @@ namespace Noodle.Mod
         private readonly Dictionary<double, JoinPoint> anchors = new Dictionary<double, JoinPoint>();
 
         private string Intersect(EntityManager em, TerrainSystem terrain, DrawSession draft,
-            HighwayCatalog.Entry road, double minSpan, ref NativeFit fit)
+            HighwayCatalog.Entry road, double minSpan, bool snap, ref NativeFit fit)
         {
             var path = draft.Path;
             var first = draft.First;
@@ -119,6 +119,7 @@ namespace Noodle.Mod
             // A switch is intentional. Crossing an unrelated track on the
             // way to it must never create an extra switch.
             if (road.Rail) return FitContacts(out fit);
+            var crossings = new List<(HighwaySection host, float t, double at)>();
             var tree = terrain.World.GetExistingSystemManaged<Game.Net.SearchSystem>().GetNetSearchTree(true, out var writer);
             writer.Complete();
             using (var nearby = new NativeList<Entity>(Allocator.Temp))
@@ -146,23 +147,46 @@ namespace Noodle.Mod
                         var host = HighwaySection.Read(em, id, road.Path);
                         if (host == null) continue;
                         float t = math.distance(q.xz, axis.a.xz) < .05f ? 0 : math.distance(q.xz, axis.d.xz) < .05f ? 1 : hit.y;
-                        // The Bézier parameter is not a distance. Project
-                        // onto the original curve in placement order.
-                        double at = part.Start + (part.End - part.Start) * hit.x;
-                        for (int j = 0; j < 4; ++j)
-                        {
-                            var pose = path.At(at);
-                            double shift = (q.x - pose.X) * pose.Tx + (-q.z - pose.Y) * pose.Ty;
-                            at = Math.Min(part.End, Math.Max(part.Start, at + shift));
-                        }
-                        if (at < .05) at = 0;
-                        else if (path.Length - at < .05) at = path.Length;
-                        string issue = Add(host, t, at);
-                        if (issue != null) return issue;
+                        double at = DrawPoint.Project(path, q, part.Start + (part.End - part.Start) * hit.x,
+                            part.Start, part.End);
+                        // Reuse the exact station at a selected point, including
+                        // sharp corners where each side has its own direction.
+                        if (at - part.Start < .05) at = part.Start;
+                        else if (part.End - at < .05) at = part.End;
+                        crossings.Add((host, t, at));
                     }
                 }
             }
+            foreach (var crossing in crossings)
+            {
+                var (host, t, at) = crossing;
+                bool end = t > .5f;
+                if (snap && t > 0 && t < 1 && DrawPoint.NearNode(host.Axis, MathUtils.Position(host.Axis, t), end))
+                {
+                    var node = end ? host.Ends.m_End : host.Ends.m_Start;
+                    if (HighwaySection.Degree(em, node) == 2 &&
+                        DrawPoint.TryCrossingNode(path, em.GetComponentData<Node>(node).m_Position, at, minSpan, out var station) &&
+                        Clear(at, station))
+                    {
+                        t = end ? 1 : 0;
+                        at = station;
+                    }
+                }
+                string issue = Add(host, t, at);
+                if (issue != null) return issue;
+            }
             return cuts.Count == 0 ? null : FitContacts(out fit);
+
+            bool Clear(double original, double station)
+            {
+                // Do not trade a short host section for one between two
+                // crossings. A subdivision seam can report the same hit twice.
+                foreach (var other in crossings)
+                    if (Math.Abs(other.at - original) >= .075 && Math.Abs(other.at - station) < minSpan) return false;
+                foreach (var cut in anchors)
+                    if (Math.Abs(cut.Key - station) < minSpan && Math.Abs(cut.Key - station) >= .075) return false;
+                return true;
+            }
 
             string FitContacts(out NativeFit result)
             {

@@ -82,9 +82,8 @@ namespace Noodle.Mod
         {
             HighwayCatalog.Entry choice = null;
             foreach (var e in tool.Highways.Entries)
-                if (!e.Highway && !e.Custom && !e.Reverse && e.Lanes == lanes && e.Back == 0 &&
-                    (choice == null || math.abs(16 - e.Width) < math.abs(16 - choice.Width) ||
-                    e.Name == "Two-Lane One-Way Road" || e.Name == "One-Lane One-Way Road")) choice = e;
+                if (e.RegularStreet && !e.Reverse && e.Lanes == lanes && e.Back == 0 &&
+                    (choice == null || math.abs(16 - e.Width) < math.abs(16 - choice.Width))) choice = e;
             return choice;
         }
 

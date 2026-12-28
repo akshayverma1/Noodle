@@ -26,6 +26,7 @@ namespace Noodle.AdapterTests
                 LaneTests.Run();
                 TransitionTests.Run();
                 DrawTests.Run();
+                JunctionGradeTests.Run();
                 SessionTests.Run();
                 CutTests.Run();
                 StructureTests.Run();

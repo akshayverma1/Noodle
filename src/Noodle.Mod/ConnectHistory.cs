@@ -9,13 +9,11 @@ using Unity.Mathematics;
 
 namespace Noodle.Mod
 {
-    // The preview already contains the native subdivisions, including the
-    // two halves of a cut. Keep only this connection and its approaches.
-    internal sealed class ConnectRecord : EditRecord
+    // For edits that change section counts the two snapshots have separate
+    // edge identities. Only nodes present in both frames are replay anchors.
+    internal abstract class TopologyRecord : EditRecord
     {
-        internal override WorkMode Mode => WorkMode.Connect;
-        private readonly List<Section> before = new List<Section>(), after = new List<Section>();
-        private const string Changed = "The connection or its approaches have changed. Your later edits were kept.";
+        protected readonly List<Section> before = new List<Section>(), after = new List<Section>();
 
         internal sealed class Section
         {
@@ -79,7 +77,7 @@ namespace Noodle.Mod
             }
         }
 
-        internal ConnectRecord(EntityManager em, RoadPlan plan, PreviewGeometry preview)
+        protected void AddPreview(EntityManager em, Entity id)
         {
             // Temp nodes on a native cut refer to the old edge. Only a
             // surviving node can serve as an anchor after Apply.
@@ -89,34 +87,12 @@ namespace Noodle.Mod
                 var old = em.GetComponentData<Temp>(id).m_Original;
                 return em.HasComponent<Node>(old) ? old : id;
             }
-            void Add(Entity id)
-            {
-                if (id == Entity.Null) return;
-                var part = new Section(em, id);
-                part.Course.m_StartPosition.m_Entity = Anchor(part.Start);
-                part.Course.m_EndPosition.m_Entity = Anchor(part.End);
-                part.Id = em.GetComponentData<Temp>(id).m_Original;
-                after.Add(part);
-            }
-            void Approach(JoinPoint join)
-            {
-                if (join.AtJunction)
-                {
-                    if (join.After != null)
-                    {
-                        before.Add(new Section(em, join.Replacement.Id));
-                        Add(join.Leaving);
-                    }
-                    return;
-                }
-                before.Add(new Section(em, join.Source.Edge));
-                if (join.Existing) before.Add(new Section(em, join.Source.Transition.Narrow.Id));
-                Add(join.Entering);
-                Add(join.Leaving);
-            }
-            Approach(plan.Start);
-            Approach(plan.End);
-            for (int i = 0; i < preview.Count; ++i) Add(preview.Roads[i]);
+            if (id == Entity.Null) return;
+            var part = new Section(em, id);
+            part.Course.m_StartPosition.m_Entity = Anchor(part.Start);
+            part.Course.m_EndPosition.m_Entity = Anchor(part.End);
+            part.Id = em.GetComponentData<Temp>(id).m_Original;
+            after.Add(part);
         }
 
         internal override void ReplaceId(Entity old, Entity next)
@@ -174,12 +150,11 @@ namespace Noodle.Mod
             return true;
         }
 
-        internal override string Prepare(EntityManager em, bool redo, bool anarchy, out RoadPlan plan)
+        protected RoadPlan RestoreFrame(EntityManager em, bool redo)
         {
-            plan = null;
             var source = redo ? before : after;
             var target = redo ? after : before;
-            if (source.Exists(part => !part.Current(em))) return Changed;
+            if (source.Exists(part => !part.Current(em))) return null;
             var remove = source.FindAll(old => !target.Exists(part => part.Id == old.Id));
             var courses = new NetCourse[target.Count];
             var types = new Entity[target.Count];
@@ -197,8 +172,44 @@ namespace Noodle.Mod
                 if (!em.HasComponent<Node>(part.End) || em.HasComponent<Deleted>(part.End))
                     courses[i].m_EndPosition.m_Entity = Entity.Null;
             }
-            plan = new RoadPlan(types.Length > 0 ? types[0] : source[0].Type, courses, types: types, originals: originals)
+            return new RoadPlan(types.Length > 0 ? types[0] : source[0].Type, courses, types: types, originals: originals)
                 { Restore = target, Remove = remove };
+        }
+    }
+
+    // The preview already contains the native subdivisions, including the
+    // two halves of a cut. Keep only this connection and its approaches.
+    internal sealed class ConnectRecord : TopologyRecord
+    {
+        internal override WorkMode Mode => WorkMode.Connect;
+
+        internal ConnectRecord(EntityManager em, RoadPlan plan, PreviewGeometry preview)
+        {
+            void Approach(JoinPoint join)
+            {
+                if (join.AtJunction)
+                {
+                    if (join.After != null)
+                    {
+                        before.Add(new Section(em, join.Replacement.Id));
+                        AddPreview(em, join.Leaving);
+                    }
+                    return;
+                }
+                before.Add(new Section(em, join.Source.Edge));
+                if (join.Existing) before.Add(new Section(em, join.Source.Transition.Narrow.Id));
+                AddPreview(em, join.Entering);
+                AddPreview(em, join.Leaving);
+            }
+            Approach(plan.Start);
+            Approach(plan.End);
+            for (int i = 0; i < preview.Count; ++i) AddPreview(em, preview.Roads[i]);
+        }
+
+        internal override string Prepare(EntityManager em, bool redo, bool anarchy, out RoadPlan plan)
+        {
+            plan = RestoreFrame(em, redo);
+            if (plan == null) return "The connection or its approaches have changed. Your later edits were kept.";
             return redo ? "Checking the connection…" : "Restoring the approaches…";
         }
     }

@@ -145,13 +145,7 @@ namespace Noodle.Core
                     Side(t) + Velocity(t) * handle + sin * turn, origin.Z);
             }
             var curves = new List<LanePose[]>();
-            var segments = new List<NativeSegment>();
-            void Add(LanePose a, LanePose b, LanePose c, LanePose d)
-            {
-                var points = new[] { a, b, c, d };
-                segments.Add(new NativeSegment(points));
-                curves.Add(points);
-            }
+            void Add(LanePose a, LanePose b, LanePose c, LanePose d) => curves.Add(new[] { a, b, c, d });
 
             // Keep the first node out of the shared junction. Long tapers are
             // partitioned exactly. All four vertical handles stay level.
@@ -172,6 +166,7 @@ namespace Noodle.Core
                 Section(0, 2.0 / 3, (int)Ceiling(cut / NativeFit.MaxLength));
                 Section(2.0 / 3, 1, (int)Ceiling((arc - cut) / NativeFit.MaxLength));
             }
+            int taperEnd = curves.Count;
             if (run > 0)
             {
                 // Elevation is quadratic or linear on each interval.
@@ -193,7 +188,13 @@ namespace Noodle.Core
                     }
                 }
             }
-            if (segments.Count > NativeFit.MaxSegments || !ConnectPath.TryFromBeziers(curves, out var path)) return false;
+            // Leave the entire junction taper level. Never absorb the first
+            // metres of a climb or replace the exact parabolic easing.
+            bool Keep(int i) => i >= taperEnd && (height != 0 || offset != 0 || departureDegrees != 0);
+            var chosen = SpanReduction.Reduce(curves, Keep, out _, exactCurvature: true);
+            if (chosen.Length > NativeFit.MaxSegments || !ConnectPath.TryFromBeziers(chosen, out var path)) return false;
+            var segments = new List<NativeSegment>(chosen.Length);
+            foreach (var controls in chosen) segments.Add(new NativeSegment(controls));
             fork = new ParallelFork(path, segments, arc, slope, height);
             return true;
         }

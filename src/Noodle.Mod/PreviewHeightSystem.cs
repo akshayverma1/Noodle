@@ -25,6 +25,8 @@ namespace Noodle.Mod
         {
             var result = new HeightEdits(plan);
             var selected = new HashSet<Entity>(plan.Originals);
+            if (plan.Remove != null)
+                foreach (var part in plan.Remove) selected.Add(part.Id);
             if (plan.Move?.Removed > 0)
                 for (int i = 0; i < plan.Move.Removed; ++i)
                     selected.Add(plan.Move.Run.Sections[plan.Move.Cut + i].Id);
@@ -83,7 +85,8 @@ namespace Noodle.Mod
                 // existing node. Strict networks use its entire position
                 // during GenerateEdges. Only edit the preview copy when
                 // every approach is accounted for, never an outside arm.
-                if (plan.Move != null || plan.Design?.Mode == WorkMode.Smooth) node.m_Position = contact.m_Position;
+                if (plan.Move != null || plan.Design?.Mode == WorkMode.Smooth || plan.RunCuts != null)
+                    node.m_Position = contact.m_Position;
                 else node.m_Position.y = contact.m_Position.y;
                 em.SetComponentData(entity, node);
                 Offset(em, entity, contact.m_Elevation, temp.m_Original);
@@ -106,11 +109,13 @@ namespace Noodle.Mod
             {
                 var temp = em.GetComponentData<Temp>(entity);
                 int index;
-                if (temp.m_Original == Entity.Null && (temp.m_Flags & Removed) == 0 && plan.Move?.Added > 0)
+                if (temp.m_Original == Entity.Null && (temp.m_Flags & Removed) == 0 &&
+                    (plan.Move?.Added > 0 || plan.RunCuts != null))
                 {
-                    index = plan.Move.Cut;
-                    while (index < plan.Move.Cut + plan.Move.Added && !MatchesAxis(em, entity, index)) ++index;
-                    if (index == plan.Move.Cut + plan.Move.Added) continue;
+                    index = plan.Move?.Cut ?? 0;
+                    int end = plan.RunCuts?.Count ?? index + plan.Move.Added;
+                    while (index < end && (plan.OriginalAt(index) != Entity.Null || !MatchesAxis(em, entity, index))) ++index;
+                    if (index == end) continue;
                 }
                 else if (!Editing(temp) || !edges.TryGetValue(temp.m_Original, out index) ||
                     !MatchesAxis(em, entity, index)) continue;
@@ -184,7 +189,7 @@ namespace Noodle.Mod
                         at.m_Elevation = ElevationProfile.Stored(em, id);
                     }
                 }
-                else if (plan.Move?.Added != 2) return null;
+                else if (plan.Move?.Added != 2 && plan.RunCuts == null) return null;
                 // The native graph can refer directly to the original node
                 // at an unchanged boundary. Validate its values exactly as
                 // for a regenerated copy, without requiring a Temp marker.

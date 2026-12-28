@@ -188,11 +188,32 @@ namespace Noodle.Mod
                     tool.Command(test.Rail ? "left" : "right");
                     tool.Command("set-gap:3.75");
                 }
+                if (step == 59)
+                {
+                    test.Copy = tool.Pending;
+                    if (tool.Design.ChangeNodes || test.Copy == null)
+                        throw new Exception("Parallel did not start on Keep. " + tool.BuildStatus);
+                    tool.Command("nodes-slide");
+                }
+                if (step == 63)
+                {
+                    var changed = tool.Pending;
+                    if (!tool.Design.ChangeNodes || changed == null || changed.Courses.Length > test.Copy.Courses.Length ||
+                        changed.CopySources.Length != changed.Courses.Length || changed.CopyFlipped != test.Copy.CopyFlipped)
+                        throw new Exception("Parallel lost the copied sections or direction on Change.");
+                    tool.Command("nodes-keep");
+                }
                 if (step == 70)
                 {
-                    var p = test.Copy = tool.Pending;
-                    if (p == null || p.Originals != null || !tool.Design.CopyBeside)
+                    var p = tool.Pending;
+                    if (p == null || p.Originals != null || !tool.Design.CopyBeside || tool.Design.ChangeNodes ||
+                        p.Courses.Length != test.Copy.Courses.Length)
                         throw new Exception("Invalid new alignment. " + tool.BuildStatus);
+                    for (int i = 0; i < p.Courses.Length; ++i)
+                        if (p.CopySources[i] != test.Copy.CopySources[i] ||
+                            !JoinPoint.Same(p.Courses[i].m_Curve, test.Copy.Courses[i].m_Curve))
+                            throw new Exception("Switching back to Keep changed the original copy.");
+                    test.Copy = p;
                     test.Distance = tool.Design.Chain.Sections[0].Width + 3.75;
                     Apply("Offset " + title);
                 }

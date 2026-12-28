@@ -61,21 +61,39 @@ namespace Noodle.Core
             double? easing = null)
         {
             double e = Max(0, Min(length * .5, easing ?? length * .25));
-            // Each parabola contributes its length times its mean grade.
-            // The two end grades together occupy e metres of the integral.
-            double g = (100 * (z1 - z0) - .5 * e * (entry + exit)) / (length - e);
-            if (e == 0 || Abs(entry - g) + Abs(exit - g) < 1e-10)
+            return Between(z0, z1, length, entry, exit, e, e, out _);
+        }
+
+        // A parabola contributes its length times the mean of its end
+        // grades. Solve for the common tangent, even if the eases meet.
+        internal static VerticalCurve Between(double z0, double z1, double length, double entry, double exit,
+            double easeIn, double easeOut, out double sustained)
+        {
+            double g = sustained = (100 * (z1 - z0) - .5 * (easeIn * entry + easeOut * exit)) /
+                (length - .5 * (easeIn + easeOut));
+            double end = length - easeOut;
+            bool startCurve = easeIn > 0 && Abs(entry - g) > 1e-10;
+            bool endCurve = easeOut > 0 && Abs(exit - g) > 1e-10;
+            if (!startCurve && !endCurve)
                 return new VerticalCurve(z0, new[] { 0d, length }, new[] { g, g });
-            if (length - 2 * e < 1e-8)
-                return new VerticalCurve(z0, new[] { 0d, .5 * length, length }, new[] { entry, g, exit });
-            return new VerticalCurve(z0, new[] { 0d, e, length - e, length }, new[] { entry, g, g, exit });
+            if (!startCurve) entry = g;
+            if (!endCurve) exit = g;
+            if (end <= 0 || easeIn >= length)
+                return new VerticalCurve(z0, new[] { 0d, length }, new[] { entry, exit });
+            if (!startCurve || !endCurve || end - easeIn < 1e-8)
+                return new VerticalCurve(z0, new[] { 0d, startCurve ? easeIn : end, length }, new[] { entry, g, exit });
+            return new VerticalCurve(z0, new[] { 0d, easeIn, end, length }, new[] { entry, g, g, exit });
         }
 
         public static double RiseForGrade(double grade, double length, double entry, double exit, double easing)
         {
             double e = Max(0, Min(length * .5, easing));
-            return ((length - e) * grade + .5 * e * (entry + exit)) * .01;
+            return RiseForGrade(grade, length, entry, exit, e, e);
         }
+
+        internal static double RiseForGrade(double grade, double length, double entry, double exit,
+            double easeIn, double easeOut) =>
+            ((length - .5 * (easeIn + easeOut)) * grade + .5 * (easeIn * entry + easeOut * exit)) * .01;
 
         // A terrain trace has many short sample intervals. Only subdivide
         // the actual road where the cubic height error calls for it.

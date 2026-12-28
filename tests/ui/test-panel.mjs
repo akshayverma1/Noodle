@@ -14,10 +14,11 @@ const slots = new Map(), links = [];
 let context, state = {}, flush = [];
 // Deliberately different catalog limits catch a panel that second-guesses
 // the game. Keep ordinary settings populated even in sparse tool fixtures.
-const settings = { reach: 0, angle: 6, transition: 26, spiral: 39, maxRoad: 6, maxRail: 1.5 };
+const settings = { reach: 0, angle: 6, transition: 26, spiral: 39, maxRoad: 6, maxRail: 1.5,
+    easeIn: 20, easeOut: 20, levelStart: 175, returnLength: 0 };
 const roadData = {
     maxLanes: 4, maxAngle: 85.75, angleStep: .25, minTransition: 11, maxTransition: 41,
-    minSpiral: 12, maxSpiral: 104, maxGrade: 22, gradeStep: .2, roadDefault: 7.5, railDefault: 2,
+    minSpiral: 12, maxSpiral: 104, maxGrade: 22, gradeStep: .2, roadDefault: 7.5, railDefault: 2, defaultEase: 20,
     ramp: 1, names: ["Auto", "One-Lane Highway", "Two-Lane Highway", "Three-Lane Highway", "Four-Lane Highway",
         "Oak Avenue", "Custom interchange", "Bus stop street", "Asymmetric Street",
         "Double Train Track", "Two-Way Train Track", "One-Way Train Track", "Double Tram Track", "One-Way Subway Track",
@@ -1253,10 +1254,16 @@ assert.match(button(cls(render(), "noodle-picker")[0], "Auto").props["data-noodl
 assert.equal(networkOptions(render()).length, 1);
 click(cls(render(), "noodle-picker")[0], "Close");
 state.mode = 5;
+state.changeNodes = true;
 state.smoothing = 160;
 state.bend = 0;
 state.affectedNodes = 6;
 assert.doesNotMatch(text(render()), /Align lanes/);
+assert.match(text(render()), /Nodes Keep Change.*Heights Original Smooth/);
+assert.equal(button(render(), "Change").props["aria-pressed"], true);
+click(render(), "Keep");
+click(render(), "Original");
+expect("nodes-keep", "preserve");
 state.mixedWidths = true;
 assert.match(text(render()), /Align lanes Keep Left Center Right/);
 click(cls(render(), "noodle-network")[0], "Right");
@@ -1279,6 +1286,7 @@ state.pointCount = 0;
 assert.equal(button(cls(render(), "noodle-editor")[0], "Parallel"), undefined);
 click(cls(render(), "noodle-tools")[0], "Parallel");
 state.mode = 8;
+state.changeNodes = false;
 assert.doesNotMatch(text(render()), /Smoothing length/);
 assert.match(points(), /Pick node A/);
 assert.equal(button(render(), "Build"), undefined);
@@ -1294,6 +1302,13 @@ for (let mode = 0; mode < 9; mode++) {
 state.advanced = false;
 state.picked = true;
 assert.match(text(render()), /Parallel.*Edge gap/);
+assert.match(text(render()), /Nodes Keep Change/);
+assert.equal(button(render(), "Keep").props["aria-pressed"], true);
+click(render(), "Change");
+state.changeNodes = true;
+assert.equal(button(render(), "Change").props["aria-pressed"], true);
+click(render(), "Keep");
+state.changeNodes = false;
 state.right = true;
 assert.equal(button(render(), "Right").props["aria-pressed"], true);
 click(render(), "Left");
@@ -1305,7 +1320,7 @@ enter("Edge gap", "-2.5");
 enter("Edge gap", "3.75");
 click(render(), "Opposite");
 click(render(), "Draw");
-expect("parallel", "left", "set-gap:-2.5", "set-gap:3.75", "copyOpposite", "draw");
+expect("parallel", "nodes-slide", "nodes-keep", "left", "set-gap:-2.5", "set-gap:3.75", "copyOpposite", "draw");
 state.advanced = true;
 for (const [mode, label] of [[5, "Apply smoothing"], [7, "Apply slope"]]) {
     Object.assign(state, {mode, picked:false, canUndo:true, canRedo:true});
@@ -1515,6 +1530,7 @@ assert.equal(button(render(), "Extend"), undefined);
 state.advanced = false;
 assert.equal(button(render(), "Examples"), undefined);
 click(render(), "Help");
+assert.match(text(render()), /Shift-click to draw a straight section/);
 assert.ok(text(render()).includes("Ctrl + Shift + N"));
 assert.match(text(render()), /Undo last pick Right-click/);
 state.shortcut = "Alt + F8";
@@ -1528,19 +1544,64 @@ for (const title of ["One-lane ramp", "Balanced ramp", "Lane ends", "Lane begins
 expect("visit-ramp", "visit-balance", "visit-ends", "visit-begins", "visit-loop", "visit-under", "visit-curve", "visit-bridge",
     "visit-split", "visit-five", "visit-divide", "visit-move", "visit-draw", "visit-types", "visit-centre", "visit-entry", "visit-merge", "visit-angled", "visit-tangent", "visit-entry-mid", "visit-together", "visit-smooth", "visit-crest", "visit-dip", "visit-bend-exit", "visit-offset", "visit-group", "visit-slide");
 state = { active: true, mode: 7, picked: true, placing: false, grade: 2,
-    slopeMode: 0, ease: 50, easeLimit: 100, autoEase: true, affectedNodes: 0, canBuild: true,
+    slopeMode: 0, easeIn: 20, easeOut: 20, levelStart: 200, affectedNodes: 0, canBuild: true,
     elevation: [10,11,12,13,14], length: 200, rail: true, snap: true, elevationStep: 1.25 };
 assert.equal(button(render(), "Free end").props["aria-disabled"], false);
-assert.equal(button(render(), "Crest or dip").props["aria-disabled"], true);
+assert.equal(button(render(), "Crest or dip").props["aria-disabled"], false);
+assert.equal(button(render(), "Snap").props["aria-pressed"], true);
+assert.match(button(render(), "Snap").props["data-noodle-tip"], /crest or dip.*level run.*nearby nodes/);
+click(render(), "Snap");
+expect("snap");
+state.snap = false;
+assert.equal(button(render(), "Snap").props["aria-pressed"], false);
+assert.match(text(render()), /Nodes Keep Change/);
+assert.equal(button(render(), "Keep").props["aria-disabled"], false);
 assert.match(text(render()), /Track profile.*2%/);
 assert.equal(cls(render(), "noodle-grid").length, 1);
-click(render(), "Auto");
-enter("Ease length", "0");
-expect("easeAuto", "set-ease:0");
-Object.assign(state, {affectedNodes: 3, byHeight:true, rise: 8.75, peak:100, peakMin: 50, peakMax:150, deck:0, deckLimit:50});
+const easeField = label => cls(render(), "noodle-field").find(n => n.props["data-noodle-title"] === label);
+const easeSlider = label => cls(easeField(label), "noodle-track")[0];
+const easeMetres = label => text(cls(easeField(label), "noodle-secondary")[0]);
+const resetEase = label => cls(easeField(label), "noodle-label")[0].props.onDoubleClick();
+for (const label of ["Ease in", "Ease out"]) {
+    assert.equal(input(label).props.value, "20");
+    assert.equal(easeMetres(label), "40 m");
+    assert.equal(text(cls(easeField(label), "noodle-unit")[0]), "%");
+    assert.equal(cls(easeSlider(label), "noodle-thumb")[0].props.style.left, "20.000%");
+    assert.equal(easeSlider(label).props["aria-valuemax"], 80);
+    click(render(), "Increase " + label);
+    click(render(), "Decrease " + label);
+}
+expect("easeIn+", "easeIn-", "easeOut+", "easeOut-");
+liveEdit("Ease in", "12.5", "Escape", "set-easeIn:12.5", ["set-easeIn:20"]);
+liveEdit("Ease out", "32.75", "Escape", "set-easeOut:32.75", ["set-easeOut:20"]);
+enter("Ease in", "0");
+enter("Ease out", "74.5");
+expect("set-easeIn:0", "set-easeOut:74.5");
+Object.assign(state, { easeIn: 0, easeOut: 82.5 });
+enter("Ease in", "18");
+expect();
+drag("Ease in", 10, 100);
+expect("set-easeIn:10", "set-easeIn:17.5");
+resetEase("Ease in");
+resetEase("Ease out");
+expect("set-easeIn:17.5", "set-easeOut:20");
+state.easeOut = 100;
+assert.equal(easeSlider("Ease in").props["aria-disabled"], true);
+assert.equal(button(render(), "Increase Ease in").props["aria-disabled"], true);
+assert.equal(button(render(), "Decrease Ease in").props["aria-disabled"], true);
+drag("Ease out", 80, 0);
+expect("set-easeOut:80", "set-easeOut:0");
+Object.assign(state, { easeIn: 20, easeOut: 20 });
 click(render(), "Crest or dip");
-state.slopeMode = 1;
-Object.assign(state, { outboundGrade: 4.6, returnGrade: -14.32 });
+Object.assign(state, {slopeMode: 1, changeNodes: true, byHeight:true, rise: 8.75, peak:100, peakMin: .1, peakMax:199.9,
+    deck:0, deckLimit:99.9, levelStart: 100, returnLength: 100, outboundGrade: 4.6, returnGrade: -14.32});
+assert.equal(easeMetres("Ease in"), "20 m");
+assert.equal(button(render(), "Change").props["aria-pressed"], true);
+assert.match(easeField("Ease in").props["data-noodle-tip"], /away from A and back into B/);
+assert.match(easeField("Ease out").props["data-noodle-tip"], /crest or dip/);
+assert.equal(button(render(), "Keep").props["aria-disabled"], true);
+assert.match(button(render(), "Keep").props["data-noodle-tip"], /node between A and B/);
+click(render(), "Keep");
 assert.match(text(render()), /\+4\.6% → -14\.32%/);
 enter("Position", "50");
 assert.equal(cls(render(), "noodle-icon-level").length, 1);
@@ -1550,8 +1611,21 @@ click(render(), "Grade %");
 state.byHeight = false;
 enter("Approach grade", "-3.5");
 expect("slope-crest", "set-peak:50", "set-deck:50", "set-rise:-10", "byGrade", "set-grade:-3.5");
-click(render(), "Slide");
-Object.assign(state, {slideNodes: true, peakMin: .1, peakMax: 199.9, deckLimit: 90});
+Object.assign(state, {affectedNodes: 3, changeNodes: false, autoNodes: true, deck: 50, returnLength: 50, easeOut: 15});
+assert.equal(easeMetres("Ease in"), "20 / 10 m");
+assert.equal(easeMetres("Ease out"), "15 / 7.5 m");
+assert.match(easeField("Ease out").props["data-noodle-tip"], /A side first, then the B side/);
+assert.equal(button(render(), "Keep").props["aria-disabled"], false);
+assert.equal(button(render(), "Keep").props["aria-pressed"], true);
+liveEdit("Position", "72.5", "Escape", "set-peak:72.5", ["set-peak:100", "set-deck:50", "nodes-auto"]);
+state.autoNodes = false;
+liveEdit("Position", "177.5", "Escape", "set-peak:177.5", ["set-peak:100", "set-deck:50", "nodes-keep"]);
+liveEdit("Level run", "46.7", "Escape", "set-deck:46.7", ["set-deck:50", "nodes-keep"]);
+drag("Position", 50, 15);
+drag("Level run", 50, 75);
+expect("set-peak:30.1", "set-deck:74.9");
+click(render(), "Change");
+state.changeNodes = true;
 enter("Position", "79.75");
 enter("Level run", "32.15");
 click(render(), "Return");
@@ -1563,6 +1637,9 @@ click(render(), "Keep");
 expect("nodes-slide", "set-peak:79.75", "set-deck:32.15", "limit-on", "set-limit:8.75", "nodes-keep");
 click(render(), "Free end");
 Object.assign(state, {slopeMode:2, fromEnd:true, byHeight:true, rise:0, outboundGrade:-2.5});
+assert.equal(easeMetres("Ease in"), "10.5 m");
+assert.match(easeField("Ease in").props["data-noodle-tip"], /away from B/);
+assert.match(easeField("Ease out").props["data-noodle-tip"], /into A/);
 assert.match(text(render()), /Track profile.*-2\.5%/);
 assert.equal(button(render(), "Increase Rise from B").props["data-noodle-title"], "Rise from B");
 assert.match(button(render(), "Increase Rise from B").props["data-noodle-tip"], /Raise A/);

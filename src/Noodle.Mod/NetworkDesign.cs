@@ -17,6 +17,8 @@ namespace Noodle.Mod
         internal bool Active => Mode != WorkMode.Connect;
         internal HighwayPick Pick { get; private set; }
         internal bool EditingRun => Mode == WorkMode.Smooth || Mode == WorkMode.Slope || CopyBeside;
+        internal bool SnapSlope;
+        internal bool ChangeNodes => Mode == WorkMode.Slope ? SlideNodes : nodeChoice ?? Mode == WorkMode.Smooth;
         internal bool Pair => EditingRun || Mode == WorkMode.Merge;
         internal bool AwaitingEnd => Pair && Pick != null && EndPick == null;
         internal bool Placing => Mode == WorkMode.Move && Pick != null && !Placed;
@@ -106,9 +108,9 @@ namespace Noodle.Mod
         {
             WorkMode.Move => !Spread || Whole || Stiffness != DefaultStiffness || Adjusting ||
                 Along != 0 || Across != 0 || Height != 0 || CanMark && Sharp != Corners.Contains(Pick.Node),
-            WorkMode.Smooth => Smoothing != DefaultSmoothing || Bend != 0 || EvenGrade || Alignment != LaneAlignment.Keep,
-            WorkMode.Slope => SlopeMode != SlopeShape.Between || Ease.HasValue || SlideNodes || LimitHeight,
-            WorkMode.Parallel => Gap != DefaultGap || Right != DefaultRight || FlipCopy,
+            WorkMode.Smooth => !ChangeNodes || Smoothing != DefaultSmoothing || Bend != 0 || EvenGrade || Alignment != LaneAlignment.Keep,
+            WorkMode.Slope => SlopeValuesChanged,
+            WorkMode.Parallel => ChangeNodes || Gap != DefaultGap || Right != DefaultRight || FlipCopy,
             WorkMode.Split => ArmValuesChanged || Gap != DefaultGap || Right != DefaultRight ||
                 TangentRamp || RampAngle != 0 || RampChange.HasValue || SecondChoice == 0 && SplitLanes != DefaultSplitLanes,
             WorkMode.Divide => ArmValuesChanged || Gap != DefaultGap || OneWayDivide && SplitLanes != DefaultSplitLanes,
@@ -157,6 +159,7 @@ namespace Noodle.Mod
 
         internal void ResetValues(HighwayCatalog catalog)
         {
+            if (Mode == WorkMode.Slope) { ResetSlopeValues(); return; }
             if (Mode == WorkMode.Move && Placed) DiscardMove();
             Defaults(keepSelection: true);
             Sharp = CanMark && Corners.Contains(Pick.Node);
@@ -307,6 +310,11 @@ namespace Noodle.Mod
         internal void Edit(string command, HighwayCatalog catalog)
         {
             if (Mode == WorkMode.Slope && EditSlope(command)) return;
+            if ((Mode == WorkMode.Smooth || CopyBeside) && (command == "nodes-slide" || command == "nodes-keep"))
+            {
+                nodeChoice = command == "nodes-slide";
+                return;
+            }
             if (DesignValue.Read(command, out var field, out double number))
             {
                 switch (field)

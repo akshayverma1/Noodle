@@ -184,6 +184,7 @@ namespace Noodle.Mod
             if (replay != null) FrameHistoryEdit(plan);
             pendingMove = plan.Moves;
             confirming = replay ?? (plan.Start != null ? (EditRecord)new ConnectRecord(EntityManager, plan, geometry) :
+                plan.RunCuts != null ? new RunCutRecord(EntityManager, plan, geometry) :
                 pendingMove == null ? (EditRecord)new RunRecord(EntityManager, plan) : new MoveRecord(plan));
             confirmDirection = replay == null ? 0 : replayForward ? 1 : -1;
         }
@@ -209,16 +210,24 @@ namespace Noodle.Mod
                 }
             }
 
-            if (pending is ConnectRecord connection)
+            if (pending is TopologyRecord change)
             {
                 retuneLast = false;
-                if (!connection.Capture(EntityManager, confirmDirection >= 0, Rebind))
+                if (!change.Capture(EntityManager, confirmDirection >= 0, Rebind))
                 {
-                    MoveNote = "The built connection changed. Noodle couldn’t record it for undo.";
+                    MoveNote = change is RunCutRecord ?
+                        "The built route changed. Noodle couldn’t record it for undo." :
+                        "The built connection changed. Noodle couldn’t record it for undo.";
                     Mod.Log.Warn(MoveNote);
                     return;
                 }
                 Advance();
+                if (change is RunCutRecord changedRun && confirmDirection != 0 && Design.Mode == change.Mode)
+                {
+                    changedRun.Select(EntityManager, Design, confirmDirection > 0, Highways);
+                    ApplyPreferences();
+                    BuildStatus = "";
+                }
                 MoveNote = "";
                 return;
             }

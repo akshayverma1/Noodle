@@ -147,6 +147,7 @@ namespace Noodle.Mod
                 if (frame == 500) return;
                 if (Has("Logo")) { RunLogoPictures(); return; }
                 if (Has("Gallery")) { RunGallery(); return; }
+                if (Has("Junctions")) { RunJunctions(); return; }
                 if (frame == 64 && globalAnarchy != null)
                 {
                     if (!tool.Anarchy.Available || globalAnarchy.Initial != globalAnarchy.Enabled ||

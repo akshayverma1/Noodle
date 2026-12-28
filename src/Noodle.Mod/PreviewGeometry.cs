@@ -77,7 +77,7 @@ namespace Noodle.Mod
                 // Cities fits vertical handles to the adjoining network. A
                 // drawing, normal connection and its history still describe
                 // the same road after that fit. Keep loop crossings distinct.
-                bool nativeHeight = plan.Drawing != null || plan.Restore != null ||
+                bool nativeHeight = plan.Drawing != null || plan.Restore != null && plan.RunCuts == null ||
                     plan.Start != null && plan.Reference?.Crossing == null;
                 bool same = nativeHeight ? JoinPoint.SameHorizontal(curve, reference) : JoinPoint.Same(curve, reference);
                 if (!same && !MatchesFork(plan, i, curve))

@@ -345,6 +345,34 @@ namespace Noodle.AdapterTests
                 HighwayCatalog.IsRegularStreet("Medium Road Asymmetric - 1+3 lanes") &&
                 HighwayCatalog.IsRegularStreet("Large Road Divided") && gate.Facing(2, 1) == gate,
                 "Special roads remain available for explicit choices only");
+
+            // A locked-down catalogue can lack the normal highway defaults.
+            // Port gates have the same width and lane count as a small street.
+            var roads = new HighwayCatalog();
+            var entries = (List<HighwayCatalog.Entry>)roads.Entries;
+            void Add(HighwayCatalog.Entry entry)
+            {
+                entry.Index = entries.Count + 1;
+                entry.Prefab = new Entity { Index = entry.Index };
+                entries.Add(entry);
+            }
+            var twoLaneGate = Model("HarborGateRoad01", 1, 1, 16);
+            Add(twoLaneGate);
+            Add(Model("HarborRoad02", 1, 1, 24));
+            Add(Model("HarborQuay01", 1, 1, 24));
+            Add(Model("HarborGateRoadOneway02", 2, 0, 16));
+            Check(roads.DrawType(default, default) == null &&
+                HighwayCatalog.AutomaticVariant(entries, regular, 1, 1) == null &&
+                HighwayCatalog.AutomaticVariant(entries, regular, 2, 0) == null,
+                "Auto never defaults to a port road when ordinary matches are missing");
+            Add(main);
+            Add(regular);
+            Check(roads.DrawType(default, default) == main && roads.DrawType(default, main.Prefab) == main &&
+                roads.Variant(regular.Prefab, 1, 1) == main, "Auto skips an equally sized port gate listed first");
+            Check(roads.DrawType(twoLaneGate.Prefab, main.Prefab) == twoLaneGate &&
+                roads.DrawType(default, twoLaneGate.Prefab) == twoLaneGate &&
+                roads.Variant(main.Prefab, 1, 1, twoLaneGate.Index) == twoLaneGate &&
+                roads.Variant(twoLaneGate.Prefab, 1, 1) == twoLaneGate, "Manual and original port roads remain usable");
         }
 
         private static void CheckArrows()

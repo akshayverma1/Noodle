@@ -85,7 +85,8 @@ namespace Noodle.Mod
         // A side link may represent an actual road or a building's driveway.
         // Leave stale buffers to the simulation and check only live public
         // branches when the supporting edge moves or is replaced.
-        internal static bool KeepsBranches(EntityManager em, Entity source, Entity a, Entity b)
+        internal static bool KeepsBranches(EntityManager em, Entity source, Entity a, Entity b,
+            System.ArraySegment<Entity> middle = default)
         {
             if (!em.HasBuffer<ConnectedNode>(source)) return true;
             bool Carries(Entity node)
@@ -113,7 +114,13 @@ namespace Noodle.Mod
                 return false;
             }
             foreach (var link in em.GetBuffer<ConnectedNode>(source, true))
-                if (Carries(link.m_Node) && !Attached(a, link.m_Node) && !Attached(b, link.m_Node)) return false;
+            {
+                var node = link.m_Node;
+                if (!Carries(node) || Attached(a, node) || Attached(b, node)) continue;
+                int i = 0;
+                while (i < middle.Count && !Attached(middle.Array[middle.Offset + i], node)) ++i;
+                if (i == middle.Count) return false;
+            }
             return true;
         }
 

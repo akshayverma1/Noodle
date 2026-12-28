@@ -214,8 +214,66 @@ namespace Noodle.Core
             return true;
         }
 
+        // Straight chords separate independent runs of curves. Start a ring
+        // just after a straight so a curved run can cross the drawing seam.
+        private static bool TryMixedAngles(IReadOnlyList<LanePose> knots, IReadOnlyList<bool> straight,
+            bool eased, bool lockStart, bool lockEnd, bool closed, out double[] theta, out Span[] spans)
+        {
+            int n = knots.Count - 1;
+            theta = new double[n];
+            spans = new Span[n];
+            int first = -1;
+            for (int i = 0; i < n; ++i)
+            {
+                if (!straight[i]) continue;
+                if (first < 0) first = i;
+                var a = knots[i];
+                var b = knots[i + 1];
+                double length = a.DistanceTo(b);
+                if (!(length > 1e-7 && length < ConnectSolver.MaxSamples && LanePose.Finite(a.Z) && LanePose.Finite(b.Z)))
+                    return false;
+                theta[i] = Atan2(b.Y - a.Y, b.X - a.X);
+                spans[i].Length = length;
+            }
+            if (first < 0) return TryAngles(knots, eased, lockStart, lockEnd, out theta, out spans, closed);
+
+            LanePose Along(LanePose p, double angle) => new LanePose(p.X, p.Y, p.Z, Cos(angle), Sin(angle));
+            int origin = closed ? first + 1 : 0;
+            for (int offset = 0; offset < n;)
+            {
+                int start = (origin + offset) % n;
+                if (straight[start]) { ++offset; continue; }
+                var run = new List<LanePose> { knots[start] };
+                while (offset < n && !straight[(origin + offset) % n])
+                {
+                    run.Add(knots[(origin + offset) % n + 1]);
+                    ++offset;
+                }
+                bool left = closed || start > 0, right = closed || offset < n;
+                int end = run.Count - 1;
+                if (left) run[0] = Along(run[0], theta[(start + n - 1) % n]);
+                if (right) run[end] = Along(run[end], theta[(origin + offset) % n]);
+                // If a turn cannot meet both chords, let it form a corner
+                // against a straight. Never release a snapped curved end.
+                double[] angles;
+                Span[] arcs;
+                bool Solve(bool a, bool b) => TryAngles(run, eased, left ? a : lockStart, right ? b : lockEnd,
+                    out angles, out arcs);
+                if (!Solve(true, true) && !(left && Solve(false, true)) && !(right && Solve(true, false)) &&
+                    !(left && right && Solve(false, false))) return false;
+                for (int j = 0; j < end; ++j)
+                {
+                    int index = (start + j) % n;
+                    theta[index] = angles[j];
+                    spans[index] = arcs[j];
+                }
+            }
+            return true;
+        }
+
         public static bool TrySolve(IReadOnlyList<LanePose> knots, out ConnectPath result, bool eased = false,
-            double spacing = 1.2, double grade = 0, bool lockStart = false, bool lockEnd = false, bool closed = false)
+            double spacing = 1.2, double grade = 0, bool lockStart = false, bool lockEnd = false, bool closed = false,
+            IReadOnlyList<bool> straight = null)
         {
             result = null;
             if (closed)
@@ -225,8 +283,16 @@ namespace Noodle.Core
                 knots = ring;
             }
             if (!(spacing >= .05 && spacing <= 4) || !LanePose.Finite(grade) ||
-                !TryAngles(knots, eased, lockStart, lockEnd, out var theta, out var spans, closed)) return false;
+                knots == null || knots.Count < 2 || knots.Count > 512) return false;
             int count = knots.Count;
+            double[] theta;
+            Span[] spans;
+            if (straight == null)
+            {
+                if (!TryAngles(knots, eased, lockStart, lockEnd, out theta, out spans, closed)) return false;
+            }
+            else if (straight.Count != count - 1 ||
+                !TryMixedAngles(knots, straight, eased, lockStart, lockEnd, closed, out theta, out spans)) return false;
             var plan = new List<LanePose> { new LanePose(knots[0].X, knots[0].Y, 0, Cos(theta[0]), Sin(theta[0])) };
             var pieces = new List<Clothoid>();
             for (int i = 0; i < count - 1; ++i)
@@ -236,7 +302,9 @@ namespace Noodle.Core
                     Ceiling(arc.Length * Max(Abs(arc.First), Abs(arc.Last)) / .05)));
                 if (!(n <= ConnectSolver.MaxSamples - plan.Count)) return false;
                 int start = plan.Count - 1;
-                var piece = new Clothoid(arc.First, arc.Last, arc.Length, start, start + (int)n, eased);
+                bool join = straight != null && i > 0 && (straight[i - 1] || straight[i]);
+                var piece = new Clothoid(arc.First, arc.Last, arc.Length, start, start + (int)n, eased,
+                    departure: join ? theta[i] : (double?)null);
                 piece.AppendSamples(plan, theta[i]);
                 var end = plan[piece.Last];
                 plan[piece.Last] = new LanePose(knots[i + 1].X, knots[i + 1].Y, 0, end.Tx, end.Ty);

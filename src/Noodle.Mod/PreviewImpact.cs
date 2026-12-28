@@ -70,7 +70,23 @@ namespace Noodle.Mod
                     }
                 }
             }
-            if (plan.Design?.Mode == WorkMode.Smooth || plan.Move != null)
+            if (plan.RunCuts != null)
+            {
+                var sections = plan.Design.Chain.Sections;
+                foreach (var group in plan.RunCuts.Changes)
+                {
+                    int first = geometry.First(group.Start);
+                    int last = (group.End == plan.Courses.Length ? geometry.Count : geometry.First(group.End)) - 1;
+                    var middle = last > first + 1 ? new System.ArraySegment<Entity>(geometry.Roads, first + 1, last - first - 1) : default;
+                    for (int j = group.From; j < group.To; ++j)
+                    {
+                        var id = sections[j].Id;
+                        for (int k = first; k <= last; ++k) InspectEdit(em, id, geometry.Roads[k], false);
+                        if (!RoadAttachments.KeepsBranches(em, id, geometry.Roads[first], geometry.Roads[last], middle)) return false;
+                    }
+                }
+            }
+            if (plan.Design?.Mode == WorkMode.Smooth || plan.Move != null || plan.RunCuts != null)
             {
                 // Local connections along a section are regenerated from
                 // distance. Check these separately from endpoint junctions.

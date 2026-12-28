@@ -11,6 +11,7 @@
     <Compile Include="../../src/Noodle.Mod/StructureProfile.cs" Link="StructureProfile.cs" />
     <Compile Include="../../src/Noodle.Mod/RoadPlan.Courses.cs" Link="RoadPlan.Courses.cs" />
     <Compile Include="../../src/Noodle.Mod/RoadRun.Alignment.cs" Link="RoadRun.Alignment.cs" />
+    <Compile Include="../../src/Noodle.Mod/JunctionGrade.cs" Link="JunctionGrade.cs" />
     <Compile Include="../../src/Noodle.Mod/SectionSearch.cs" Link="SectionSearch.cs" />
     <Compile Include="../../src/Noodle.Mod/HighwayLanes.cs" Link="HighwayLanes.cs" />
     <Compile Include="../../src/Noodle.Mod/HighwayCatalog.cs" Link="HighwayCatalog.cs" />

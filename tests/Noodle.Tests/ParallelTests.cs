@@ -94,8 +94,66 @@ namespace Noodle.Tests
             Console.WriteLine("Parallel corners pass on both sides, both click orders, graded and curved approaches.");
         }
 
+        private static void CheckNodeChoice()
+        {
+            // The two lane groups meet at one logical node, but their road
+            // centres are offset. A translated long straight needs no split.
+            LanePose[] Line(double x, double y, double z) => new[] { new LanePose(x,y,z,1,0), new LanePose(x+35,y,z+1,1,0),
+                new LanePose(x+65,y,z+2,1,0), new LanePose(x+100,y,z+3,1,0) };
+            var drop = new[] { Line(0, 0, 0), Line(100, 4, 3) };
+            if (!ConnectPath.TrySurveyConnected(drop, out var path) ||
+                Abs(path.SurveySection(0).End - 100) > .001 || Abs(path.SurveySection(1).End - 200) > .001 ||
+                path.SurveySection(1).Start != path.SurveySection(0).End ||
+                path.At(path.SurveySection(0).End).Y != 0 || path.SurveySection(1).First.Y != 4)
+                throw new Exception("Parallel preview bridged the two staggered road centres");
+            foreach (double d in new[] { -30d, 30d })
+            {
+                if (ParallelFit.TryFit(drop, d, new[] { 12d, 8d }, out var copy, null, new[] { false, true }) !=
+                    ParallelFit.Problem.None || copy.Length != 2 || Abs(copy[0].Curve.At(.5).Y - d) > .001 ||
+                    Abs(copy[1].Curve.At(.5).Y - d - 4) > .001 || Abs(copy[1].Curve.A.Y - copy[0].Curve.D.Y - 4) > .001)
+                    throw new Exception("Parallel bent or split a staggered straight");
+            }
+
+            // Six short sections on one gently rising circle. Keep must line
+            // up with the originals. Change may combine across unpinned joins.
+            const double radius = 240, length = 12;
+            LanePose Station(double s) => new LanePose(radius * Sin(s / radius), radius * (1 - Cos(s / radius)),
+                s * .02, Cos(s / radius), Sin(s / radius), 1 / radius);
+            var survey = new LanePose[6][];
+            var widths = new double[survey.Length];
+            for (int i = 0; i < survey.Length; ++i)
+            {
+                survey[i] = Points(new NativeSegment(Station(i * length), Station((i + 1) * length), length, 2, 2));
+                widths[i] = 4;
+            }
+            foreach (double offset in new[] { -12, 8, 8.01, 12 })
+            {
+                if (ParallelFit.TryFit(survey, offset, widths, out var keep) != ParallelFit.Problem.None ||
+                    keep.Length != survey.Length ||
+                    ParallelFit.TryFit(survey, offset, widths, out var changed, i => i != 3) != ParallelFit.Problem.None ||
+                    changed.Length != 2 || changed[0].Source != 0 || changed[0].LastSource != 2 ||
+                    changed[1].Source != 3 || changed[1].LastSource != 5)
+                    throw new Exception("Parallel lost a pinned node or retained unnecessary joins.");
+                foreach (var section in changed)
+                for (int j = 0; j <= 100; ++j)
+                {
+                    var q = section.Curve.At(j / 100d);
+                    double r = Sqrt(q.X * q.X + (radius - q.Y) * (radius - q.Y));
+                    double s = Atan2(q.X, radius - q.Y) * radius;
+                    if (Abs(radius - r - offset) > (offset <= 8.01 && offset > 0 ? .001 : NativeFit.PositionTolerance) ||
+                        Abs(q.Z - s * .02) > NativeFit.HeightTolerance)
+                        throw new Exception("Parallel changed the gap or height when combining copied sections.");
+                }
+            }
+            widths[3] = 6;
+            if (ParallelFit.TryFit(survey, 16, widths, out var mixed, _ => true) != ParallelFit.Problem.None ||
+                mixed.Length != 3 || mixed[1].Source != 3 || mixed[1].LastSource != 3)
+                throw new Exception("Parallel lost the wider section.");
+        }
+
         internal static void Run()
         {
+            CheckNodeChoice();
             double worst = 0, vertical = 0;
             int tested = 0, pieces = 0, samples = 0;
             foreach (int length in new[] { 28, 56, 80, 96, 128 })

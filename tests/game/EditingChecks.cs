@@ -2,7 +2,9 @@
 // prevent collecting results for unrelated tools in the same session.
 using System;
 using System.Collections.Generic;
+using Colossal.Mathematics;
 using Game.Net;
+using Noodle.Core;
 using Unity.Entities;
 using Unity.Mathematics;
 using UnityEngine.InputSystem;
@@ -233,6 +235,129 @@ namespace Noodle.Mod
             }
         }
 
+        private void QueueSlopeForkCheck()
+        {
+            var em = EntityManager;
+            var west = origin + new float3(120, 0, -55);
+            var split = west + new float3(40, 0, 0);
+            var tee = split + new float3(80, 0, 0);
+            var east = tee + new float3(60, 0, 0);
+            math.sincos(math.radians(12f), out float sin, out float cos);
+            var direction = new float3(cos, 0, -sin);
+            var near = split + 40 * direction;
+            var far = near + 55 * direction;
+            var ordinary = tee + 96 * new float3(.5f, 0, math.sin(math.radians(60f)));
+            Game.Tools.NetCourse Line(float3 a, float3 b)
+            {
+                var course = RoadPlan.Course(NetUtils.StraightCurve(a, b), Entity.Null, Entity.Null, 0, 1);
+                RoadPlan.PreserveJunctions(ref course);
+                return course;
+            }
+            var seed = new[] { Line(west, split), Line(split, tee), Line(tee, east),
+                Line(split, near), Line(near, far), Line(tee, ordinary) };
+            var edges = new Entity[seed.Length];
+            RunRecord edit = null;
+            void Need(bool ok, string why)
+            {
+                if (!ok) throw new Exception(why + ". " + tool.BuildStatus);
+            }
+            void Select(float3 point, Entity node)
+            {
+                Need(HighwayPick.TryPick(em, node, point, WorkMode.Slope, left, out var pick, out var why), why);
+                tool.PickNetwork(pick);
+            }
+            void Check(RoadPlan plan)
+            {
+                Need(tool.CanBuild && tool.Design.Chain?.Count == 3 && plan?.Courses.Length == seed.Length &&
+                    plan.Originals != null, "Missing or unbuildable fork sections");
+                float3 Raised(float3 p) => p + new float3(0, .1f * (p.x - west.x), 0);
+                for (int i = 0; i < edges.Length; i++)
+                {
+                    int index = Array.IndexOf(plan.Originals, edges[i]);
+                    Need(index >= 0, "Lost section " + i);
+                    if (i >= 3)
+                    {
+                        var run = plan.Design.Chain;
+                        var arm = run.Branches[index - run.Count];
+                        Need(arm.Id == edges[i] && run.IsDirectBranch(arm) == (i != 4),
+                            "Slope should trace only the two arms touching the selected road");
+                    }
+                    var original = em.GetComponentData<Curve>(edges[i]).m_Bezier;
+                    var course = plan.Courses[index];
+                    var c = course.m_Curve;
+                    Need(JoinPoint.SameHorizontal(c, original), "Slope moved section " + i + " sideways");
+                    if (i <= 3)
+                    {
+                        // The through road and first 40 m of the 12-degree arm
+                        // must share the same plane across the whole overlap.
+                        Need(math.distance(c.a, Raised(original.a)) < .02f && math.distance(c.b, Raised(original.b)) < .02f &&
+                            math.distance(c.c, Raised(original.c)) < .02f && math.distance(c.d, Raised(original.d)) < .02f,
+                            "Section " + i + " left the 10% through grade");
+                        if (i == 3)
+                        {
+                            float grade = 100 * (c.b.y - c.a.y) / math.distance(c.a.xz, c.b.xz);
+                            Need(math.abs(grade - 10 * cos) < .02f &&
+                                math.distance(course.m_EndPosition.m_Position, Raised(near)) < .02f,
+                                $"Wrong acute branch grade {grade:F3}% or first node height");
+                        }
+                        continue;
+                    }
+                    var start = Raised(original.a);
+                    var end = em.GetComponentData<Node>(em.GetComponentData<Edge>(edges[i]).m_End).m_Position;
+                    Need(math.distance(c.a, start) < .02f && math.distance(course.m_StartPosition.m_Position, start) < .02f &&
+                        math.distance(course.m_EndPosition.m_Position, end) < .02f &&
+                        math.distance(c.c, original.c) < .02f && math.distance(c.d, original.d) < .02f,
+                        "Detached branch or moved its far end at " + i);
+                    if (i == 4) Need(math.abs(100 * (c.b.y - c.a.y) / math.distance(c.a.xz, c.b.xz) - 10 * cos) < .02f,
+                        "The unhighlighted section should still continue the acute branch grade");
+                    if (i == 5) Need(math.distance(c.b - c.a, original.b - original.a) < .02f,
+                        "The 60-degree branch should only move with the junction");
+                }
+            }
+            editorChecks.Enqueue(("Slope matches an acute fork, preserves a normal branch and replays both", 121, step =>
+            {
+                if (step == 0)
+                {
+                    SetTestAnarchy(true);
+                    tool.Command("connect");
+                    tool.Command("reset");
+                    var road = tool.Highways.Stock(2).Prefab;
+                    var side = tool.Highways.Stock(1).Prefab;
+                    tool.TestPlan = new RoadPlan(road, seed, types: new[] { road, road, road, side, side, side });
+                }
+                if (step == 15) Apply("Seed flat highway with 12 and 60 degree branches");
+                if (step == 30)
+                {
+                    for (int i = 0; i < seed.Length; ++i) edges[i] = GradeEdge(seed[i].m_Curve.d, false);
+                    tool.Command("slope");
+                    tool.Command("reset");
+                    tool.Command("defaults");
+                    Select(west, em.GetComponentData<Edge>(edges[0]).m_Start);
+                    Select(east, em.GetComponentData<Edge>(edges[2]).m_End);
+                }
+                if (step == 38)
+                {
+                    tool.Command("slope-end");
+                    tool.Command("set-easeIn:0");
+                    tool.Command("set-easeOut:0");
+                    tool.Command("set-grade:10");
+                    tool.Command("nodes-keep");
+                }
+                if (step == 53 || step == 68)
+                {
+                    Need(tool.Design.SlideNodes == (step == 68), "Wrong node choice");
+                    Check(tool.Pending);
+                    if (step == 53) { tool.Command("nodes-slide"); return; }
+                    edit = new RunRecord(em, tool.Pending);
+                    Apply("Grade through the acute fork");
+                }
+                if (step != 85 && step != 103 && step != 121) return;
+                Need(edit.Read(em, step != 103) != null, "Fork curves or node positions differ from recorded edit");
+                if (step == 85) tool.Command("undoMove");
+                if (step == 103) tool.Command("redoMove");
+            }));
+        }
+
         private void StartEditorChecks()
         {
             void Need(bool ok, string what)
@@ -255,6 +380,35 @@ namespace Noodle.Mod
                 tool.Command("road-" + tool.Highways.Stock(1).Index);
             }
             var d = tool.Design;
+            void Tap(Key key)
+            {
+                inputWait = 0;
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(key));
+                InputSystem.QueueStateEvent(testPointer, new MouseState().WithButton(MouseButton.Left));
+                InputSystem.QueueStateEvent(testPointer, new MouseState());
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState());
+            }
+            editorChecks.Enqueue(("Draw captures a quick Shift-click exactly once", 6, step =>
+            {
+                if (step == 0)
+                {
+                    tool.Command("draw");
+                    testKeys = TestDevice<Keyboard>();
+                    testPointer = TestDevice<Mouse>();
+                }
+                if (step == 2) Tap(Key.LeftShift);
+                if (step == 3)
+                {
+                    if (!tool.ReceivedShiftClick && ++inputWait < 10) { --editorTick; return; }
+                    Need(tool.Drawing && tool.ReceivedShiftClick, "Draw lost the Shift-click");
+                }
+                if (step == 6)
+                {
+                    InputSystem.RemoveDevice(testKeys);
+                    InputSystem.RemoveDevice(testPointer);
+                    Need(!tool.ReceivedShiftClick, "Draw repeated the Shift-click");
+                }
+            }));
             editorChecks.Enqueue(("Alt-click to toggle a corner", 36, step =>
             {
                 if (step == 0)
@@ -264,14 +418,7 @@ namespace Noodle.Mod
                     testKeys = TestDevice<Keyboard>();
                     testPointer = TestDevice<Mouse>();
                 }
-                if (step == 3 || step == 21)
-                {
-                    inputWait = 0;
-                    InputSystem.QueueStateEvent(testKeys, new KeyboardState(step == 3 ? Key.LeftAlt : Key.RightAlt));
-                    InputSystem.QueueStateEvent(testPointer, new MouseState().WithButton(MouseButton.Left));
-                    InputSystem.QueueStateEvent(testPointer, new MouseState());
-                    InputSystem.QueueStateEvent(testKeys, new KeyboardState());
-                }
+                if (step == 3 || step == 21) Tap(step == 3 ? Key.LeftAlt : Key.RightAlt);
                 if (step == 4 || step == 22)
                 {
                     if (!tool.ReceivedAltClick && ++inputWait < 10) { --editorTick; return; }
@@ -560,6 +707,244 @@ namespace Noodle.Mod
                 if (step == 30) Need(d.AwaitingEnd && d.Chain == null, "Old route survived Back");
             }));
 
+            editorChecks.Enqueue(("Free crest and level handles snap back, Reset keeps the crest", 30, step =>
+            {
+                if (step == 0)
+                {
+                    tool.Command("slope");
+                    tool.Command("reset");
+                    tool.PickNetwork(NodeAt(Row(1, 1), WorkMode.Slope));
+                    tool.PickNetwork(NodeAt(Row(4, 1), WorkMode.Slope));
+                }
+                if (step == 5)
+                {
+                    Need(!d.SlideNodes, "Flat selection should keep its nodes");
+                    tool.Command("slope-crest");
+                    tool.Command("set-rise:1");
+                    tool.Command("nodes-keep");
+                    tool.Command("set-peak:51.375");
+                }
+                if (step == 9)
+                {
+                    Need(d.SlideNodes && Math.Abs(d.Slope.LevelStart - 51.375) < .001, "Crest snapped during drag");
+                    tool.Command("nodes-keep");
+                }
+                if (step == 13)
+                {
+                    Need(!d.SlideNodes && Math.Abs(d.Slope.LevelStart - 68) < .01, "Crest missed nearest node");
+                    tool.Command("set-deck:61.75");
+                }
+                if (step == 17)
+                {
+                    Need(d.SlideNodes && Math.Abs(d.Slope.LevelEnd - 129.75) < .01, "Level run snapped during drag");
+                    tool.Command("nodes-keep");
+                }
+                if (step == 24)
+                {
+                    Need(!d.SlideNodes && Math.Abs(d.Slope.LevelStart - 68) < .01 &&
+                        Math.Abs(d.Slope.LevelEnd - 136) < .01 && tool.Pending?.RunCuts == null,
+                        "Keep failed to restore both level boundaries");
+                    var a = d.Pick;
+                    var b = d.EndPick;
+                    tool.Command("set-easeIn:30");
+                    tool.Command("set-easeOut:90");
+                    Need(d.EaseIn == 30 && d.EaseOut == 70, "Easing exceeded the available length");
+                    tool.Command("resetValues");
+                    Need(!tool.CanReset && d.Pick == a && d.EndPick == b && !d.HasNodeChoice,
+                        "Reset lost the crest picks or left a manual node choice");
+                }
+                if (step == 30)
+                    Need(d.Slope?.Shape == SlopeShape.Crest && d.ByHeight && d.SlideNodes &&
+                        Math.Abs(d.Slope.LevelStart - 102) < .01 && d.LevelMetres == 0 &&
+                        d.Rise == ConnectSession.DefaultClearance && !tool.CanReset,
+                        "Reset did not restore the default crest");
+            }));
+
+            editorChecks.Enqueue(("Slope snaps both handles without making Change permanent", 33, step =>
+            {
+                if (step == 0)
+                {
+                    tool.Command("slope");
+                    tool.Command("reset");
+                    tool.PickNetwork(NodeAt(Row(1, 1), WorkMode.Slope));
+                    tool.PickNetwork(NodeAt(Row(4, 1), WorkMode.Slope));
+                }
+                if (step == 5)
+                {
+                    Need(!d.SnapSlope, "Slope snapping should start off");
+                    tool.Command("snap");
+                    tool.Command("slope-crest");
+                    tool.Command("nodes-keep");
+                    tool.Command("set-peak:88");
+                }
+                if (step == 9)
+                {
+                    Need(d.SnapSlope && d.SlideNodes && !d.HasNodeChoice &&
+                        Math.Abs(d.Slope.LevelStart - 88) < .01, "Distant node captured the crest");
+                    tool.Command("set-peak:64");
+                }
+                if (step == 13)
+                {
+                    Need(!d.SlideNodes && !d.HasNodeChoice && Math.Abs(d.Slope.LevelStart - 68) < .01,
+                        "Crest failed to reuse a nearby node");
+                    tool.Command("set-deck:52");
+                }
+                if (step == 17)
+                {
+                    Need(d.SlideNodes && !d.HasNodeChoice && Math.Abs(d.Slope.LevelEnd - 120) < .01,
+                        "Level run could not leave the node");
+                    tool.Command("set-deck:63");
+                }
+                if (step == 21)
+                {
+                    Need(!d.SlideNodes && !d.HasNodeChoice && Math.Abs(d.Slope.LevelEnd - 136) < .01,
+                        "Level run failed to reuse a nearby node");
+                    tool.Command("set-peak:86");
+                    tool.Command("set-peak:62");
+                }
+                if (step == 25)
+                {
+                    Need(!d.SlideNodes && Math.Abs(d.Slope.LevelStart - 68) < .01 &&
+                        Math.Abs(d.Slope.LevelEnd - 136) < .01, "Moving the crest lost the snapped level run");
+                    tool.Command("peak+");
+                }
+                if (step == 29)
+                {
+                    Need(d.SlideNodes && Math.Abs(d.Slope.LevelStart - 69) < .01, "One-metre nudge got stuck");
+                    tool.Command("nodes-slide");
+                    tool.Command("set-peak:65");
+                }
+                if (step == 33)
+                {
+                    Need(d.SlideNodes && d.HasNodeChoice && Math.Abs(d.Slope.LevelStart - 68) < .01 &&
+                        Math.Abs(d.Slope.LevelEnd - 136) < .01, "Snapping overrode a deliberate Change");
+                    tool.Command("snap");
+                }
+            }));
+
+            editorChecks.Enqueue(("Single-section reversed crest, inserted deck and shared undo/redo", 112, step =>
+            {
+                var a = Row(3, 1);
+                var b = Row(2, 1);
+                if (step == 0)
+                {
+                    Anarchy(true);
+                    tool.Command("slope");
+                    tool.Command("reset");
+                    tool.PickNetwork(NodeAt(a, WorkMode.Slope));
+                    tool.PickNetwork(NodeAt(b, WorkMode.Slope));
+                }
+                if (step == 5)
+                {
+                    Need(d.Chain?.Count == 1 && !d.SlideNodes, "Expected one level section");
+                    tool.Command("slope-end");
+                    tool.Command("set-rise:6");
+                }
+                if (step == 10)
+                {
+                    Need(d.SlideNodes && tool.Pending?.RunCuts?.Count == 3, "Missing automatic easing points");
+                    if (!d.SnapSlope) tool.Command("snap");
+                    tool.Command("slope-crest");
+                    tool.Command("set-rise:1");
+                    tool.Command("set-peak:22");
+                    tool.Command("set-deck:24");
+                }
+                if (step == 18)
+                {
+                    Need(d.SnapSlope && d.SlideNodes && !d.HasNodeChoice && tool.CanBuild && tool.Pending?.RunCuts?.Count == 3 &&
+                        Math.Abs(d.Slope.LevelEnd - 46) < .001, "Expected two new level boundaries");
+                    tool.Command("snap");
+                    Apply("Build single-section crest");
+                }
+                if (step == 40 || step == 84)
+                {
+                    var l = GradeEdge(b, true);
+                    var r = GradeEdge(a, false);
+                    var top = GradeEdge(b + new float3(22, 1, 0), true);
+                    var deck = EntityManager.GetComponentData<Curve>(top).m_Bezier;
+                    Need(l != r && math.distance(deck.d, a + new float3(-22, 1, 0)) < .02f &&
+                        tool.CanUndo && PathProbe.Check(World, l, r, out _), "Missing raised deck or traffic route");
+                    tool.Command("undoMove");
+                }
+                if (step == 62 || step == 108)
+                {
+                    Need(GradeEdge(b, true) == GradeEdge(a, false) && tool.CanRedo &&
+                        d.Mode == WorkMode.Slope && d.Chain?.Count == 1, "Undo did not restore the single section");
+                    if (step == 62) tool.Command("redoMove");
+                }
+            }));
+
+            editorChecks.Enqueue(("Parallel, Slope and Smooth keep or reduce a split road, with undo and redo", 165, step =>
+            {
+                var a = Row(2, 1);
+                var b = Row(3, 1);
+                var middle = math.lerp(a, b, .5f);
+                void Select(string name, WorkMode mode)
+                {
+                    tool.Command(name);
+                    tool.Command("reset");
+                    tool.PickNetwork(NodeAt(b, mode));
+                    tool.PickNetwork(NodeAt(a, mode));
+                }
+                if (step == 0)
+                {
+                    Anarchy(true);
+                    tool.Command("move");
+                    tool.Command("node-add");
+                    Need(HighwayPick.TryPick(EntityManager, GradeEdge(a, true), middle, WorkMode.Move,
+                        left, out var pick, out _) && pick.Interior, "Missing split point");
+                    tool.PlaceNode(pick, NodeAction.Add, pick.Position);
+                    tool.ReleaseMove(true, true);
+                }
+                if (step == 20)
+                {
+                    Need(GradeEdge(a, true) != GradeEdge(b, false), "Split did not persist");
+                    Select("parallel", WorkMode.Parallel);
+                }
+                if (step == 25)
+                {
+                    Need(!d.ChangeNodes && tool.Pending?.Courses.Length == 2, "Parallel did not match the original");
+                    tool.Command("nodes-slide");
+                }
+                if (step == 30)
+                {
+                    Need(d.ChangeNodes && tool.Pending?.Courses.Length == 1, "Parallel did not simplify the copy");
+                    Select("slope", WorkMode.Slope);
+                }
+                if (step == 35)
+                {
+                    Need(!d.ChangeNodes && tool.Pending?.Courses.Length == 2, "Slope did not keep the existing nodes");
+                    tool.Command("nodes-slide");
+                }
+                if (step == 40 || step == 88)
+                {
+                    Need(d.ChangeNodes && tool.Pending?.RunCuts?.Count == 1 && tool.CanBuild, "Missing combined span");
+                    Apply("Combine the split road");
+                }
+                if (step == 60 || step == 108 || step == 148)
+                {
+                    Need(GradeEdge(a, true) == GradeEdge(b, false) && tool.CanUndo, "Combined road or undo missing");
+                    if (step != 148) tool.Command("undoMove");
+                }
+                if (step == 70 || step == 128)
+                {
+                    Need(GradeEdge(a, true) != GradeEdge(b, false) && tool.CanRedo, "Undo did not restore the node");
+                    if (step == 70) Select("smooth", WorkMode.Smooth);
+                    else tool.Command("redoMove");
+                }
+                if (step == 74)
+                {
+                    Need(d.ChangeNodes && tool.Pending?.RunCuts?.Count == 1, "Smooth should simplify by default");
+                    tool.Command("nodes-keep");
+                }
+                if (step == 77)
+                {
+                    Need(!d.ChangeNodes && tool.Pending?.Courses.Length == 2, "Smooth did not keep both sections");
+                    tool.Command("nodes-slide");
+                }
+                if (step == 165) tool.Command("back");
+            }));
+
             editorChecks.Enqueue(("Insert, slide, remove and restore a node on a 3% approach", 98, step =>
             {
                 var start = P(-550, -220) + new float3(0, 2.4f, 0);
@@ -597,7 +982,7 @@ namespace Noodle.Mod
                 }
             }));
 
-            editorChecks.Enqueue(("Slope moves either connected end and keeps the interior node choice", 38, step =>
+            editorChecks.Enqueue(("Slope moves either connected end and Reset keeps the held end", 44, step =>
             {
                 if (step == 0)
                 {
@@ -623,7 +1008,26 @@ namespace Noodle.Mod
                     Need(math.abs(held.y - origin.y) < .01f &&
                         math.abs(moved.y - held.y - (holdA ? 2.5f : -2.5f)) < .01f &&
                         math.distance(moved, holdA ? outside.a : outside.d) < .01f, "Connected end separated");
-                    if (!holdA) return;
+                    if (!holdA)
+                    {
+                        var a = d.Pick;
+                        var b = d.EndPick;
+                        tool.Command("set-grade:3");
+                        tool.Command("limit-on");
+                        tool.Command("set-limit:2");
+                        tool.Command("easeIn+");
+                        tool.Command("easeOut-");
+                        Need(d.EaseIn == SlopeProfile.DefaultEase + 5 && d.EaseOut == SlopeProfile.DefaultEase - 5,
+                            "Wrong easing steps");
+                        tool.Command("flipSlope");
+                        Need(!d.FromEnd && d.Pick == b && d.EndPick == a && d.EaseIn == SlopeProfile.DefaultEase + 5,
+                            "Switch did not keep the held end and its easing together");
+                        tool.Command("flipSlope");
+                        tool.Command("resetValues");
+                        Need(!tool.CanReset && d.Pick == a && d.EndPick == b && !d.HasNodeChoice && !d.LimitHeight,
+                            "Reset lost the free-end picks or kept a manual setting");
+                        return;
+                    }
                     tool.Command("set-grade:3");
                     foreach (bool slide in new[] { false, true })
                     {
@@ -637,9 +1041,21 @@ namespace Noodle.Mod
                     tool.Command("hold-b");
                     tool.Command("set-rise:-2.5");
                 }
+                if (step == 44)
+                {
+                    // From B to A the outside grades are -2% and +3%.
+                    // Equal end heights require a slight fall between the parabolas.
+                    var profile = d.Slope;
+                    Need(profile?.Shape == SlopeShape.End && d.FromEnd && d.ByHeight && !tool.CanReset &&
+                        d.EaseIn == SlopeProfile.DefaultEase && d.EaseOut == SlopeProfile.DefaultEase &&
+                        Math.Abs(profile.Start - origin.y) < .01 && Math.Abs(profile.End - origin.y) < .01 &&
+                        Math.Abs(profile.GradeAt(0) + 3) < .01 && Math.Abs(profile.GradeAt(profile.Length) - 2) < .01 &&
+                        Math.Abs(d.Rise) < .01 && Math.Abs(d.Grade + .125) < .01,
+                        $"Reset held B {d.FromEnd}, mode {d.SlopeMode}, rise {d.Rise}, grade {d.Grade}, reset {tool.CanReset}");
+                }
             }));
 
-            editorChecks.Enqueue(("Slope matches sloping neighbours in both selection orders", 54, step =>
+            editorChecks.Enqueue(("Slope matches sloping neighbours with unequal easing and in both selection orders", 54, step =>
             {
                 var start = P(-470, -220);
                 var end = P(-260, -220);
@@ -651,6 +1067,11 @@ namespace Noodle.Mod
                     tool.PickNetwork(NodeAt(step == 0 ? start : end, WorkMode.Slope));
                     tool.PickNetwork(NodeAt(step == 0 ? end : start, WorkMode.Slope));
                 }
+                if (step == 6)
+                {
+                    tool.Command("set-easeIn:10");
+                    tool.Command("set-easeOut:35");
+                }
                 if (step == 14 || step == 33)
                 {
                     var profile = tool.Design.Slope;
@@ -658,7 +1079,19 @@ namespace Noodle.Mod
                         Math.Abs(profile.GradeAt(0) + (step == 14 ? 3 : 2)) < .01 &&
                         Math.Abs(profile.GradeAt(profile.Length) - (step == 14 ? 2 : 3)) < .01,
                         "Did not inherit the adjacent road grades");
-                    if (step == 33) Apply("Ease into sloped roads");
+                    if (step == 14)
+                    {
+                        Need(Math.Abs(profile.GradeAt(.05 * profile.Length) - (profile.Grade - 3) / 2) < .01 &&
+                            Math.Abs(profile.GradeAt(.825 * profile.Length) - (profile.Grade + 2) / 2) < .01,
+                            "Slope did not use both easing percentages");
+                        tool.Command("flipSlope");
+                        Need(d.EaseIn == 35 && d.EaseOut == 10, "Switch moved the easing away from its end");
+                        tool.Command("resetValues");
+                        Need(!tool.CanReset && d.SlopeMode == SlopeShape.Between &&
+                            d.EaseIn == SlopeProfile.DefaultEase && d.EaseOut == SlopeProfile.DefaultEase,
+                            "Reset failed to restore the fixed-end defaults");
+                    }
+                    else Apply("Ease into sloped roads");
                 }
                 if (step == 54)
                 {
@@ -799,6 +1232,74 @@ namespace Noodle.Mod
                 tool.Command("defaults");
                 tool.Command("set-drawRoad:" + PracticeStreet(1, 1).Index);
             }
+            editorChecks.Enqueue(("Draw two straights joined by a smooth rising curve", 36, step =>
+            {
+                var a = P(-658, -760);
+                var b = P(-608, -760);
+                var c = P(-528, -728);
+                var end = P(-478, -728);
+                const float rise = 2.5f;
+                if (step == 0)
+                {
+                    DrawStreet();
+                    Anarchy(false);
+                    tool.PlaceDrawPoint(new DrawPoint(a));
+                    tool.PlaceDrawPoint(new DrawPoint(b), line: true);
+                    tool.PlaceDrawPoint(new DrawPoint(c));
+                    tool.PlaceDrawPoint(new DrawPoint(end), line: true);
+                    tool.Command("set-rise:2.5");
+                }
+                if (step != 15 && step != 36) return;
+                bool preview = step == 15;
+                var plan = tool.Pending;
+                List<Entity> corridor = null;
+                if (preview)
+                    Need(tool.CanBuild && !tool.NeedsReview && plan?.Drawing?.Junctions.Count == 0 &&
+                        plan.Reference.CornerStations.Count == 0, "Mixed drawing lost its smooth joins");
+                else
+                {
+                    Need(tool.Draft.Count == 0, "Mixed drawing was not built");
+                    var first = GradeEdge(a, true);
+                    var last = GradeEdge(end + new float3(0, rise, 0), false);
+                    corridor = RouteProbe.Chain(EntityManager, first, last);
+                    Need(PathProbe.Check(World, first, last, out var route, both: true), route);
+                }
+
+                // Inspect the actual edges after Apply too. The native preview
+                // may subdivide a course, so locate the joins by position.
+                float Grade(float3 v) => 100 * v.y / math.length(v.xz);
+                int count = preview ? plan.Courses.Length : (corridor.Count + 1) / 2;
+                Bezier4x3 CurveAt(int i) => preview ? plan.Courses[i].m_Curve :
+                    EntityManager.GetComponentData<Curve>(corridor[2 * i]).m_Bezier;
+                bool entry = false, exit = false;
+                var previous = CurveAt(0);
+                Need(math.distance(previous.a, a) < .05f, "Mixed drawing missed its start");
+                for (int i = 0; i < count; ++i)
+                {
+                    var part = CurveAt(i);
+                    if (part.d.x <= b.x + .02f || part.a.x >= c.x - .02f)
+                    {
+                        float z = part.d.x <= b.x + .02f ? b.z : c.z;
+                        Need(math.cmax(math.abs(part.z.abcd - z)) < .02f, "Straight chord bowed on section " + i);
+                    }
+                    if (i > 0)
+                    {
+                        var incoming = previous.d - previous.c;
+                        var outgoing = part.b - part.a;
+                        Need(math.distance(previous.d, part.a) < .02f &&
+                            math.dot(math.normalize(incoming.xz), math.normalize(outgoing.xz)) > .99995f &&
+                            math.abs(Grade(incoming) - Grade(outgoing)) < .25f,
+                            "Direction or grade broke at mixed join " + i);
+                        entry |= math.distance(part.a.xz, b.xz) < .02f;
+                        exit |= math.distance(part.a.xz, c.xz) < .02f;
+                    }
+                    previous = part;
+                }
+                Need(entry && exit && math.distance(previous.d, end + new float3(0, rise, 0)) < .05f,
+                    "Mixed drawing missed a control point or the requested rise");
+                if (preview) tool.Command("buildDraw");
+            }));
+
             foreach (string shape in new[] { "four-way", "T-end", "T-start at node", "angled four-way" })
             {
                 bool oblique = shape == "angled four-way";
@@ -955,6 +1456,8 @@ namespace Noodle.Mod
                 }));
             }
             QueueSlopeChecks(Anarchy);
+            // Seed the deliberately overlapping fork in the Anarchy test city.
+            if (globalAnarchy != null) QueueSlopeForkCheck();
             var south = P(-375, -684);
             var north = P(-375, -396);
             HighwaySection lower = null;
@@ -1032,8 +1535,9 @@ namespace Noodle.Mod
                          HighwaySection.Degree(EntityManager, lower.Ends.m_End) == 1,
                         "The crossing created a connection to the lower road");
                     double gap = double.PositiveInfinity;
-                    foreach (var id in slope.Originals)
+                    foreach (var course in slope.Courses)
                     {
+                        var id = GradeEdge(course.m_Curve.a, true);
                         var ends = EntityManager.GetComponentData<Edge>(id);
                         Need(HighwaySection.Degree(EntityManager, ends.m_Start) == (id == a ? 1 : 2) &&
                             HighwaySection.Degree(EntityManager, ends.m_End) == (id == b ? 1 : 2),
@@ -1072,6 +1576,7 @@ namespace Noodle.Mod
                 {
                     tool.Command("slope-crest");
                     tool.Command("set-rise:8");
+                    tool.Command("nodes-keep");
                 }
                 if (step == 15)
                 {

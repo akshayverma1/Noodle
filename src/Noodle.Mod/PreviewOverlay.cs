@@ -143,6 +143,45 @@ namespace Noodle.Mod
             Arrow(buffer, pose, color == Hover ? Ink : Color.white, scale: .76f);
         }
 
+        // The game fits one plane to a 3D overlay curve. A vertical bend can
+        // roll that plane almost upright on an otherwise straight road.
+        // Follow the grade in short planar pieces, keeping the exact XZ curve.
+        private static void SelectionStrip(Buffer buffer, Bezier4x3 curve, float width, Color outline, Color fill,
+            bool first = true, bool last = true)
+        {
+            var chord = curve.d - curve.a;
+            float spanSq = math.lengthsq(chord.xz);
+            var grade = chord.xz * (chord.y / math.max(spanSq, .0001f));
+            float b = curve.a.y + math.dot(curve.b.xz - curve.a.xz, grade);
+            float c = curve.a.y + math.dot(curve.c.xz - curve.a.xz, grade);
+            if (spanSq > 1 && math.max(math.abs(curve.b.y - b), math.abs(curve.c.y - c)) > NativeFit.HeightTolerance)
+            {
+                MathUtils.Divide(curve, out var left, out var right, .5f);
+                SelectionStrip(buffer, left, width, outline, fill, first, false);
+                SelectionStrip(buffer, right, width, outline, fill, false, last);
+                return;
+            }
+            curve.b.y = b;
+            curve.c.y = c;
+            const float stroke = .65f;
+            if (first && last)
+            {
+                buffer.DrawCurve(outline, fill, stroke, 0, curve, width);
+                return;
+            }
+
+            // The built-in outline caps every piece. Only draw crossbars
+            // at the actual ends of the section, never at a display split.
+            float side = (width - stroke) * .5f;
+            var near = RoadPlan.OffsetAxis(curve, -side);
+            var far = RoadPlan.OffsetAxis(curve, side);
+            buffer.DrawCurve(fill, curve, width);
+            buffer.DrawCurve(outline, near, stroke);
+            buffer.DrawCurve(outline, far, stroke);
+            if (first) Line(buffer, outline, near.a, far.a, stroke);
+            if (last) Line(buffer, outline, near.d, far.d, stroke);
+        }
+
         internal static void DrawSelection(Buffer buffer, NetworkDesign display, RoadPlan plan, HighwayPick hover,
             bool ghost, float comb, float cursor)
         {
@@ -167,13 +206,16 @@ namespace Noodle.Mod
                 var outline = ghost ? new Color(.35f, .87f, 1, .92f) : Start;
                 var fill = outline;
                 fill.a = ghost ? .13f : .22f;
-                for (int i = 0; i < chain.Count; i++)
+                var proposal = plan?.Design == display ? plan : null;
+                int count = proposal?.RunCuts?.Count ?? chain.Count;
+                for (int i = 0; i < count; i++)
                 {
-                    var c = plan != null && plan.Design == display ? plan.Courses[i].m_Curve : chain.Sections[i].Axis;
-                    if (chain.Reverse[i]) c = MathUtils.Invert(c);
-                    float width = chain.Sections[i].Width;
-                    buffer.DrawCurve(outline, fill, .65f, 0,
-                        new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), width);
+                    int source = proposal?.RunCuts?.Source(i) ?? i;
+                    var c = proposal != null ? proposal.Courses[i].m_Curve : chain.Sections[i].Axis;
+                    if (chain.Reverse[source]) c = MathUtils.Invert(c);
+                    float width = chain.Sections[source].Width;
+                    var lifted = new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift);
+                    SelectionStrip(buffer, lifted, width, outline, fill);
                     if (i == 0) start = c.a;
                     else Ring(c.a, outline, width * .7f);
                     end = c.d;
@@ -184,7 +226,8 @@ namespace Noodle.Mod
                     branchTint.a = .55f;
                     for (int i = 0; i < chain.Branches.Count; ++i)
                     {
-                        var c = plan.Courses[chain.Count + i].m_Curve;
+                        if (display.Mode == WorkMode.Slope && !chain.IsDirectBranch(chain.Branches[i])) continue;
+                        var c = plan.Courses[count + i].m_Curve;
                         buffer.DrawCurve(branchTint, new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), 1.2f);
                     }
                 }
@@ -259,7 +302,8 @@ namespace Noodle.Mod
         }
 
         internal static void DrawNetwork(Buffer buffer, NetworkDesign design, HighwayPick source,
-            float comb, float cursor, HighwayCatalog catalog, float nativeBlend = 0, bool hovering = false)
+            float comb, float cursor, HighwayCatalog catalog, float nativeBlend = 0, bool hovering = false,
+            RoadPlan copy = null)
         {
             bool split = design.Mode == WorkMode.Split;
             bool merge = design.Mode == WorkMode.Merge;
@@ -273,7 +317,19 @@ namespace Noodle.Mod
                 merge ? design.ReverseMerge : design.Entry;
             bool otherReverse = merge ? !design.OneWayMerge || design.ReverseMerge : design.SecondInward;
             Pavement(buffer, design.Other, other, Finish, nativeBlend, otherReverse);
-            if (design.Mode != WorkMode.Move) Pavement(buffer, design.Path, main, Route, nativeBlend, reverse);
+            if (design.CopyBeside && copy?.Design == design && copy.CopySources != null)
+            {
+                // A fitted copy can have more or fewer sections than its source.
+                // Use the planned types so the sketch and outline change with it.
+                var type = main;
+                for (int i = 0; i < copy.Courses.Length; i++)
+                {
+                    if (type?.Prefab != copy.TypeAt(i)) type = catalog.Find(copy.TypeAt(i));
+                    if (type != null)
+                        Pavement(buffer, design.Path, type, Route, nativeBlend, design.CopyReverse[i] != type.Reverse, i);
+                }
+            }
+            else if (design.Mode != WorkMode.Move) Pavement(buffer, design.Path, main, Route, nativeBlend, reverse);
             Pavement(buffer, design.Stem, design.First, Route, nativeBlend, design.ReverseMerge);
             if (design.EditingRun)
             {
@@ -377,7 +433,7 @@ namespace Noodle.Mod
         // ready, expose the actual sidewalks, shoulders, upgrades and rails.
         // Keep a thin outline even where terrain clips the temporary mesh.
         private static void Pavement(Buffer buffer, ConnectPath path, HighwayCatalog.Entry type, Color edge,
-            float nativeBlend, bool inbound = false)
+            float nativeBlend, bool inbound = false, int section = -1)
         {
             if (path == null || type == null) return;
             float sketch = 1 - nativeBlend;
@@ -386,8 +442,10 @@ namespace Noodle.Mod
             edge = Color.Lerp(edge, new Color(Start.r, Start.g, Start.b, .74f), nativeBlend);
             float stroke = math.lerp(.38f, .19f, nativeBlend);
             float half = type.Width * .5f;
-            int n = math.clamp((int)math.ceil((float)path.Length / 14), 2, 500);
-            float step = (float)(path.Length / n);
+            var (from, to, last) = section < 0 ? (0d, path.Length, path.At(0)) : path.SurveySection(section);
+            double length = to - from;
+            int n = math.clamp((int)math.ceil((float)length / 14), 2, 500);
+            float step = (float)(length / n);
             Bezier4x3 Span(LanePose start, LanePose end, float offset)
             {
                 var u = Travel(start);
@@ -402,10 +460,9 @@ namespace Noodle.Mod
                 c.y = math.lerp(d.y, a.y, 1f / 3);
                 return new Bezier4x3(a, b, c, d);
             }
-            var last = path.At(0);
             for (int i = 1; i <= n; i++)
             {
-                var next = path.At(path.Length * i / n);
+                var next = path.At(i == n ? to : from + length * i / n);
                 if (sketch > 0) buffer.DrawCurve(surface, Span(last, next, 0), type.Width);
                 buffer.DrawCurve(edge, Span(last, next, half), stroke);
                 buffer.DrawCurve(edge, Span(last, next, -half), stroke);

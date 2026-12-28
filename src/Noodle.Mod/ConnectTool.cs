@@ -405,7 +405,16 @@ namespace Noodle.Mod
             }
             else if (command == "comb") Comb = !Comb;
             else if (command == "underground") ChangeView(!Underground);
-            else if (command == "snap") { Snap = !Snap; Design.FreePointer = !Snap; magnet = null; drawMagnet = default; }
+            else if (command == "snap")
+            {
+                // Level handles can snap independently of road and endpoint picking.
+                if (Design.Mode == WorkMode.Slope) { Design.SnapSlope = !Design.SnapSlope; return; }
+                Snap = !Snap;
+                Design.FreePointer = !Snap;
+                magnet = null;
+                drawMagnet = default;
+                if (Drawing && Draft.Intersections) RefreshDesign();
+            }
             else if (command == "snapAxis") { SnapAxis = !SnapAxis; drawAim = null; }
             else if (command == "advanced") Advanced = !Advanced;
             else if (command == "profiles") { Profiles = !Profiles; CursorFraction = -1; }
@@ -1026,7 +1035,7 @@ namespace Noodle.Mod
             if (!Design.Active && aimSession != null)
                 RoadPlan.Prepare(EntityManager, terrain, aimSession, Highways, out hoverPlan);
             if (Drawing && drawAim != null)
-                DrawPlan.Prepare(EntityManager, terrain, drawAim, DrawType(drawAim), out hoverPlan);
+                DrawPlan.Prepare(EntityManager, terrain, drawAim, DrawType(drawAim), out hoverPlan, Snap);
             if (hoverPlan != null)
             {
                 SubmitPreview(hoverPlan);
@@ -1187,7 +1196,7 @@ namespace Noodle.Mod
                     CombHeight(display.Path), CursorFraction);
                 if (display.CopyBeside && display.Path != null)
                     PreviewOverlay.DrawNetwork(buffer, display, display.Pick, CombHeight(display.Path), CursorFraction,
-                        Highways, NativeBlend(ghost));
+                        Highways, NativeBlend(ghost), copy: ghost ? hoverPlan : plan);
                 DrawHandles(buffer);
                 return ShowSlopeNodes(buffer, inputDeps, hover);
             }
@@ -1232,7 +1241,7 @@ namespace Noodle.Mod
                 {
                     SolveDraw(Draft);
                     if (Draft.Count >= 2)
-                        BuildStatus = DrawPlan.Prepare(EntityManager, terrain, Draft, DrawRoad, out plan);
+                        BuildStatus = DrawPlan.Prepare(EntityManager, terrain, Draft, DrawRoad, out plan, Snap);
                 }
                 else if (!commit && autoCreateRoads && Builder.Available && RequestMissingRoad())
                 {
@@ -1335,7 +1344,7 @@ namespace Noodle.Mod
             drawMagnet = default;
             revision = Session.Revision;
             Invalidate();
-            BuildStatus = plan.Restore != null ? (replayForward ? "Connection restored." : "Connection undone.") :
+            BuildStatus = plan.Restore != null && plan.RunCuts == null ? (replayForward ? "Connection restored." : "Connection undone.") :
                 moving ? "" : graded ? "Built the new slope." : smoothed ? "Built the smoothed curve." :
                 $"Built {plan.NativeCount} {kind} " + (plan.NativeCount == 1 ? "section." : "sections.");
             if (!moving && notice.Length > 0) BuildStatus += " " + notice;
@@ -1404,8 +1413,10 @@ namespace Noodle.Mod
                         if (!plan.Moves[i].Run.Current(EntityManager))
                         { status = $"Section {i + 1} of this selection changed. Select it again."; return false; }
                 plan.ParentPreview = plan.OtherParentPreview = Entity.Null;
+                // A split or join inherits the existing road, track or path.
+                // It never chooses a new type, even on a mixed route.
                 for (int i = 0; i < plan.Courses.Length; ++i)
-                    if ((plan.OriginalAt(i) == Entity.Null || plan.Design.Mode == WorkMode.Split) &&
+                    if ((plan.OriginalAt(i) == Entity.Null && plan.RunCuts == null || plan.Design.Mode == WorkMode.Split) &&
                         !HighwayCatalog.Available(EntityManager, plan.TypeAt(i), plan.Design.Pick.First.Rail))
                     { status = "Choose an unlocked type for each side."; return false; }
             }

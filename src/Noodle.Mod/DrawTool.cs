@@ -26,20 +26,10 @@ namespace Noodle.Mod
         private float lastPointTime = -1;
         private Vector3 lastPointScreen, gripDown;
         private float3 gripOrigin;
-        private bool drawTravel;
+        private bool drawTravel, closeStraight;
 
-        private HighwayCatalog.Entry DrawType(DrawSession s)
-        {
-            var selected = Highways.Find(drawChoice);
-            if (selected != null) return selected;
-            var source = s.First.Road ?? s.Last.Road;
-            if (source != null && Highways.Find(source.Type) is HighwayCatalog.Entry entry) return entry;
-            var stock = Highways.Stock(2) ?? Highways.Stock(1);
-            if (stock != null) return stock;
-            foreach (var type in Highways.Entries)
-                if (type.Lanes == 1 && type.Back == 1 && type.Road && !type.Highway && !type.Custom) return type;
-            return Highways.At(1);
-        }
+        private HighwayCatalog.Entry DrawType(DrawSession s) =>
+            Highways.DrawType(drawChoice, (s.First.Road ?? s.Last.Road)?.Type ?? Entity.Null);
 
         private void FollowDrawDepth()
         {
@@ -61,9 +51,9 @@ namespace Noodle.Mod
                 geometry.m_ElevationLimit, (geometry.m_Flags & Game.Net.GeometryFlags.LoweredIsTunnel) != 0);
         }
 
-        internal void PlaceDrawPoint(DrawPoint point)
+        internal void PlaceDrawPoint(DrawPoint point, bool line = false)
         {
-            if (Draft.Add(point)) RefreshDesign();
+            if (Draft.Add(point, line)) RefreshDesign();
         }
 
         internal void MoveDrawPoint(int index, DrawPoint point)
@@ -154,8 +144,7 @@ namespace Noodle.Mod
                 // Reuse a nearby through node instead of leaving a tiny stub.
                 bool end = atNode ? road.Ends.m_End == target : t > .5f;
                 int degree = 0;
-                if (atNode || math.distance(at.xz, (end ? road.Axis.d : road.Axis.a).xz) <=
-                    math.min(HighwayLanes.SnapMetres, .3f * math.distance(road.Axis.a.xz, road.Axis.d.xz)))
+                if (atNode || DrawPoint.NearNode(road.Axis, at, end))
                 {
                     var node = end ? road.Ends.m_End : road.Ends.m_Start;
                     degree = HighwaySection.Degree(EntityManager, node);
@@ -269,6 +258,7 @@ namespace Noodle.Mod
             bool over = OverMap && !Editing;
             int hot = over && drawGrip < 0 ? HoverDrawPoint() : -1;
             bool click = over && pressed && drawGrip < 0;
+            bool line = Draft.Count > 0 && shiftedPress;
             float now = UnityEngine.Time.realtimeSinceStartup;
             bool last = hot >= 0 && hot == Draft.Count - 1;
             // A snap can place a point a few metres from the pointer. A
@@ -280,6 +270,7 @@ namespace Noodle.Mod
             {
                 lastPointTime = -1;
                 drawGrip = hot;
+                closeStraight = line;
                 gripDown = pressScreen;
                 gripOrigin = Draft.Position(hot);
                 drawTravel = false;
@@ -300,11 +291,12 @@ namespace Noodle.Mod
                     bool end = Draft.FinishOnRelease(drawGrip, drawTravel, over);
                     bool close = Draft.CloseOnRelease(drawGrip, drawTravel, over);
                     drawGrip = -1;
-                    if (close) Command("closeRoad");
+                    if (close) PlaceDrawPoint(Draft.First, closeStraight);
                     else if (end) Command("finish");
                 }
             }
-            else if (hot == 0 && Draft.CanClose) Hint = "Click to join the ends or drag to move the first point.";
+            else if (hot == 0 && Draft.CanClose) Hint = line ? "Click to close with a straight section." :
+                "Click to join the ends or drag to move the first point.";
             else if (hot >= 0) Hint = last && Draft.Count >= 2 && !Draft.Review
                 ? "Click to pause drawing or drag to move this point." : $"Point {hot + 1} · Drag to move";
             else if (!Draft.Review && over && AimPoint(Draft.Count, false, out var point, out var snap))
@@ -312,7 +304,7 @@ namespace Noodle.Mod
                 if (click)
                 {
                     int before = Draft.Count;
-                    PlaceDrawPoint(point);
+                    PlaceDrawPoint(point, line);
                     if (before < Draft.Count)
                     {
                         lastPointTime = now;
@@ -330,9 +322,9 @@ namespace Noodle.Mod
             deps = UpdatePlan(deps);
             if (hot == 0 && Draft.CanClose && drawGrip < 0)
             {
-                if (drawAim?.Closed != true)
+                if (drawAim?.Closed != true || drawAim.LastStraight != line)
                 {
-                    drawAim = Draft.ClosingCandidate();
+                    drawAim = Draft.ClosingCandidate(line);
                     SolveDraw(drawAim);
                     hoverPlan = null;
                     stillFrames = 0;
@@ -340,9 +332,9 @@ namespace Noodle.Mod
             }
             else if (cursor.HasValue && Draft.Count > 0)
             {
-                if (drawAim == null || drawAim.Closed || !drawAim.Last.Same(cursor.Value))
+                if (drawAim == null || drawAim.Closed || drawAim.LastStraight != line || !drawAim.Last.Same(cursor.Value))
                 {
-                    drawAim = Draft.Candidate(cursor.Value);
+                    drawAim = Draft.Candidate(cursor.Value, line);
                     SolveDraw(drawAim);
                     hoverPlan = null;
                     stillFrames = 0;
@@ -350,6 +342,7 @@ namespace Noodle.Mod
                 if (drawAim?.Path != null)
                 {
                     string target = Hint.Length > 0 ? Hint + " · " : "";
+                    if (line) target = "Straight · " + target;
                     Hint = $"{target}{drawAim.Path.Length:F1} m · {drawAim.Grade:F1}%";
                 }
                 else Hint = drawAim?.Message ?? "Choose another point.";

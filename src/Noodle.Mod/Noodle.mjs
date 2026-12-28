@@ -233,10 +233,13 @@ function NumberField({ id, label, value, unit, min, max, whole, restore, preset 
 
 // Sliders provide a convenient working range. Unbounded quantities can be
 // entered outside the range and the track expands to include the new value.
-function Slider({ id, label, value, range, precision, preset }) {
+function Slider({ id, label, value, range, max, precision, preset }) {
     // Keep the thumb under the pointer even if the working range expands.
     const [activeRange, setActiveRange] = useState(null);
     const [low, high] = activeRange || range;
+    // Two percentages can share a limit without rescaling either track.
+    const ceiling = Math.min(high, max);
+    const locked = ceiling <= low;
     const drag = useRef(null);
     function stop() {
         if (!drag.current) return;
@@ -264,8 +267,8 @@ function Slider({ id, label, value, range, precision, preset }) {
         function update(event) {
             const t = clamp((event.clientX - box.left) / box.width, 0, 1);
             // The geometric limit can fall between the usual half-metre steps.
-            const n = t === 0 ? low : t === 1 ? high :
-                clamp(Number((Math.round((low + t * (high - low)) / precision) * precision).toFixed(3)), low, high);
+            const n = t === 0 ? low : t === 1 ? ceiling :
+                clamp(Number((Math.round((low + t * (high - low)) / precision) * precision).toFixed(3)), low, ceiling);
             if (last !== n) { set(id, n); last = n; }
         }
         drag.current = update;
@@ -275,10 +278,10 @@ function Slider({ id, label, value, range, precision, preset }) {
         update(e);
     }
     return h("div", {
-        className: "noodle-track", role: "slider", tabIndex: 0, "aria-label": label,
-        "aria-valuemin": low, "aria-valuemax": high, "aria-valuenow": value ?? high,
-        "aria-valuetext": preset, onMouseDown: start,
-        onKeyDown: e => {
+        className: "noodle-track", role: "slider", tabIndex: locked ? -1 : 0, "aria-label": label,
+        "aria-valuemin": low, "aria-valuemax": ceiling, "aria-valuenow": value ?? high,
+        "aria-valuetext": preset, "aria-disabled": locked || undefined, onMouseDown: locked ? undefined : start,
+        onKeyDown: locked ? undefined : e => {
             const direction = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key];
             if (direction) { e.preventDefault(); command(id + (direction > 0 ? "+" : "-")); }
         }
@@ -308,8 +311,8 @@ function field(id, label, value, options = {}) {
     const glyph = options.icon || ({run: "run", taper: "taper", radius: "radius", gap: "gap", bend: "bend", grade: "grade"})[id];
     return h("div", { key: id, className: "noodle-field noodle-row" + (range ? " noodle-has-range" : ""), ...help(tip, label) },
         div("noodle-field-label", div("noodle-row noodle-line", glyph && (!prefix || id === "gap") ? icon(glyph) : null,
-            div("noodle-label", label), prefix),
-            range && range[1] > range[0] ? h(Slider, { key: id, id, label, value, range, precision, preset: options.preset }) : null), controls);
+            h("div", { className: "noodle-label", onDoubleClick: options.reset }, label), prefix),
+            range && range[1] > range[0] ? h(Slider, { key: id, id, label, value, range, max, precision, preset: options.preset }) : null), controls);
 }
 // Fixed game UI units keep the traces crisp at any UI scale. Draw ordinary
 // Cohtml boxes instead of relying on browser canvas or SVG support.
@@ -976,25 +979,57 @@ function gradeSettings(s, c) {
         limit(false), limit(true));
 }
 
-function slopeControls(s) {
+function nodeChoice(s, keep, change, disableKeep = false) {
+    return row("Nodes", toggle(
+        option("Keep", "nodes-keep", !s.changeNodes, keep, disableKeep),
+        option("Change", "nodes-slide", s.changeNodes, change)));
+}
+
+function slopeControls(s, c) {
     if (!s.picked || s.placing) return null;
     const crest = s.slopeMode === 1, end = s.slopeMode === 2, fixed = end && s.fromEnd ? "B" : "A";
-    const inside = s.affectedNodes > 0;
+    const needsNode = crest && s.affectedNodes === 0;
     const cap = !s.byHeight && !!s.limitHeight && (end || crest);
     const z = s.elevation;
     const grade = percent(s.outboundGrade ?? s.grade);
     const readout = crest && s.returnGrade != null ? grade + " → " + percent(s.returnGrade) : grade;
     const summary = !s.profiles && z?.length > 1 && plot("elevation", profileName(s),
         readout, z, Math.min(...z) - .1, Math.max(...z) + .1, -1, s.distances);
+    // A live preview can switch Keep to Change and shorten the level run.
+    function restoreDeck() {
+        set("deck", s.deck);
+        if (s.autoNodes) command("nodes-auto");
+        else if (!s.changeNodes) {
+            command("nodes-keep");
+            if (cap) set("grade", s.grade);
+        }
+    }
+    function easing(id, label, other, tip) {
+        const max = Number((100 - other).toFixed(10));
+        const reset = Math.min(c.defaultEase, max);
+        // Each side of a crest has its own length. Exclude the level run.
+        function distance(length) {
+            const m = length * s[id] / 100;
+            return format(m, m >= 1000 ? 0 : 1);
+        }
+        const first = distance(s.levelStart);
+        const second = crest ? distance(s.returnLength) : first;
+        const both = first !== second;
+        return field(id, label, s[id], { min: 0, max, range: [0, 100], precision: 1, unit: "%",
+            prefix: div("noodle-secondary", (both ? first + " / " + second : first) + " m"),
+            reset: () => set(id, reset),
+            tip: tip + (both ? " The distances show the A side first, then the B side." : "") +
+                " Double-click the label to reset to " + format(reset) + "%." });
+    }
     return stack("noodle-slope",
         shapeToggle(
             option("Fixed ends", "slope-between", !crest && !end, "Keep both end heights. Smooth the slope between them."),
-            option("Crest or dip", "slope-crest", crest, inside ? "Add a high or low point. Both ends stay fixed." :
-                "Choose a longer stretch with at least one node between the ends.", !inside),
+            option("Crest or dip", "slope-crest", crest, "Add a high or low point. Both ends stay fixed."),
             option("Free end", "slope-end", end, "Hold one end and change the height of the other. Connected sections move with it.")),
-        inside ? row("Interior nodes", toggle(
-            option("Keep", "nodes-keep", !s.slideNodes, "Change heights only. Keep each node in its current position on the map."),
-            option("Slide", "nodes-slide", s.slideNodes, "Slide nodes along the route to place the flat section. Junctions, corners and changes of road type stay in place."))) : null,
+        nodeChoice(s, needsNode ? "A crest or dip needs a node between A and B. Change adds one." :
+            crest ? "Snap the crest or dip and the end of the level run to the nearest nodes." :
+            "Change heights only. Keep each node in place on the map.",
+            "Move, add or remove nodes to fit the slope. Junctions and corners stay in place.", needsNode),
         end ? row("Hold in place", toggle(
             option(badge("A"), "hold-a", !s.fromEnd, "Keep A fixed and adjust the height of B."),
             option(badge("B"), "hold-b", s.fromEnd, "Keep B fixed and adjust the height of A."))) : null,
@@ -1008,7 +1043,7 @@ function slopeControls(s) {
                     "Raise " + (s.fromEnd ? "A" : "B") + " with a positive value or lower it with a negative one." }) :
                 field("grade", crest ? "Approach grade" : "Grade", s.grade, { range: amount(s.grade, 10), unit: "%",
                 tip: "Set the slope from " + fixed + (crest ? " to the crest or dip." : " to the other end.") })) : null,
-        inside && (end || crest) && !s.byHeight ? row("Height limit", toggle(
+        (end || crest) && !s.byHeight ? row("Height limit", toggle(
             option("Off", "limit-off", !cap, "Keep the chosen grade for the full approach."),
             option(crest ? "Return" : "Hold", "limit-on", cap, crest ?
                 "Level off at your limit, then slope back to B." :
@@ -1019,12 +1054,17 @@ function slopeControls(s) {
         cap ? div("noodle-row noodle-limit-readout", div("noodle-label", s.limited ? "Level after" : "Height change"),
             div("noodle-reading", s.limited ? metres(s.levelStart) : signed(s.rise) + " m")) : null,
         crest && !cap && s.peakMax > s.peakMin ? field("peak", "Position", s.peak, { ...bounded(s.peakMin, s.peakMax),
-            precision: s.slideNodes ? .1 : .5, tip: "Distance from A to the crest or dip." + (s.slideNodes ? "" : " Choose Slide to move between nodes.") }) : null,
+            restore: () => { set("peak", s.peak); restoreDeck(); },
+            precision: .1, tip: "Distance from A to the crest or dip. Moving between nodes selects Change." }) : null,
         crest && s.deckLimit > 0 ? field("deck", "Level run", s.deck, { icon: "level", ...bounded(0, s.deckLimit),
-            precision: s.slideNodes ? .1 : .5, tip: "Length of the flat section before the return to B." + (s.slideNodes ? "" : " Choose Slide for precise positioning.") }) : null,
-        s.easeLimit > 0 ? field("ease", "Ease length", s.ease, { ...bounded(0, s.easeLimit),
-            ...autoFit("easeAuto", s.autoEase, "Use a quarter of the available length to ease into the slope at each end."),
-            tip: "Use a longer distance for a gentler change in slope. Set 0 for a constant grade." }) : null,
+            restore: restoreDeck, precision: .1, tip: "Length of the flat section before the return to B. Ending between nodes selects Change." }) : null,
+        easing("easeIn", "Ease in", s.easeOut, crest ?
+            "Use this share of each slope to ease away from A and back into B." :
+            "Use this share of the slope to ease away from " + fixed + "."),
+        easing("easeOut", "Ease out", s.easeIn, crest ?
+            "Use this share of each slope to ease into and out of the crest or dip." :
+            cap && s.limited ? "Use this share of the slope to level off at the height limit." :
+            "Use this share of the slope to ease into " + (fixed === "A" ? "B" : "A") + "."),
         summary ? h("div", { className: "noodle-block noodle-slope-profile", ...help(crest ?
             "The first grade leads from A to the crest or dip. The second leads back to B." :
             "The profile runs from A to B. A positive grade rises towards B.") }, summary,
@@ -1099,8 +1139,10 @@ function nodeToolbar(s) {
 
 function network(s, c, open) {
     const split = s.mode === 1;
-    if (s.mode === 7) return slopeControls(s);
+    if (s.mode === 7) return slopeControls(s, c);
     if (s.mode === 8) return stack("noodle-network",
+            nodeChoice(s, "Line up the copy’s nodes with the original, including bridge supports.",
+                "Use fewer nodes where the copy can follow the same curve and slope."),
             row("Side from A", sideToggle(s.right, side => "To the " + side + " when looking from A toward B.")),
             field("gap", "Edge gap", s.gap, { min: s.gapFloor ?? 0, range: [s.gapFloor ?? 0, Math.max(50, s.gap)], precision: .5,
                 tip: "Use a negative gap to overlap the edges. Drag across the original to switch sides." }),
@@ -1110,6 +1152,8 @@ function network(s, c, open) {
     if (s.mode === 5 || s.mode === 6) {
         if (!s.picked || s.placing) return null;
         if (s.mode === 5) return stack("noodle-network",
+            nodeChoice(s, "Keep the same number of nodes as you smooth the curve.",
+                "Move nodes and remove extras where the curve stays smooth."),
             s.mixedWidths ? row("Align lanes", toggle(...["Keep", "Left", "Center", "Right"].map((label, i) =>
                 option(label, "set-alignment:" + i, (s.alignment || 0) === i,
                     ["Keep the current offset at each width change.", "Line up the leftmost lanes looking from A to B.",
@@ -1118,7 +1162,7 @@ function network(s, c, open) {
                 tip: "Increase this to smooth out longer bends. Set 0 to pass through every node." }),
             field("bend", "Bend", s.bend, { range: amount(s.bend, 60),
                 tip: "Move the middle of the curve sideways. Both ends stay in place." }),
-            row("Node heights", toggle(option("Keep", "preserve", !s.evenGrade, "Keep each node at its original height."),
+            row("Heights", toggle(option("Original", "preserve", !s.evenGrade, "Keep each remaining node at its original height."),
                 option("Smooth", "even", s.evenGrade, "Ease into a steady slope and match the grade at each connected end."))));
         return stack("noodle-network",
             roadControl(s, c, "firstRoad", open),
@@ -1256,11 +1300,12 @@ function Markers() {
             style: { left: (data.x[i] / 100) + "vw", top: (data.y[i] / 100) + "vh" } }, icon(glyph, glyph === "a" || glyph === "b" ? 0 : data.angle))));
 }
 function QuickOptions({ state: s, history }) {
-    const draw = s.mode === 4, snap = !s.mode || s.mode === 1 || s.mode === 3 || draw;
+    const draw = s.mode === 4, snap = !s.mode || s.mode === 1 || s.mode === 3 || draw || s.mode === 7;
     return div("noodle-quick", div("noodle-row noodle-switches",
         snap ? iconButton("Snap", "snap", "snap", draw ?
             "Snap to roads, tracks and paths, including junctions and tunnel ends." : s.mode === 3 ?
-            "Snap to nodes and move in half-metre steps. Turn off to drag freely." :
+            "Snap to nodes and move in half-metre steps. Turn off to drag freely." : s.mode === 7 ?
+            "Snap the crest or dip and the end of the level run to nearby nodes. Turn off to place them freely." :
             "Snap to nearby nodes. Turn off to pick a point between nodes.", s.snap) : null,
         draw ? iconButton("Angles", "angle", "snapAxis", "Snap to straight lines and right angles.", s.snapAxis !== false) : null,
         iconButton("Curvature comb", "comb", "comb", "Longer teeth mark tighter turns. Look for sudden changes to spot a kink.", s.comb),
@@ -1315,11 +1360,11 @@ function HelpPanel({ state: s, mode, close }) {
         "Ctrl-click a section to add a node or Ctrl-click a node to remove it. Shift-click to change the selection or Shift-drag to slide a node. Alt-click a node to switch between sharp and smooth. In Elastic mode, raise Stiffness to move fewer neighbours. Esc cancels a drag. Ctrl+Z undoes one edit and Ctrl+Y redoes it.",
         (s.path ? "Use Create intersections to join paths at the same height." : s.rail ? "Snap a point to add a track junction. Crossing without a snap keeps the tracks separate." :
             "Check Create intersections to join a road at its side or cross it at the same height. Uncheck it to keep the roads separate.") +
-            " Press Enter or click the last point to pause. Choose Extend to keep drawing. Use [ and ] for the next point’s elevation.",
+            " Shift-click to draw a straight section from the previous point. Press Enter or click the last point to pause. Choose Extend to keep drawing. Use [ and ] for the next point’s elevation.",
         "Leave a node between A and B. Drag the middle to adjust the bend. At a width change, Keep preserves the current alignment. Left and Right follow the direction from A to B.",
         s.path ? "Choose two open path ends. For one-way bicycle paths, choose one incoming and one outgoing end." :
             s.rail ? "Choose two open track ends of the same kind. Auto merges two double tracks into four running lines when available. Otherwise they can share a double track." : "Each side keeps its lane count. Use Turn and Side offset to line up the new road with the rest of your network.",
-        "Each section shows its current grade → proposed grade from A to B. Zoom in to separate nearby labels. Slide places a crest or dip between nodes. Undo and Redo also cover Connect, Move and Smooth.",
+        "Each section shows its current grade → proposed grade from A to B. Zoom in to separate nearby labels. Turn off Snap to drag a crest, dip or level run freely. Placing it between nodes selects Change. Undo and Redo also cover Connect, Move and Smooth.",
         "Click another grey node to move B. The gap is measured between the nearest edges. Switching sides keeps the direction you chose. If an inside corner overlaps, reduce the gap."
     ];
     return div("noodle-panel noodle-inspector",

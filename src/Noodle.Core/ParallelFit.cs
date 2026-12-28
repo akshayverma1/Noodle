@@ -13,10 +13,10 @@ namespace Noodle.Core
         public readonly struct Span
         {
             public readonly NativeSegment Curve;
-            public readonly int Source;
+            public readonly int Source, LastSource;
             public readonly double From, To;
-            internal Span(NativeSegment curve, int source, double from, double to)
-            { Curve = curve; Source = source; From = from; To = to; }
+            internal Span(NativeSegment curve, int source, double from, double to, int? lastSource = null)
+            { Curve = curve; Source = source; LastSource = lastSource ?? source; From = from; To = to; }
         }
 
         // Offsetting by d along the unit normal changes ds to (1-d k) ds.
@@ -44,15 +44,19 @@ namespace Noodle.Core
             out Span[] spans) => FitSurvey(survey, distance, _ => halfWidth, out spans);
 
         public static Problem TryFit(IReadOnlyList<LanePose[]> survey, double distance, IReadOnlyList<double> halfWidths,
-            out Span[] spans)
+            out Span[] spans) => TryFit(survey, distance, halfWidths, out spans, null);
+
+        public static Problem TryFit(IReadOnlyList<LanePose[]> survey, double distance, IReadOnlyList<double> halfWidths,
+            out Span[] spans, System.Func<int, bool> canCombine, IReadOnlyList<bool> staggered = null)
         {
             spans = null;
-            if (halfWidths == null || halfWidths.Count != survey?.Count) return Problem.Fit;
-            return FitSurvey(survey, distance, i => halfWidths[i], out spans);
+            if (halfWidths == null || halfWidths.Count != survey?.Count ||
+                staggered != null && staggered.Count != survey.Count) return Problem.Fit;
+            return FitSurvey(survey, distance, i => halfWidths[i], out spans, canCombine, staggered);
         }
 
         private static Problem FitSurvey(IReadOnlyList<LanePose[]> survey, double distance, System.Func<int, double> width,
-            out Span[] spans)
+            out Span[] spans, System.Func<int, bool> canCombine = null, IReadOnlyList<bool> staggered = null)
         {
             spans = null;
             if (survey == null || survey.Count == 0 || survey.Count > NativeFit.MaxSegments ||
@@ -66,7 +70,9 @@ namespace Noodle.Core
                 if (survey[i]?.Length != 4 || !LanePose.Finite(width(i)) || width(i) < 0) return Problem.Fit;
                 curves[i] = new NativeSegment(survey[i]);
                 to[i] = 1;
-                if (i == 0) continue;
+                // At a shared lane-change node the two physical road centres
+                // can differ. Copy both offsets without trimming or joining them.
+                if (i == 0 || staggered?[i] == true) continue;
                 var a = curves[i - 1].At(1);
                 var b = curves[i].At(0);
                 if (!a.IsValid || !b.IsValid || a.DistanceTo(b) > .035 || Abs(a.Z - b.Z) > .025)
@@ -105,7 +111,7 @@ namespace Noodle.Core
                 }
                 var error = Fit(curves[i], i, from[i], to[i], start, end, distance, halfWidth, result);
                 if (error != Problem.None) return error;
-                if (i > 0 && !rounded)
+                if (i > 0 && !rounded && staggered?[i] != true)
                 {
                     // An arc shorter than one road width would leave two
                     // junctions almost on top of one another. Use the meeting
@@ -114,8 +120,57 @@ namespace Noodle.Core
                     if (!Join(result, first, extend)) return Problem.Fold;
                 }
             }
-            spans = result.ToArray();
+            spans = canCombine == null || result.Count == 1 ? result.ToArray() :
+                Reduce(result, curves, distance, width, canCombine);
             return Problem.None;
+        }
+
+        private static LanePose Point(NativePoint p) => new LanePose(p.X, p.Y, p.Z, 1, 0);
+
+        private static Span[] Reduce(List<Span> spans, NativeSegment[] source, double d,
+            System.Func<int, double> width, System.Func<int, bool> canCombine)
+        {
+            var curves = new LanePose[spans.Count][];
+            double halfWidth = 0;
+            for (int i = 0; i < spans.Count; ++i)
+            {
+                var c = spans[i].Curve;
+                curves[i] = new[] { Point(c.A), Point(c.B), Point(c.C), Point(c.D) };
+                halfWidth = Max(halfWidth, width(spans[i].Source));
+            }
+            bool Keep(int i)
+            {
+                var a = spans[i - 1];
+                var b = spans[i];
+                // The circular join at an outside corner has no source length.
+                return a.From == a.To || b.From == b.To ||
+                    a.Source != b.Source && (width(a.Source) != width(b.Source) || !canCombine(b.Source));
+            }
+            // Measure the combined spans against the original offsets. Using
+            // the first fit as a reference could double the error in the gap.
+            LanePose Reference(int i, double t)
+            {
+                var part = spans[i];
+                return new Sample(source[part.Source], part.From + (part.To - part.From) * t, d).Pose;
+            }
+            // Keep nearly touching edges close to their requested separation.
+            double gap = Abs(d) - 2 * halfWidth;
+            double tolerance = Min(NativeFit.PositionTolerance, Max(.001, Abs(gap) * .5));
+            var reduced = SpanReduction.Reduce(curves, Keep, out var indices, halfWidth, tolerance, Reference);
+            if (reduced.Length == spans.Count) return spans.ToArray();
+            var result = new Span[reduced.Length];
+            int start = 0;
+            for (int end = 1; end <= spans.Count; ++end)
+            {
+                if (indices[end] < 0) continue;
+                int index = indices[start];
+                var first = spans[start];
+                var last = spans[end - 1];
+                result[index] = end == start + 1 ? first :
+                    new Span(new NativeSegment(reduced[index]), first.Source, first.From, last.To, last.Source);
+                start = end;
+            }
+            return result;
         }
 
         private static bool Trim(NativeSegment a, NativeSegment b, double d, double first, out double t, out double u)
@@ -156,7 +211,6 @@ namespace Noodle.Core
 
             // Move the adjacent control with its endpoint to preserve both
             // heading and grade. The two trims can be at different heights.
-            LanePose Point(NativePoint v) => new LanePose(v.X, v.Y, v.Z, 1, 0);
             LanePose Shift(NativePoint v, LanePose end) =>
                 new LanePose(v.X + (x - end.X), v.Y + (y - end.Y), v.Z + (z - end.Z), 1, 0);
             var join = new LanePose(x, y, z, 1, 0);
@@ -222,7 +276,9 @@ namespace Noodle.Core
             }
             length *= interval / (3 * n);
             if (!(length > .001)) return Problem.Fit;
-            if (length <= NativeFit.MaxLength)
+            // Translating an existing straight does not lengthen it. Preserve
+            // its supports even when the source exceeds our usual span length.
+            if (length <= NativeFit.MaxLength || length - a.Pose.DistanceTo(b.Pose) < .001)
             {
                 // Preserve native parametrisation first (exact for a
                 // straight road). A curvature-matched pair of handles is
@@ -271,7 +327,7 @@ namespace Noodle.Core
                 var q = copy.At(t);
                 if (!(t > last && q.IsValid && p.DistanceTo(q) < .012 && Abs(p.Z - q.Z) < .015 &&
                     p.Tx * q.Tx + p.Ty * q.Ty > .999998 && Abs(q.Curvature) * halfWidth < 1 &&
-                    Abs(q.Curvature - p.Curvature) < .0004)) return false;
+                    Abs(q.Curvature - p.Curvature) < NativeFit.CurvatureTolerance)) return false;
                 last = t;
             }
             return true;

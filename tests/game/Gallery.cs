@@ -75,8 +75,6 @@ namespace Noodle.Mod
 
         private void FrameGallery(int shot, bool initial, int view = 0)
         {
-            var cameras = World.GetExistingSystemManaged<CameraUpdateSystem>();
-            var rig = cameras.gamePlayController;
             float width = 960 * MetresPerPixel[shot];
             var centre = sites[shot];
             var angles = new float2(0, 88);
@@ -91,6 +89,13 @@ namespace Noodle.Mod
             if (panel) centre.x -= width * (shot == 7 ? .092f : .058f);
             if (shot == 4) width *= 1.07f;
             if (shot == 2) width *= 1.08f;
+            FramePicture(centre, angles, width, initial);
+        }
+
+        private void FramePicture(float3 centre, float2 angles, float width, bool initial)
+        {
+            var cameras = World.GetExistingSystemManaged<CameraUpdateSystem>();
+            var rig = cameras.gamePlayController;
             if (initial)
             {
                 rig.angle = angles;

@@ -37,7 +37,7 @@ namespace Noodle.Mod
             public float[] widths;
             // Static limits travel with the catalog, outside the live preview.
             public int maxLanes, minTransition, maxTransition, minSpiral, maxSpiral;
-            public double maxAngle, angleStep, maxGrade, gradeStep, roadDefault, railDefault;
+            public double maxAngle, angleStep, maxGrade, gradeStep, roadDefault, railDefault, defaultEase;
         }
 
         [Serializable]
@@ -60,14 +60,14 @@ namespace Noodle.Mod
             public string roadBuilderNote;
             public double maxRoad, maxRail, steepest, gradeStation;
             public string moveNote;
-            public bool underground, fromEnd, autoEase, rail, path;
+            public bool underground, fromEnd, rail, path;
             public int trackKind;
             public int splitMainTrack, combineMainTrack;
             public int splitTrackA, splitTrackB, combineTrackA, combineTrackB;
-            public bool slideNodes, limitHeight, limited, tangentRamp, sharedRamp;
+            public bool changeNodes, autoNodes, limitHeight, limited, tangentRamp, sharedRamp;
             public double gapFloor, tangentGap, rampAngle;
-            public double heightLimit, levelStart;
-            public double ease, easeLimit, peak, peakMin, peakMax, deck, deckLimit;
+            public double heightLimit, levelStart, returnLength;
+            public double easeIn, easeOut, peak, peakMin, peakMax, deck, deckLimit;
             public double outboundGrade, returnGrade;
             public bool profiles, picked, placing, needsReview, dragging, onRamp;
             public bool alongA, alongB, byHeight, autoRadius;
@@ -314,7 +314,8 @@ namespace Noodle.Mod
                     minTransition = DesignValue.MinTransition, maxTransition = DesignValue.MaxTransition,
                     minSpiral = DesignValue.MinSpiral, maxSpiral = DesignValue.MaxSpiral,
                     maxGrade = NoodleSettings.MaxPercent, gradeStep = NoodleSettings.GradeStep,
-                    roadDefault = NoodleSettings.RoadDefault, railDefault = NoodleSettings.RailDefault
+                    roadDefault = NoodleSettings.RoadDefault, railDefault = NoodleSettings.RailDefault,
+                    defaultEase = SlopeProfile.DefaultEase
                 }));
             }
             var a = tool.SourceType(s.A);
@@ -332,7 +333,7 @@ namespace Noodle.Mod
             var points = slope?.Shape == SlopeShape.Crest ? d.Stations : null;
             var current = new PanelState
             {
-                active = tool.Active, snap = tool.Snap, snapAxis = tool.SnapAxis,
+                active = tool.Active, snap = d.Mode == WorkMode.Slope ? d.SnapSlope : tool.Snap, snapAxis = tool.SnapAxis,
 #if NOODLE_SMOKE
                 practice = tool.Practice != null, inspect = tool.ContinueBatch != null,
 #endif
@@ -362,7 +363,7 @@ namespace Noodle.Mod
                 limitRail = Mod.Settings.LimitRail, maxRail = Mod.Settings.RailGrade,
                 exceedsGrade = tool.ExceedsGrade, steepest = tool.Steepest, gradeStation = tool.GradeStation,
                 fromEnd = d.FromEnd,
-                slopeMode = (int)d.SlopeMode, autoEase = !d.Ease.HasValue,
+                slopeMode = (int)d.SlopeMode,
                 outboundGrade = slope?.OutboundGrade ?? 0, returnGrade = slope?.ReturnGrade ?? 0,
                 rail = drawing ? tool.DrawRoad?.Rail == true : d.Active ? d.Pick?.First.Rail == true : s.A?.Rail == true,
                 path = drawing ? tool.DrawRoad?.Path == true : d.Active ? d.Pick?.First.Path == true : s.A?.Path == true,
@@ -373,9 +374,11 @@ namespace Noodle.Mod
                 splitTrackB = types.TrackChange(s, false, connector, -1)?.Index ?? 0,
                 combineTrackA = types.TrackChange(s, true, connector, 1)?.Index ?? 0,
                 combineTrackB = types.TrackChange(s, false, connector, 1)?.Index ?? 0,
-                ease = slope?.Ease ?? 0, easeLimit = slope?.MaxEase ?? 0,
-                slideNodes = d.SlideNodes, limitHeight = d.LimitActive, limited = slope?.Limited == true,
+                easeIn = d.EaseIn, easeOut = d.EaseOut,
+                changeNodes = d.ChangeNodes, autoNodes = !d.HasNodeChoice,
+                limitHeight = d.LimitActive, limited = slope?.Limited == true,
                 heightLimit = d.HeightLimit, levelStart = slope?.LevelStart ?? 0,
+                returnLength = slope?.Shape == SlopeShape.Crest ? slope.Length - slope.LevelEnd : 0,
                 peak = points == null ? 0 : slope.LevelStart, peakMin = points == null ? 0 : d.MinPeak,
                 peakMax = points == null ? 0 : d.MaxPeak,
                 deck = points == null ? 0 : d.LevelMetres, deckLimit = points == null ? 0 : d.DeckLimit,

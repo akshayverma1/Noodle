@@ -88,8 +88,8 @@ namespace Noodle.Mod
             return JsonUtility.ToJson(shown);
         }
 
-        // The centres stay on the proposed sections as Slide redistributes
-        // nodes. Always sign both grades in pick order, even on reversed edges.
+        // Label every proposed section against the grade of its source.
+        // Always sign both grades in pick order, even on reversed edges.
         private bool UpdateGradeLabels(int pins)
         {
             int previous = shown.gradeCount;
@@ -97,7 +97,8 @@ namespace Noodle.Mod
             if (!Active || Design.Mode != WorkMode.Slope || plan?.Design != Design ||
                 Design.Chain == null || !cameras.TryGetViewer(out var viewer)) return previous != 0;
             var run = Design.Chain;
-            int capacity = math.min(64, run.Count);
+            int count = plan.RunCuts?.Count ?? run.Count;
+            int capacity = math.min(64, count);
             if (shown.gradeX.Length < capacity)
             {
                 Array.Resize(ref shown.gradeX, capacity);
@@ -116,7 +117,7 @@ namespace Noodle.Mod
                     if (math.abs(x - shown.gradeX[j]) * aspect < 1450 && math.abs(y - shown.gradeY[j]) < 280) return true;
                 return false;
             }
-            for (int i = 0; i < run.Count && shown.gradeCount < capacity; ++i)
+            for (int i = 0; i < count && shown.gradeCount < capacity; ++i)
             {
                 var c = plan.Courses[i].m_Curve;
                 var p = camera.WorldToViewportPoint(MathUtils.Position(c, .5f) + new float3(0, 1, 0));
@@ -128,8 +129,10 @@ namespace Noodle.Mod
                     if (Overlap(x, y)) continue;
                 }
                 int k = shown.gradeCount++;
-                float before = SectionGrade(run.Sections[i].Axis, run.Reverse[i]);
-                float after = SectionGrade(c, run.Reverse[i]);
+                int source = plan.RunCuts?.Source(i) ?? i;
+                int last = plan.RunCuts?.LastSource(i) ?? source;
+                float before = OriginalGrade(run, source, last);
+                float after = SectionGrade(c, run.Reverse[source]);
                 changed |= shown.gradeX[k] != x || shown.gradeY[k] != y ||
                     shown.before[k] != before || shown.after[k] != after;
                 shown.gradeX[k] = x;
@@ -138,6 +141,15 @@ namespace Noodle.Mod
                 shown.after[k] = after;
             }
             return changed || previous != shown.gradeCount;
+        }
+
+        private static float OriginalGrade(RoadRun run, int first, int last)
+        {
+            if (first == last) return SectionGrade(run.Sections[first].Axis, run.Reverse[first]);
+            // Compare the full run that a single proposed section replaces.
+            float distance = 0;
+            for (int i = first; i <= last; ++i) distance += MathUtils.Length(run.Sections[i].Axis.xz);
+            return 100f * (run.Axis(last).d.y - run.Axis(first).a.y) / math.max(.001f, distance);
         }
 
         internal static float SectionGrade(Bezier4x3 c, bool reverse) =>
@@ -197,13 +209,14 @@ namespace Noodle.Mod
             modifiedClick.performed += context =>
             {
                 var keys = Keyboard.current;
-                if (Design.Mode != WorkMode.Move || Editing || keys == null) return;
+                if ((!Drawing && Design.Mode != WorkMode.Move) || Editing || keys == null) return;
                 if (!context.ReadValueAsButton())
                 {
-                    if (nodePress != null || modifiedEvent.HasValue)
+                    if (nodePress != null || modifiedEvent.HasValue || drawGrip >= 0)
                         releaseEvent = Game.Input.InputManager.instance.mousePosition;
                     return;
                 }
+                if (Drawing && !keys.shiftKey.isPressed) return;
                 bool ctrl = ControlDown;
                 if (!(keys.shiftKey.isPressed || keys.altKey.isPressed || ctrl)) return;
                 cornerEvent = keys.altKey.isPressed;
@@ -326,7 +339,7 @@ namespace Noodle.Mod
                 if (Design.Mode == WorkMode.Slope)
                 {
                     var slope = Design.Slope;
-                    if (slope?.Shape == SlopeShape.Crest && Design.Chain?.Count > 1)
+                    if (slope?.Shape == SlopeShape.Crest && Design.Chain != null)
                     {
                         float3 Station(double at)
                         {
@@ -339,8 +352,8 @@ namespace Noodle.Mod
                         }
                         var peak = Station(slope.LevelStart);
                         var deck = Station(slope.LevelEnd);
-                        Add(Grip.Peak, peak);
-                        Add(Grip.Deck, deck);
+                        Add(Grip.Peak, peak, value: slope.LevelStart);
+                        Add(Grip.Deck, deck, value: slope.LevelEnd - slope.LevelStart);
                         SpaceLastPair(slope.LevelStart == slope.LevelEnd
                             ? Station(Math.Min(slope.Length, slope.LevelEnd + 1)) - peak : deck - peak);
                     }
@@ -500,10 +513,8 @@ namespace Noodle.Mod
                 case Grip.Move: return Design.Placing && !Design.Pick.Interior ?
                     "Drag the selection. Shift-click to remove this node." : "Drag this point to reshape the curve.";
                 case Grip.Peak: return Design.LimitActive ? "Drag to set the position manually, keeping the current height." :
-                    Design.SlideNodes ? "Drag along the route to place the crest or dip." :
-                    "Drag to another node. Choose Slide for precise positioning.";
-                case Grip.Deck: return Design.Chain?.Count < 3 ? "Include a second interior node for a flat section." :
-                    "Drag to make the flat section longer or shorter.";
+                    "Drag along the route to place the crest or dip.";
+                case Grip.Deck: return "Drag to make the level run longer or shorter.";
                 default: return "";
             }
         }
@@ -575,11 +586,14 @@ namespace Noodle.Mod
                     {
                         bool peak = drag.Kind == Grip.Peak;
                         double station = Design.ProjectStation(drag.Point.xz + delta);
-                        double length = peak ? station : Math.Max(0, station - Design.Slope.LevelStart);
-                        double current = peak ? Design.Slope.LevelStart : Design.Slope.LevelEnd - Design.Slope.LevelStart;
-                        if (Design.SlideNodes) length = Math.Round(length, 2);
-                        if (Math.Abs(length - current) > .005)
+                        double length = Math.Round(peak ? station : Math.Max(0, station - Design.Slope.LevelStart), 2);
+                        // While snapped, the pointer and the displayed handle can differ.
+                        // Only submit a new request when the pointer actually moved.
+                        if (Math.Abs(length - drag.Value) > .005)
+                        {
+                            dragging.Value = length;
                             Command((peak ? "set-peak:" : "set-deck:") + length.ToString(CultureInfo.InvariantCulture));
+                        }
                     }
                 }
                 else if (travelled && (drag.Kind == Grip.Centre || drag.Kind == Grip.CentreA || drag.Kind == Grip.CentreB))

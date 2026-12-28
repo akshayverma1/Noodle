@@ -34,7 +34,7 @@ namespace Noodle.Mod
         }
 
         internal static string Prepare(EntityManager em, TerrainSystem terrain, DrawSession draft,
-            HighwayCatalog.Entry road, out RoadPlan plan)
+            HighwayCatalog.Entry road, out RoadPlan plan, bool snap = true)
         {
             plan = null;
             var path = draft.Path;
@@ -61,7 +61,7 @@ namespace Noodle.Mod
                 return "The curve misses a point. Widen the tightest bend.";
             if (draft.Intersections && (!road.Rail || draft.First.Junction || draft.Last.Junction))
             {
-                string issue = drawing.Intersect(em, terrain, draft, road, minSpan, ref fit);
+                string issue = drawing.Intersect(em, terrain, draft, road, minSpan, snap, ref fit);
                 if (issue != null) return issue;
                 path = draft.Path;
             }

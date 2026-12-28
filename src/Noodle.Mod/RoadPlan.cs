@@ -22,12 +22,12 @@ namespace Noodle.Mod
         internal HighwayCatalog.Entry BuildType, SecondType;
         internal NetworkDesign Design;
         internal DrawPlan Drawing;
-        // Only an individual, between-node pick can insert or remove a node.
         internal MoveEdit[] Moves;
-        internal System.Collections.Generic.List<ConnectRecord.Section> Restore, Remove;
+        internal RunCuts RunCuts;
+        internal System.Collections.Generic.List<TopologyRecord.Section> Restore, Remove;
         internal bool Deletes(Entity id) => Remove != null && id != Entity.Null &&
-            Remove.Exists(part => part.Id == id || (part.Start == id || part.End == id) &&
-                !Restore.Exists(kept => kept.Start == id || kept.End == id));
+            (Remove.Exists(part => part.Id == id) || Remove.Exists(part => part.Start == id || part.End == id) &&
+                !Array.Exists(Courses, kept => kept.m_StartPosition.m_Entity == id || kept.m_EndPosition.m_Entity == id));
         internal MoveEdit Move => Moves?[0];
         internal HighwaySection Replaced;
         internal Entity ParentPreview, OtherParentPreview;
@@ -54,6 +54,8 @@ namespace Noodle.Mod
 
         internal Entity SplitSource(int index)
         {
+            if (RunCuts != null && index < RunCuts.Count && OriginalAt(index) == Entity.Null)
+                return Design.Chain.Sections[RunCuts.Source(index)].Id;
             if (Replaced != null && index < Design.SecondPart) return Replaced.Id;
             if (Move != null && index >= Move.Cut && index < Move.Cut + Move.Added)
                 return Move.ReplacementSource;

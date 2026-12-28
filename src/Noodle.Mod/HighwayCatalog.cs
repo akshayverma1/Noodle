@@ -23,6 +23,7 @@ namespace Noodle.Mod
             internal bool Rail => Track != TrackTypes.None;
             internal bool Path, CycleOnly;
             internal bool Road => !Path && !Rail;
+            internal bool AutomaticRoad => Road && (Highway || RegularStreet || RoadBuilder);
             internal int Group => Path ? 4 : Rail ? 3 : Highway ? 1 : 2;
             internal bool Matches(HighwaySection section) => section.Track == Track && section.Path == Path;
             internal string Name, PrefabName;
@@ -172,6 +173,17 @@ namespace Noodle.Mod
         }
         internal Entry Stock(int lanes) => lanes >= 1 && lanes <= Standard.Length ? At(Standard[lanes - 1]) : null;
 
+        // An explicit pick or a snapped end can be any network, including a
+        // port gate. Without either, use the same streets as lane matching.
+        internal Entry DrawType(Entity choice, Entity source)
+        {
+            if (choice != Entity.Null && Find(choice) is Entry selected) return selected;
+            if (source != Entity.Null && Find(source) is Entry snapped) return snapped;
+            return Stock(2) ?? Stock(1) ??
+                entries.Find(e => e.RegularStreet && e.Lanes == 1 && e.Back == 1) ??
+                entries.Find(e => e.AutomaticRoad || e.Custom || !e.Road);
+        }
+
         internal Entry TrackChange(ConnectSession session, bool outgoing, Entry branch, int sign)
         {
             var point = outgoing ? session.A : session.B;
@@ -290,8 +302,7 @@ namespace Noodle.Mod
             for (int i = 0; i < options.Count; i++)
             {
                 var item = options[i];
-                if (!item.Road || item.Highway != prior.Highway || !item.Fits(lanes, back) ||
-                    !item.Highway && !item.RegularStreet && !item.RoadBuilder) continue;
+                if (!item.AutomaticRoad || item.Highway != prior.Highway || !item.Fits(lanes, back)) continue;
                 float score = (item.Custom == prior.Custom ? 0 : 4) + Math.Abs(item.Speed - prior.Speed) * 3 +
                     Math.Abs(item.Width - prior.Width - (lanes + back - prior.Lanes - prior.Back) * 4);
                 if (score >= best) continue;

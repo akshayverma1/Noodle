@@ -1,5 +1,6 @@
 using System;
 using Colossal.Mathematics;
+using Noodle.Core;
 using Unity.Mathematics;
 
 namespace Noodle.Mod
@@ -106,7 +107,7 @@ namespace Noodle.Mod
                 float error = 0;
                 for (int i = 1; i < samples; i++)
                     error = math.max(error, MathUtils.Distance(c.xz, points[i], out ts[i]));
-                if (error < .012f || pass == 3 && error < .12f) return true;
+                if (error < .012f || pass == 3 && error <= NativeFit.PositionTolerance) return true;
             }
             return bestFit;
         }

@@ -118,7 +118,7 @@ namespace Noodle.Mod
             // belongs to the smaller arm. The first new node has to clear
             // the larger pavement, including the cut back towards the fork.
             if (point.SharedTaper) width = math.max(width, source.Transition.Narrow.Width);
-            float endRadius = math.max(4f, road.Width * .5f);
+            float endRadius = JunctionGrade.EndRadius(road.Width);
             point.nodeClearance = width * .5f + endRadius + .1f;
             point.nodeInset = endRadius * .5f;
             if (source.Rail && (point.Interior || point.AtJunction))

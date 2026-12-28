@@ -139,6 +139,118 @@ namespace Noodle.Tests
             var manual = new SlopeProfile(new[] { 0d, 98, 100, 160, 200 }, 0, 0, 0, 0,
                 SlopeShape.Crest, 0, true, 4.9, peak: 1);
             Near(SlopeStations.Fit(road, manual, fixedNodes: new[] { 2 })[1], 98);
+            // Change reuses nodes within each uninterrupted run. Keep maps
+            // the two controls back to real nodes, even near either end.
+            double[] single = { 0, 100 };
+            var deckProfile = new SlopeProfile(new[] { 0d, 25, 60, 100 }, 0, 0, 0, 0,
+                SlopeShape.Crest, value: 2, peak: 1, plateauEnd: 2);
+            var inserted = SlopeStations.Change(single, deckProfile, null, out var ids);
+            Near(inserted.Length, 4);
+            Near(inserted[1], 25); Near(inserted[2], 60);
+            Near(ids[0], 0); Near(ids[1], 3);
+            var withPin = SlopeStations.Change(new[] { 0d, 40, 80, 100 }, deckProfile, new[] { 1 }, out ids);
+            Near(withPin.Length, 5); Near(withPin[ids[1]], 40); Near(withPin[ids[2]], 60);
+            Near(withPin[1], 25); Near(withPin[ids[3]], 100);
+            var shifted = SlopeStations.Change(new[] { 0d, 30, 75, 100 }, deckProfile, null, out ids);
+            Near(shifted.Length, 4); Near(shifted[ids[1]], 25); Near(shifted[ids[2]], 60);
+            // At 20%, a 125 m climb has easing points at 25 and 100 m.
+            // Taking either with only one spare node leaves a 100 m span
+            // that Parallel would have to split. Keep the lane change at 180.
+            foreach (double peak in new[] { 125d, 235d })
+            {
+                var profile = new SlopeProfile(new[] { 0d, peak, 360 }, 0, 0, 0, 0,
+                    SlopeShape.Crest, value: 1.25, peak: 1);
+                var placed = SlopeStations.Change(new[] { 0d, 60, 120, 180, 240, 300, 360 },
+                    profile, new[] { 3 }, out ids);
+                Near(placed.Length, 7);
+                Near(placed[ids[3]], 180);
+                Near(placed[peak == 125 ? 2 : 4], peak);
+                for (int i = 1; i < placed.Length; ++i)
+                    if (placed[i] - placed[i - 1] > NativeFit.MaxLength)
+                        throw new Exception("An optional easing point left an overlong span");
+            }
+            var snapped = SlopeStations.SnapLevel(road, 53, 145);
+            Near(snapped.Start, 45); Near(snapped.End, 160);
+            snapped = SlopeStations.SnapLevel(road, 151, 165);
+            Near(snapped.Start, 100); Near(snapped.End, 160);
+            snapped = SlopeStations.SnapLevel(new[] { 0d, 50, 100 }, 35, 65);
+            Near(snapped.Start, 50); Near(snapped.End, 50);
+            // A level or evenly graded road does not need extra easing cuts.
+            var flat = new SlopeProfile(new[] { 0d, 34, 68 }, 0, 0, 0, 0);
+            Near(SlopeStations.EasingPoints(flat).Count(), 0);
+            var hundred = new[] { 0d, 100 };
+            var defaults = new SlopeProfile(hundred, 0, 8, 0, 0);
+            Near(defaults.Grade, 10);
+            Near(defaults.GradeAt(10), 5);
+            Near(defaults.GradeAt(90), 5);
+            Near(defaults.Height(20), 1);
+            Near(defaults.Height(80), 7);
+            foreach (var (into, away) in new[] { (10d, 35d), (65, 15), (0, 15), (20, 0), (40, 60),
+                                                (0, 100), (100, 0), (0, 0), (3.7, 96.3) })
+            {
+                // Approach and departure parabolas integrate their mean grades.
+                double rise = .01 * (8 * (100 - into - away) + 5 * into + 3 * away);
+                var fixedEnds = new SlopeProfile(hundred, 0, rise, 2, -2, easeIn: into, easeOut: away);
+                var freeA = new SlopeProfile(hundred, 0, 0, 2, -2, SlopeShape.End,
+                    byHeight: false, value: 8, fromEnd: true, easeIn: into, easeOut: away);
+                Near(fixedEnds.Grade, 8);
+                Near(fixedEnds.End, rise);
+                Near(freeA.Rise, rise);
+                Near(freeA.Start, rise);
+                Near(freeA.End, 0);
+                Near(fixedEnds.GradeAt(into), 8);
+                Near(fixedEnds.Height(into), .05 * into);
+                Near(fixedEnds.Height(100 - away), rise - .03 * away);
+                if (into > 0) Near(fixedEnds.GradeAt(into / 2), 5);
+                if (away > 0) Near(fixedEnds.GradeAt(100 - away / 2), 3);
+                for (int i = 0; i <= 100; ++i)
+                {
+                    Near(freeA.Height(100 - i), fixedEnds.Height(i));
+                    Near(freeA.GradeAt(100 - i), -fixedEnds.GradeAt(i));
+                }
+                foreach (double at in SlopeStations.EasingPoints(fixedEnds))
+                    if (!(at > 0 && at < 100)) throw new Exception("Easing created an endpoint twice");
+            }
+            foreach (int sign in new[] { -1, 1 })
+            {
+                // 100 m approach, 40 m level, 200 m return. The 35% end
+                // of each parabola faces the level part on both sides.
+                var top = new SlopeProfile(new[] { 0d, 100, 140, 340 }, 0, 0, 0, 0, SlopeShape.Crest,
+                    peak: 1, plateauEnd: 2, value: sign * 7.75, easeIn: 10, easeOut: 35);
+                Near(top.Grade, sign * 10);
+                Near(top.ReturnGrade, -sign * 5);
+                Near(top.GradeAt(5), sign * 5);
+                Near(top.GradeAt(82.5), sign * 5);
+                Near(top.GradeAt(120), 0);
+                Near(top.GradeAt(175), -sign * 2.5);
+                Near(top.GradeAt(330), -sign * 2.5);
+                foreach (double at in new[] { 10d, 65, 210, 320 })
+                    Near(SlopeStations.EasingPoints(top).Min(x => Abs(at - x)), 0);
+                var capped = new SlopeProfile(new[] { 0d, 150, 190, 340 }, 0, 0, 0, 0, SlopeShape.Crest,
+                    peak: 1, plateauEnd: 2, byHeight: false, value: sign * 10, limit: 7.75, easeIn: 10, easeOut: 35);
+                Near(capped.LevelStart, 100);
+                Near(capped.LevelEnd, 140);
+                for (int i = 0; i <= 340; i++) Near(capped.Height(i), top.Height(i));
+            }
+            var dense = Enumerable.Range(0, 12).Select(i => Enumerable.Range(0, 4)
+                .Select(j => Pt(i * 12 + j * 4, 0, (i * 12 + j * 4) * .02)).ToArray()).ToArray();
+            var combined = SpanReduction.Reduce(dense, null, out var map);
+            Near(combined.Length, 2);
+            Near(combined[0][3].X, 72);
+            Near(combined[1][3].Z, 144 * .02);
+            Near(map[0], 0); Near(map[6], 1); Near(map[12], 2);
+            Near(map.Count(v => v < 0), 10);
+            combined = SpanReduction.Reduce(dense, i => i == 2 || i == 10, out map);
+            Near(combined.Length, 3); Near(map[2], 1); Near(map[10], 2);
+            Near(combined[0][3].X, 24); Near(combined[1][3].X, 120);
+            Near(SpanReduction.Reduce(corner, null, out _).Length, 2);
+            var splitCrest = new[] {
+                new[] { Pt(0, 0, 0), Pt(10, 0, 0), Pt(20, 0, 2), Pt(30, 0, 2) },
+                new[] { Pt(30, 0, 2), Pt(40, 0, 2), Pt(50, 0, 0), Pt(60, 0, 0) }
+            };
+            Near(SpanReduction.Reduce(splitCrest, null, out _).Length, 2);
+            Console.WriteLine("PASS dense road reduction, even spacing, protected nodes, corner and crest");
+            Console.WriteLine("PASS single-section crest, level run, pinned split, reuse and snap back");
             Console.WriteLine("PASS offset mouths, grade stations and sliding on either side of fixed junctions");
             double[] x = { 0, 35, 80, 150, 225, 320, 430 };
             foreach (double e in new[] { 0d, 13, 40, 1000 })

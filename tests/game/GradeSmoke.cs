@@ -221,7 +221,17 @@ namespace Noodle.Mod
                         tool.Command("set-grade:2.5");
                         tool.TestLimits = true;
                     }
-                    else tool.Command("set-ease:0");
+                    else
+                    {
+                        tool.Command("set-easeIn:35");
+                        tool.Command("set-easeOut:-5");
+                        tool.Command("flipSlope");
+                        if (tool.Design.EaseIn != 0 || tool.Design.EaseOut != 35)
+                            throw new Exception("Switch moved fixed-end easing to the wrong side");
+                        tool.Command("flipSlope");
+                        tool.Command("set-easeIn:0");
+                        tool.Command("set-easeOut:0");
+                    }
                 }
                 if (step == 67)
                 {
@@ -241,8 +251,13 @@ namespace Noodle.Mod
                     }
                     if (index == 0)
                     {
-                        if (tool.Design.Slope.Ease != 0) throw new Exception("Constant slope ignored");
-                        tool.Command("easeAuto");
+                        var fixedEnds = tool.Design.Slope;
+                        if (!tool.CanReset || Math.Abs(fixedEnds.GradeAt(0) - fixedEnds.Grade) > .001 ||
+                            Math.Abs(fixedEnds.GradeAt(fixedEnds.Length) - fixedEnds.Grade) > .001)
+                            throw new Exception("Constant slope ignored");
+                        tool.Command("resetValues");
+                        if (tool.CanReset || tool.Design.SlopeMode != SlopeShape.Between)
+                            throw new Exception("Reset changed the fixed-end mode or left changes pending");
                     }
                 }
                 if (step == 74 && index == 3)
@@ -278,7 +293,15 @@ namespace Noodle.Mod
                     var slope = tool.Design.Slope;
                     var plan = tool.Pending;
                     if (plan?.Originals == null || slope == null) throw new Exception("No slope plan " + tool.BuildStatus);
-                    if (!slope.Ease.Equals(slope.MaxEase * .5)) throw new Exception("Expected automatic ease");
+                    if (tool.Design.EaseIn != SlopeProfile.DefaultEase || tool.Design.EaseOut != SlopeProfile.DefaultEase)
+                        throw new Exception("Expected default easing at both ends");
+                    if (index == 0)
+                    {
+                        double halfEase = slope.Length * SlopeProfile.DefaultEase / 200;
+                        if (Math.Abs(slope.GradeAt(halfEase) - slope.Grade * .5) > .001 ||
+                            Math.Abs(slope.GradeAt(slope.Length - halfEase) - slope.Grade * .5) > .001)
+                            throw new Exception("Reset did not restore the fixed-end easing curves");
+                    }
                     if (test.Crossing)
                     {
                         float clearance = GapBetween(plan, test.Seed.Courses[7].m_Curve);

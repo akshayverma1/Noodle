@@ -374,9 +374,50 @@ export async function checkPicker(catalog, state, render) {
         checkControlEdges();
         const before = mode === 3 && rect(one(".noodle-influence .noodle-field"));
         Object.assign(state, { picked: true, placing: mode === 3, selectedNodes: 1 });
+        if (mode === 7) Object.assign(state, { affectedNodes: 0, changeNodes: true, peak: 40, peakMin: .1, peakMax: 79.9,
+            deck: 0, deckLimit: 39.9, levelStart: 40, returnLength: 80,
+            easeIn: catalog.defaultEase, easeOut: catalog.defaultEase, byHeight: true, rise: 2 });
         render();
         await tick();
         checkControlEdges();
+        if (mode === 5 || mode === 7 || mode === 8) {
+            const nodes = one(".noodle-slope .noodle-choice, .noodle-network .noodle-choice");
+            check(nodes?.textContent === "NodesKeepChange", "Missing node choices in tool " + mode);
+            fits(nodes);
+        }
+        if (mode === 7) {
+            const snap = () => one('.noodle-switches [aria-label="Snap"]');
+            const wasOn = state.snap;
+            await click(snap());
+            check(state.snap !== wasOn && snap().getAttribute("aria-pressed") === String(state.snap),
+                "Slope Snap button should toggle and show its new state");
+            all(".noodle-slope .noodle-option").forEach(fits);
+            for (const label of ["Position", "Level run", "Ease in", "Ease out"])
+                check(rect(one('.noodle-slope .noodle-track[aria-label="' + label + '"]')).width > 0,
+                    "Missing " + label + " slider on a single section");
+            for (const label of ["Ease in", "Ease out"]) {
+                const row = one('.noodle-slope .noodle-field[data-noodle-title="' + label + '"]');
+                fits(row);
+                fits(row.querySelector(".noodle-line"));
+                check(row.querySelector(".noodle-unit").textContent === "%" && row.querySelector("input").value === "20",
+                    "Incorrect " + label + " percentage");
+                check(row.querySelector(".noodle-secondary").textContent === "8 / 16 m", "Missing " + label + " distances");
+            }
+            // Keep the two metre readings beside the label even on long routes.
+            Object.assign(state, { levelStart: 4599.5, returnLength: 4449.5 });
+            render();
+            await tick();
+            for (const line of all(".noodle-slope .noodle-line")) {
+                const reading = line.querySelector(".noodle-secondary");
+                if (!reading) continue;
+                const caption = document.createRange(), distance = document.createRange();
+                caption.selectNodeContents(line.querySelector(".noodle-label"));
+                distance.selectNodeContents(reading);
+                check(caption.getClientRects().length === 1 && distance.getClientRects().length === 1 &&
+                    rect(distance).left - rect(caption).right >= 4 * parseFloat(getComputedStyle(document.documentElement).fontSize),
+                    "Crowded slope distances in " + line.textContent);
+            }
+        }
         if (mode === 3) {
             check(Math.abs(rect(one(".noodle-influence .noodle-field")).top - before.top) < .25,
                 "Selecting a node shifted Stiffness");
@@ -406,7 +447,7 @@ export async function checkPicker(catalog, state, render) {
                 await tick();
                 checkControlEdges();
                 const pairs = all(".noodle-network .noodle-choice .noodle-toggle");
-                check(pairs.length === 2, "Missing Parallel side or direction");
+                check(pairs.length === 3, "Missing Parallel nodes, side or direction");
                 for (const pair of pairs) {
                     const [left, right] = pair.children;
                     fits(left);

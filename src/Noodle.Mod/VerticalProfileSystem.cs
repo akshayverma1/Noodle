@@ -53,7 +53,7 @@ namespace Noodle.Mod
                 var tag = tagged ? EntityManager.GetComponentData<PlannedCurve>(entity) : default;
                 bool matched = tagged && CourseSlice.Match(tag.Curve, current, out interval, out requested);
                 bool preserve = creation.m_Original == Entity.Null &&
-                    (plan.Restore != null || plan.CopySources != null || plan.Move?.Added > 0);
+                    (plan.Restore != null || plan.CopySources != null || plan.Move?.Added > 0 || plan.RunCuts != null);
                 int index = matched ? tag.Index : -1;
                 if (!matched && creation.m_Original == Entity.Null)
                 {
@@ -84,7 +84,7 @@ namespace Noodle.Mod
                     if (source != Entity.Null)
                         RoadAttachments.Restore(EntityManager, entity, source, plan.Move?.Removed == 2
                             ? RoadAttachments.Reversed(EntityManager, source, original) : plan.CopyFlipped);
-                    if ((plan.Move != null || plan.Restore != null) && (interval.x > 0 || interval.y < 1))
+                    if (interval.x > 0 || interval.y < 1)
                         (cuts ??= new List<Cut>()).Add(new Cut(index, entity, interval));
                 }
                 // Adjacent parts share exactly the same new node. Use the
@@ -113,7 +113,7 @@ namespace Noodle.Mod
             { Index = index; Id = id; Interval = interval; }
         }
 
-        // Terrain under a dragged or restored road may suggest a new quay or portal.
+        // Terrain under a copied, dragged or restored road may suggest a new quay or portal.
         // Rejoin only that kind of cut in our transient definitions. Leave
         // actual junctions, length limits and auxiliary networks alone.
         private void RestoreCourses(RoadPlan plan, List<Cut> cuts)

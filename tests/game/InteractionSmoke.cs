@@ -212,6 +212,18 @@ namespace Noodle.Mod
             if (step == 0)
             {
                 quitAt = UnityEngine.Time.realtimeSinceStartup + 360;
+                foreach (var gate in tool.Highways.Entries)
+                {
+                    if (gate.PrefabName != "HarborGateRoad01") continue;
+                    var catalog = tool.Highways;
+                    var street = PracticeStreet(1, 1);
+                    Need(!gate.AutomaticRoad && catalog.DrawType(Entity.Null, street.Prefab) == street &&
+                        catalog.Variant(PracticeStreet(2, 1).Prefab, 1, 1)?.RegularStreet == true,
+                        "Auto selected a special road for an ordinary street");
+                    Need(catalog.DrawType(gate.Prefab, street.Prefab) == gate &&
+                        catalog.DrawType(Entity.Null, gate.Prefab) == gate, "Draw lost the selected port gate");
+                    Mod.Log.Info($"PASS {gate.Name} available by choice or snap, ordinary streets stay ordinary");
+                }
                 var courses = new List<NetCourse>();
                 var types = new List<Entity>();
                 void Straight(float3 from, float3 to, int lanes, float3? logical = null, bool street = false, int back = 0)

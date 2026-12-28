@@ -42,9 +42,10 @@ namespace Noodle.Core
         public readonly double StartRate, EndRate;
         public readonly bool Eased;
         internal readonly int First, Last;
+        internal readonly double? Departure;
 
         internal Clothoid(double start, double end, double length, int first, int last,
-            bool eased = false, double startRate = 0, double endRate = 0)
+            bool eased = false, double startRate = 0, double endRate = 0, double? departure = null)
         {
             Start = start;
             End = end;
@@ -54,6 +55,7 @@ namespace Noodle.Core
             Eased = eased;
             StartRate = startRate;
             EndRate = endRate;
+            Departure = departure;
         }
 
         public double CurvatureAt(double t) => !Eased ? Start + (End - Start) * t :
@@ -88,6 +90,12 @@ namespace Noodle.Core
         internal bool IsCorner { get; }
         private readonly NativeSegment[] surveyCurves;
         private readonly int[] lastSamples;
+        private readonly Dictionary<int, LanePose> departures;
+        internal IEnumerable<double> DrawJoins()
+        {
+            if (departures != null)
+                foreach (int index in departures.Keys) yield return stations[index];
+        }
         private bool measured => surveyCurves != null;
         public IReadOnlyList<double> CornerStations { get; private set; } = Array.Empty<double>();
         public VerticalCurve Vertical { get; }
@@ -115,6 +123,11 @@ namespace Noodle.Core
         // that have checked the actual shared node may allow these seams.
         public static bool TrySurveyConnected(IReadOnlyList<LanePose[]> curves, out ConnectPath path) =>
             ReadBeziers(curves, true, out path, true);
+
+        // At a lane change the incoming and outgoing centrelines can have
+        // different positions at the same station. Start on the outgoing one.
+        public (double Start, double End, LanePose First) SurveySection(int index) =>
+            (index == 0 ? 0 : stations[lastSamples[index - 1]], stations[lastSamples[index]], surveyCurves[index].At(0));
 
         // A display profile for existing, topologically connected geometry.
         // The two physical mouths at a single node can be offset on all
@@ -180,8 +193,8 @@ namespace Noodle.Core
             {
                 double next = Math.Min(end, stations[index++]);
                 // A split can land on an existing sample to within rounding.
-                if (next - start < 1e-8) continue;
                 if (end - next < 1e-8) next = end;
+                else if (next - start < 1e-8) continue;
                 int count = 2 * (int)Math.Ceiling((next - start) / .5);
                 for (int i = 1; i < count; i++)
                     yield return start + (next - start) * i / count;
@@ -248,11 +261,25 @@ namespace Noodle.Core
             }
             // Designed roads have a curvature law for every span. Surveys
             // and displaced corners already supplied their own samples above.
+            List<double> corners = null;
             foreach (var piece in pieces)
             {
                 Eased |= piece.Eased;
                 double start = stations[piece.First], span = stations[piece.Last] - start;
-                for (int i = piece.First; i <= piece.Last; i++)
+                int first = piece.First;
+                if (piece.Departure.HasValue)
+                {
+                    // A straight can meet a curve with a different curvature
+                    // or another straight at a corner. Keep both sides at the
+                    // same station and height without duplicating a sample.
+                    var p = plan[first];
+                    double tx = Math.Cos(piece.Departure.Value), ty = Math.Sin(piece.Departure.Value);
+                    if (tx * p.Tx + ty * p.Ty < .99999) (corners ??= new List<double>()).Add(start);
+                    departures ??= new Dictionary<int, LanePose>();
+                    departures.Add(first, new LanePose(p.X, p.Y, p.Z, tx, ty, piece.Start, piece.RateAt(0)));
+                    ++first;
+                }
+                for (int i = first; i <= piece.Last; i++)
                 {
                     var p = plan[i];
                     double t = (stations[i] - start) / span;
@@ -260,6 +287,7 @@ namespace Noodle.Core
                         piece.CurvatureAt(t), piece.RateAt(t));
                 }
             }
+            if (corners != null) CornerStations = corners.AsReadOnly();
         }
 
         // The central 16% linearly blends entry and exit grade. Elevation is
@@ -398,16 +426,19 @@ namespace Noodle.Core
         }
 
         /// <summary>Sample at a horizontal distance in metres, clamped to the path.</summary>
-        public LanePose At(double d)
+        public LanePose At(double d) => At(d, false);
+
+        internal LanePose At(double d, bool departing)
         {
             if (double.IsNaN(d)) throw new ArgumentOutOfRangeException(nameof(d));
             if (d <= 0) return Points[0];
             if (d >= Length) return Points[Points.Count - 1];
 
             int i = Array.BinarySearch(stations, d);
-            if (i >= 0) return Points[i];
+            if (i >= 0) return departing && departures != null && departures.TryGetValue(i, out var outgoing)
+                ? outgoing : Points[i];
             i = ~i;
-            var a = Points[i - 1];
+            var a = departures != null && departures.TryGetValue(i - 1, out var next) ? next : Points[i - 1];
             if (measured)
             {
                 int join = Array.BinarySearch(lastSamples, i - 1);

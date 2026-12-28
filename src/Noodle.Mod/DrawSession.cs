@@ -70,6 +70,37 @@ namespace Noodle.Mod
             return !skipped;
         }
 
+        internal static bool NearNode(Bezier4x3 axis, float3 at, bool end) =>
+            math.distance(at.xz, (end ? axis.d : axis.a).xz) <=
+            math.min(HighwayLanes.SnapMetres, .3f * math.distance(axis.a.xz, axis.d.xz));
+
+        // A Bezier parameter is not a distance. Project the contact onto the
+        // original drawing in placement order, including across a fit seam.
+        internal static double Project(ConnectPath path, float3 point, double at, double from, double to)
+        {
+            for (int j = 0; j < 4; ++j)
+            {
+                var pose = path.At(at);
+                double shift = (point.x - pose.X) * pose.Tx + (-point.z - pose.Y) * pose.Ty;
+                at = Math.Min(to, Math.Max(from, at + shift));
+            }
+            return at;
+        }
+
+        // A shallow crossing can run right past a through node. The node
+        // must already lie on the drawing, in both plan and elevation.
+        internal static bool TryCrossingNode(ConnectPath path, float3 node, double crossing,
+            double minSpan, out double at)
+        {
+            at = Project(path, node, crossing, Math.Max(0, crossing - HighwayLanes.SnapMetres),
+                Math.Min(path.Length, crossing + HighwayLanes.SnapMetres));
+            if (crossing <= 0 || crossing >= path.Length || at < minSpan || path.Length - at < minSpan) return false;
+            var pose = path.At(at);
+            double dx = pose.X - node.x, dy = pose.Y + node.z;
+            return dx * dx + dy * dy <= NativeFit.PositionTolerance * NativeFit.PositionTolerance &&
+                Math.Abs(pose.Z - node.y) <= NativeFit.HeightTolerance;
+        }
+
         internal bool Current(EntityManager em) => !Attached || Road.Current(em) &&
             (Node == Entity.Null || HighwaySection.Degree(em, Node) == (Junction ? Math.Max(2, degree) : 1) &&
                 em.GetComponentData<Game.Net.Node>(Node).m_Position.Equals(At));
@@ -101,6 +132,10 @@ namespace Noodle.Mod
     internal sealed class DrawSession
     {
         private List<DrawPoint> points = new List<DrawPoint>();
+        // Placement order, one choice per span including the closing edge.
+        // Reshaping or raising a point never changes the neighbouring choices.
+        private List<bool> straight = new List<bool>();
+        internal bool LastStraight => straight.Count > 0 && straight[straight.Count - 1];
         internal int Count => points.Count;
         internal DrawPoint this[int index] => points[index];
         internal DrawPoint First => Count > 0 ? points[0] : default;
@@ -118,6 +153,7 @@ namespace Noodle.Mod
         internal void Clear(string message = "")
         {
             points.Clear();
+            straight.Clear();
             Closed = Review = false;
             Path = null;
             Message = message;
@@ -152,12 +188,13 @@ namespace Noodle.Mod
 
         // Only the two outer points can be joined to other roads. A last
         // snapped point ends the draft and shows the junction for review.
-        internal bool Add(DrawPoint p)
+        internal bool Add(DrawPoint p, bool line = false)
         {
             if (Review || !math.all(math.isfinite(p.At)) ||
                 Count > 0 && math.distancesq(points[Count - 1].At.xz, p.At.xz) < .01f ||
                 p.Attached && First.Road?.Id == p.Road.Id) return false;
-            if (p.Same(First) && CanClose) { Close(); return true; }
+            if (p.Same(First) && CanClose) { Close(line); return true; }
+            if (Count > 0) straight.Add(line);
             points.Add(p.Raised(Height));
             Review = Last.Attached;
             Orient();
@@ -178,6 +215,7 @@ namespace Noodle.Mod
         internal bool Back()
         {
             if (Count == 0) return false;
+            if (straight.Count > 0) straight.RemoveAt(straight.Count - 1);
             if (Closed) Closed = false;
             else points.RemoveAt(Count - 1);
             if (Count != 0 && AutoGrade) Height = points[Count - 1].Offset;
@@ -196,17 +234,18 @@ namespace Noodle.Mod
         internal bool CloseOnRelease(int index, bool moved, bool overMap) =>
             CanClose && index == 0 && !moved && overMap;
 
-        private void Close()
+        private void Close(bool line = false)
         {
             if (!CanClose) return;
+            straight.Add(line);
             Closed = Review = true;
         }
 
-        internal DrawSession ClosingCandidate()
+        internal DrawSession ClosingCandidate(bool line = false)
         {
             if (!CanClose) return null;
-            var copy = (DrawSession)MemberwiseClone();
-            copy.Close();
+            var copy = PreviewCopy();
+            copy.Close(line);
             return copy;
         }
 
@@ -225,11 +264,18 @@ namespace Noodle.Mod
             Height = value;
         }
 
-        internal DrawSession Candidate(DrawPoint p)
+        private DrawSession PreviewCopy()
         {
             var copy = (DrawSession)MemberwiseClone();
             copy.points = new List<DrawPoint>(points);
-            return copy.Add(p) ? copy : null;
+            copy.straight = new List<bool>(straight);
+            return copy;
+        }
+
+        internal DrawSession Candidate(DrawPoint p, bool line = false)
+        {
+            var copy = PreviewCopy();
+            return copy.Add(p, line) ? copy : null;
         }
 
         internal void Edit(string command, Func<float3, float> terrainHeight = null)
@@ -258,7 +304,10 @@ namespace Noodle.Mod
                     break;
                 case "finish": if (Count >= 2) Review = true; break;
                 case "closeRoad": Close(); break;
-                case "extend": if (!Last.Attached) Closed = Review = false; break;
+                case "extend":
+                    if (Closed) Back();
+                    else if (!Last.Attached) Review = false;
+                    break;
                 case "defaults": Defaults(); break;
                 case "reset": Clear(); break;
                 case "g3": case "g2": Eased = command == "g3"; break;
@@ -328,7 +377,8 @@ namespace Noodle.Mod
                 var d = p.Heading(i == 0);
                 knots[i] = new LanePose(p.At.x, -p.At.z, z, d.x, -d.y);
             }
-            if (!ThroughSolver.TrySolve(knots, out var curve, Eased, lockStart: First.Extension, lockEnd: Last.Extension, closed: Closed))
+            if (!ThroughSolver.TrySolve(knots, out var curve, Eased, lockStart: First.Extension, lockEnd: Last.Extension,
+                closed: Closed, straight: straight))
             {
                 Message = "The curve doubles back or two points coincide. Drag a point to ease the turn.";
                 return;

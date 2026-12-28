@@ -6,12 +6,16 @@ param([switch]$Interactive, [switch]$Interactions, [switch]$Loop, [switch]$Round
     [switch]$Slide, [switch]$LoopUnder, [switch]$ReturnLoop, [switch]$Eased, [switch]$Flat, [switch]$Scan, [switch]$Mirror,
     [switch]$Flyover, [switch]$Underpass, [switch]$Examples, [switch]$Works, [switch]$Tour, [switch]$Pictures, [switch]$Inspect, [switch]$ReviewRoads, [switch]$ReviewGrades,
     [double]$Radius = 0, [ValidateRange(10,125)][int]$Spiral, [ValidateRange(0,89.99)][double]$Angle,
-    [ValidateRange(0,1800)][int]$Seconds = 0, [switch]$Gallery, [switch]$Logo, [string]$TrackPack)
+    [ValidateRange(0,1800)][int]$Seconds = 0, [switch]$Gallery, [switch]$Logo, [string]$TrackPack,
+    [ValidateSet('Grade','Steep','Deck','Spacing','Boundary')][string]$Junctions)
 $ErrorActionPreference = 'Stop'
 if ($TrackPack -and (!$Development -or !$Interactions -or [IO.Path]::GetExtension($TrackPack) -ne '.cok')) {
     throw 'Use a .cok asset pack with -Development -Interactions.'
 }
 if ($Logo -and $PSBoundParameters.Count -ne 1) { throw 'Run Logo alone on a fresh Plains map.' }
+if ($Junctions -and @($PSBoundParameters.Keys | Where-Object { $_ -notin 'Junctions','Development' }).Count) {
+    throw 'Run Junctions on a fresh Plains map, optionally with Development for Anarchy.'
+}
 if ($Gallery -and @($PSBoundParameters.Keys | Where-Object { $_ -notin 'Gallery','Development' }).Count) {
     throw 'Use Gallery on a fresh Plains map, optionally with Development for zero-gap ramps.'
 }
@@ -89,7 +93,7 @@ if (Test-Path -LiteralPath $once) { throw 'The game already has a pending runOnc
 if ($Development) {
     . (Join-Path $PSScriptRoot 'DevelopmentLoadout.ps1')
     $loadout = @(Get-NoodleDevelopmentMods $userData)
-    if ($Gallery) {
+    if ($Gallery -or $Junctions) {
         # Only the installed Anarchy integration is needed to let the
         # shoulders touch. Leave other tools out of the gallery city.
         $loadout = @($loadout | Where-Object { $_.Name -in 'Anarchy','Unified Icon Library' })
@@ -147,11 +151,20 @@ try {
         $arguments += ' --noodleLogo'
         $env:NOODLE_TEST_COPY = Join-Path $out 'TestCity.bin'
     }
-    if ($Gallery) {
-        $arguments += ' --noodleGallery --noodleFlat'
+    if ($Gallery -or $Junctions) {
+        $arguments += ' --noodleFlat'
         $env:NOODLE_TEST_COPY = Join-Path $out 'TestCity.bin'
-        & node (Join-Path $root 'tools\gallery-paths.mjs') (Join-Path $out 'centrelines.csv')
-        if ($LASTEXITCODE -ne 0) { throw 'Could not read the local shot plans.' }
+        if ($Junctions) {
+            $arguments += ' --noodleJunctions'
+            if ($Junctions -ne 'Grade') { $arguments += ' --noodleSteep' }
+            if ($Junctions -in 'Deck','Spacing','Boundary') { $arguments += ' --noodleDeck' }
+            if ($Junctions -in 'Spacing','Boundary') { $arguments += ' --noodleSpacing' }
+            if ($Junctions -eq 'Boundary') { $arguments += ' --noodleBoundary' }
+        } else {
+            $arguments += ' --noodleGallery'
+            & node (Join-Path $root 'tools\gallery-paths.mjs') (Join-Path $out 'centrelines.csv')
+            if ($LASTEXITCODE -ne 0) { throw 'Could not read the local shot plans.' }
+        }
         # Hide the game's HUD only in this disposable copy. The tool panel,
         # map handles and construction previews are the actual Noodle UI.
         Add-Content -LiteralPath (Join-Path $stage 'Noodle.css') -Encoding UTF8 -Value @'
@@ -223,6 +236,13 @@ body * { visibility: hidden !important; }
             throw "Incomplete logo captures. See $out\Noodle.log"
         }
         Write-Output "Logo captures in $logoFolder"
+        return
+    }
+    if ($Junctions) {
+        if ($game.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '\] +PASS junction captures\s*$' -Quiet)) {
+            throw "Incomplete junction captures. See $out\Noodle.log"
+        }
+        Write-Output "Junctions in $out\Junctions"
         return
     }
     if ($Gallery) {

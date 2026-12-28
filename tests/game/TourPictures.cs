@@ -131,8 +131,10 @@ namespace Noodle.Mod
             if (Design.Active)
             {
                 if (Design.Pick == null) return;
+                if (Design.CopyBeside)
+                    PreviewOverlay.DrawSelection(buffer, Design, null, null, false, CombHeight(Design.Path), CursorFraction);
                 PreviewOverlay.DrawNetwork(buffer, Design, Design.Pick, CombHeight(Design.Path), CursorFraction,
-                    Highways, NativeBlend());
+                    Highways, NativeBlend(), copy: plan);
             }
             else PreviewOverlay.Draw(buffer, Session, null, CombHeight(DisplayPath), CursorFraction, DisplayPath,
                 null, Connector, null, NativeBlend(), plan);

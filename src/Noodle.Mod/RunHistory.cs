@@ -16,6 +16,59 @@ namespace Noodle.Mod
         internal abstract string Prepare(EntityManager em, bool redo, bool anarchy, out RoadPlan plan);
     }
 
+    // Slope or Smooth can change several sections in one edit. The proposal is in
+    // selection order (followed by the branches), even on reversed roads.
+    internal sealed class RunCutRecord : TopologyRecord
+    {
+        internal override WorkMode Mode { get; }
+        private readonly bool followEdge;
+        private readonly bool[] reverse;
+        private readonly RunCuts cuts;
+
+        internal RunCutRecord(EntityManager em, RoadPlan plan, PreviewGeometry preview)
+        {
+            Mode = plan.Design.Mode;
+            cuts = plan.RunCuts;
+            followEdge = plan.Design.EndPick.FollowEdge;
+            var run = plan.Design.Chain;
+            reverse = run.Reverse.ToArray();
+            foreach (var road in run.Sections) before.Add(new Section(em, road.Id));
+            if (run.Branches != null)
+                foreach (var branch in run.Branches) before.Add(new Section(em, branch.Id));
+            for (int i = 0; i < preview.Count; ++i) AddPreview(em, preview.Roads[i]);
+        }
+
+        internal void Select(EntityManager em, NetworkDesign design, bool applied, HighwayCatalog catalog = null)
+        {
+            var frame = applied ? after : before;
+            int count = applied ? cuts.Count : reverse.Length;
+            var run = new RoadRun { Degrees = new int[count + 1] };
+            for (int i = 0; i < frame.Count; ++i)
+            {
+                var edge = HighwaySection.ReadHeight(em, frame[i].Id);
+                if (i >= count) (run.Branches ??= new List<HighwaySection>()).Add(edge);
+                else
+                {
+                    run.Sections.Add(edge);
+                    run.Reverse.Add(reverse[applied ? cuts.Source(i) : i]);
+                }
+            }
+            for (int i = 0; i <= count; ++i) run.Degrees[i] = HighwaySection.Degree(em, run.NodeAt(i));
+            RunRecord.Select(em, design, run, Mode, followEdge, catalog);
+        }
+
+        internal override string Prepare(EntityManager em, bool redo, bool anarchy, out RoadPlan plan)
+        {
+            plan = RestoreFrame(em, redo);
+            if (plan == null) return "This route has changed since the edit. Its current shape has been kept.";
+            plan.Design = new NetworkDesign { Anarchy = anarchy };
+            Select(em, plan.Design, !redo);
+            plan.RunCuts = redo ? cuts : cuts.Inverse();
+            plan.Heights = HeightEdits.For(em, plan);
+            return "Checking the recorded edit…";
+        }
+    }
+
     // Slope and Smooth relocate existing sections. Record the directed
     // cubics and the logical node centres separately, including side roads.
     // Replaying the solver would fit a different curve on every undo.
@@ -151,7 +204,11 @@ namespace Noodle.Mod
             return run;
         }
 
-        internal void Select(EntityManager em, NetworkDesign design, RoadRun run, HighwayCatalog catalog = null)
+        internal void Select(EntityManager em, NetworkDesign design, RoadRun run, HighwayCatalog catalog = null) =>
+            Select(em, design, run, Mode, followEdge, catalog);
+
+        internal static void Select(EntityManager em, NetworkDesign design, RoadRun run, WorkMode mode,
+            bool followEdge, HighwayCatalog catalog = null)
         {
             HighwayPick Endpoint(bool first)
             {
@@ -164,18 +221,18 @@ namespace Noodle.Mod
                     Position = em.GetComponentData<Node>(node).m_Position,
                     Direction = math.normalizesafe(fromEnd ? edge.Axis.d.xz - edge.Axis.c.xz : edge.Axis.a.xz - edge.Axis.b.xz) };
             }
-            design.Switch(Mode);
+            design.Switch(mode);
             design.Select(Endpoint(true));
             design.Select(Endpoint(false));
             design.Chain = run;
             // The internal validation plan needs just the picks and chain.
             if (catalog == null) return;
-            if (Mode == WorkMode.Smooth) design.SmoothGuide = run.SurveyMedians(em, catalog, out _);
+            if (mode == WorkMode.Smooth) design.SmoothGuide = run.SurveyMedians(em, catalog, out _);
             var curves = new LanePose[run.Count][];
             for (int i = 0; i < curves.Length; ++i)
                 curves[i] = NetworkDesign.Points(design.SmoothGuide?[i] ?? run.Axis(i));
             design.Path = ConnectPath.ExistingProfile(curves);
-            if (Mode != WorkMode.Slope) return;
+            if (mode != WorkMode.Slope) return;
             design.Stations = new double[run.Count + 1];
             for (int i = 0; i < run.Count; ++i)
                 design.Stations[i+1] = design.Stations[i] + MathUtils.Length(run.Axis(i).xz);

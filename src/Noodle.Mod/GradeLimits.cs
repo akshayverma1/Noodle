@@ -3,6 +3,7 @@ using Colossal.Mathematics;
 using Game.Net;
 using Game.Prefabs;
 using Noodle.Core;
+using Unity.Entities;
 using Unity.Mathematics;
 
 namespace Noodle.Mod
@@ -208,7 +209,9 @@ namespace Noodle.Mod
                 var peak = GradeExtrema.Measure(P(c.a), P(c.b), P(c.c), P(c.d));
                 // Coordinates in the native data are single precision.
                 if (peak.Magnitude <= limit + .0005 || peak.Magnitude - limit <= excess) continue;
-                var original = plan.OriginalAt(native ? geometry.PartIndex(i) : i);
+                int part = native ? geometry.PartIndex(i) : i;
+                var original = plan.OriginalAt(part);
+                if (original == Entity.Null && plan.RunCuts != null) original = plan.SplitSource(part);
                 if (em.HasComponent<Curve>(original) && !double.IsInfinity(peak.Magnitude))
                 {
                     var old = em.GetComponentData<Curve>(original).m_Bezier;

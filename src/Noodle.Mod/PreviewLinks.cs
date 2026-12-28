@@ -370,9 +370,17 @@ namespace Noodle.Mod
         {
             if (geometry.Count != plan.Courses.Length) return "This edit would change the number of sections.";
             var move = plan.Move;
+            var cuts = plan.RunCuts;
             Entity Original(int index, Entity node)
             {
                 var id = plan.OriginalAt(index);
+                if (id == Entity.Null && cuts != null)
+                {
+                    var host = plan.Design.Chain.Sections[cuts.Source(index)];
+                    if (node == host.Ends.m_Start || node == host.Ends.m_End) return host.Id;
+                    var far = plan.Design.Chain.Sections[cuts.LastSource(index)];
+                    return node == far.Ends.m_Start || node == far.Ends.m_End ? far.Id : Entity.Null;
+                }
                 if (id != Entity.Null || move == null) return id;
                 // A newly inserted grip has two new sections, and undo
                 // combines those sections. Compare the original approach
@@ -386,13 +394,24 @@ namespace Noodle.Mod
             }
             if (move?.Added == 2)
             {
-                var problem = CheckNewGrip(move, geometry.Roads, transit);
+                var problem = CheckNewNode(move.Run.Sections[move.Cut], move.Target.Reverse[move.Cut],
+                    geometry.Roads, move.Cut, transit);
                 if (problem != null) return problem;
+            }
+            if (cuts != null)
+            {
+                var run = plan.Design.Chain;
+                foreach (var group in cuts.Changes)
+                for (int j = group.Start; j + 1 < group.End; ++j)
+                {
+                    var problem = CheckNewNode(run.Sections[group.From], run.Reverse[group.From], geometry.Roads, j, transit);
+                    if (problem != null) return problem;
+                }
             }
             var junctions = new Dictionary<Entity, (Entity Preview, List<int> Arms)>();
             bool Attach(Entity original, Entity preview, int index)
             {
-                if (original == Entity.Null) return move?.Added == 2;
+                if (original == Entity.Null) return move?.Added == 2 || cuts != null;
                 if (Original(index, original) == Entity.Null) return false;
                 if (!junctions.TryGetValue(original, out var junction))
                     junctions.Add(original, junction = (preview, new List<int>()));
@@ -459,13 +478,11 @@ namespace Noodle.Mod
             return null;
         }
 
-        private string CheckNewGrip(MoveEdit edit, Entity[] roads, bool transit)
+        private string CheckNewNode(HighwaySection host, bool reverse, Entity[] roads, int i, bool transit)
         {
-            var i = edit.Cut;
             var a = roads[i];
             var b = roads[i + 1];
-            var host = edit.Run.Sections[i];
-            if (edit.Target.Reverse[i]) (a, b) = (b, a);
+            if (reverse) (a, b) = (b, a);
             var node = NodeAt(a, true);
             if (node != NodeAt(b, false)) return "The two sections would come apart at the new node.";
             if (transit && (host.Path || host.Rail)) return null;

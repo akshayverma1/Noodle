@@ -52,7 +52,7 @@ namespace Noodle.Mod
                         Include(road.Course.m_Curve.a);
                         Include(road.Course.m_Curve.d);
                     }
-                int count = edit.Design?.Chain?.Count ?? edit.Courses.Length;
+                int count = edit.RunCuts?.Count ?? edit.Design?.Chain?.Count ?? edit.Courses.Length;
                 for (int i = 0; i < count; ++i)
                 {
                     var c = edit.Courses[i].m_Curve;
