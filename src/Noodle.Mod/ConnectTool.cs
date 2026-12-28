@@ -82,7 +82,8 @@ namespace Noodle.Mod
         private OverlayRenderSystem overlay;
         private ToolOutputBarrier output;
         private TerrainSystem terrain;
-        private EntityQuery definitions, temporary, toolErrors, rejectedSupports;
+        private EntityQuery definitions, temporary, previewSurfaces, toolErrors, rejectedSupports;
+        private float? revealStarted;
         private CitySystem city;
         private Game.City.CityConfigurationSystem config;
         private ConnectPath preview;
@@ -144,6 +145,7 @@ namespace Noodle.Mod
         internal RoadPlan TestPlan;
         internal bool NativeAllowed => GetAllowApply();
         internal RoadPlan Pending => plan;
+        internal bool HasPreviewSurface => plan != null && PreviewGeometry.HasSurface(EntityManager, previewSurfaces, plan);
         internal bool ReceivedShiftClick => pressed && shiftedPress;
         internal bool ReceivedAltClick => pressed && altPress;
 #endif
@@ -165,6 +167,9 @@ namespace Noodle.Mod
             });
             definitions = GetDefinitionQuery();
             temporary = GetEntityQuery(ComponentType.ReadOnly<Temp>(), ComponentType.Exclude<Deleted>());
+            previewSurfaces = GetEntityQuery(ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Edge>(),
+                ComponentType.ReadOnly<EdgeGeometry>(), ComponentType.ReadOnly<Curve>(),
+                ComponentType.ReadOnly<PrefabRef>(), ComponentType.Exclude<Deleted>());
             rejectedSupports = GetEntityQuery(ComponentType.ReadOnly<Temp>(), ComponentType.ReadOnly<Game.Tools.Error>(),
                 ComponentType.ReadOnly<Game.Objects.Pillar>(), ComponentType.Exclude<Deleted>());
             toolErrors = GetEntityQuery(ComponentType.ReadOnly<Game.Notifications.Icon>(), ComponentType.ReadOnly<PrefabRef>(),
@@ -811,7 +816,7 @@ namespace Noodle.Mod
             if (hover != null) PreviewOverlay.NodeTargets(buffer, EntityManager, hover.Edge, hover);
             PreviewOverlay.Draw(buffer, Session, hover, CombHeight(DisplayPath), CursorFraction,
                 Replacing == Repick.None ? DisplayPath : null, hover != null ? guide : null,
-                Connector, guideType, plan != null && frames >= 2, hoverSubmitted && stillFrames >= 4, plan, Replacing);
+                Connector, guideType, NativeBlend(hover != null), plan, Replacing);
             DrawHandles(buffer);
             return inputDeps;
         }
@@ -945,6 +950,7 @@ namespace Noodle.Mod
                 return;
             }
             if (aimed != null && aimed.Edge == road.Edge && aimed.NearestLane == road.NearestLane &&
+                aimed.JunctionNode == road.JunctionNode &&
                 aimed.Transition?.Node == road.Transition?.Node &&
                 math.abs(aimed.Station - road.Station) < .001f &&
                 aimed.Curve(aimed.NearestLane).Equals(road.Curve(road.NearestLane)))
@@ -966,6 +972,36 @@ namespace Noodle.Mod
                 $"Snapped to {road.Transition.Through} → {road.Count} lanes · Lane {road.NearestLane}";
             Hint = aimHint = aimSession == null ? error :
                 $"{target} · {guide.Length:F0} m long · {guideType.Width:0.#} m wide";
+        }
+
+        private void SubmitPreview(RoadPlan next)
+        {
+            revealStarted = null;
+            next.Submit(EntityManager, output.CreateCommandBuffer());
+        }
+
+        // A placed draft can coexist with a cursor extension that has no
+        // game mesh of its own. Only reveal the surface for the visible plan.
+        private float NativeBlend(bool hover = false)
+        {
+            var visible = hover ? (hoverSubmitted ? hoverPlan : null) : plan;
+            int age = hover ? stillFrames - 4 : frames - 2;
+            if (visible == null || age < 0) return 0;
+            if (previewSurfaces.IsEmptyIgnoreFilter)
+            {
+                revealStarted = null;
+                return 0;
+            }
+            float now = UnityEngine.Time.realtimeSinceStartup;
+            if (!revealStarted.HasValue)
+            {
+                // Retry an unmatched draft at the same interval as validation.
+                // A failed fit can leave only the old junction's arms on screen.
+                if (visible.NativeCount == 0 && (age % 8 != 0 ||
+                    !PreviewGeometry.HasSurface(EntityManager, previewSurfaces, visible))) return 0;
+                revealStarted = now;
+            }
+            return math.smoothstep(0, .15f, now - revealStarted.Value);
         }
 
         // The transient mesh uses real temporary road definitions. Keep it
@@ -993,7 +1029,7 @@ namespace Noodle.Mod
                 DrawPlan.Prepare(EntityManager, terrain, drawAim, DrawType(drawAim), out hoverPlan);
             if (hoverPlan != null)
             {
-                hoverPlan.Submit(EntityManager, output.CreateCommandBuffer());
+                SubmitPreview(hoverPlan);
                 hoverSubmitted = true;
             }
             return deps;
@@ -1130,9 +1166,11 @@ namespace Noodle.Mod
             }
             inputDeps = HoverPreview(inputDeps, ghost && Design.Mode != WorkMode.Smooth);
             var pick = (Design.Placing || ReplacingStart) && hover != null ? hover : Design.Pick ?? hover;
-            if (pick == null && !run) return inputDeps;
+            bool moving = Design.Mode == WorkMode.Move;
+            if (pick == null && !run && !moving) return inputDeps;
             var buffer = overlay.GetBuffer(out var writers);
             writers.Complete();
+            if (moving && pick == null) return ShowSlopeNodes(buffer, inputDeps, null);
             if (Replacing != Repick.None && !ghost)
             {
                 DrawHandles(buffer);
@@ -1141,7 +1179,7 @@ namespace Noodle.Mod
             var display = ghost ? aimDesign : Design;
             if (run && ghost && display.Path != null)
                 Hint = $"{display.Path.Length:0.#} m · {display.Chain.Count} sections. Click to set {(ReplacingStart ? "A" : "B")}.";
-            if (hover != null && (Design.Mode == WorkMode.Move || Design.Mode == WorkMode.Split))
+            if (hover != null && Design.Mode == WorkMode.Split)
                 PreviewOverlay.NodeTargets(buffer, EntityManager, hover.First.Id, node: hover.Node);
             if (run)
             {
@@ -1149,14 +1187,14 @@ namespace Noodle.Mod
                     CombHeight(display.Path), CursorFraction);
                 if (display.CopyBeside && display.Path != null)
                     PreviewOverlay.DrawNetwork(buffer, display, display.Pick, CombHeight(display.Path), CursorFraction,
-                        Highways, ghost ? hoverSubmitted && stillFrames >= 4 : plan != null && frames >= 2);
+                        Highways, NativeBlend(ghost));
                 DrawHandles(buffer);
                 return ShowSlopeNodes(buffer, inputDeps, hover);
             }
             PreviewOverlay.DrawNetwork(buffer, display, pick, CombHeight(display.Path), CursorFraction,
-                Highways, ghost ? hoverSubmitted && stillFrames >= 4 : plan != null && frames >= 2, Design.Pick == null);
+                Highways, Design.Mode == WorkMode.Move ? 0 : NativeBlend(ghost), Design.Pick == null);
             DrawHandles(buffer);
-            return inputDeps;
+            return moving ? ShowSlopeNodes(buffer, inputDeps, hover) : inputDeps;
         }
 
         // Definitions create real temporary roads through the normal tool barrier.
@@ -1216,7 +1254,7 @@ namespace Noodle.Mod
 #if NOODLE_SMOKE
                 if (TestPlan != null) plan = TestPlan;
 #endif
-                plan?.Submit(EntityManager, output.CreateCommandBuffer());
+                if (plan != null) SubmitPreview(plan);
                 if (commit && plan == null && Design.Mode == WorkMode.Move)
                     Mod.Log.Info($"Move declined before preview: {BuildStatus}");
                 commitOnValidation = commit && plan != null;
@@ -1510,7 +1548,9 @@ namespace Noodle.Mod
             if (EntityManager.GetComponentData<Game.City.PlayerMoney>(city.City).money < cost)
             { retryGeometry = false; return false; }
             var type = plan.BuildType ?? Highways.Find(plan.Prefab);
-            if (plan.Start != null || plan.Design != null || plan.Drawing != null)
+            // Draw can end at an intentional dead end. Once the native tool
+            // accepts the geometry, missing lane routes are the game's concern.
+            if (plan.Start != null || plan.Design != null)
             {
                 string problem = links.Check(EntityManager, plan, geometry);
                 if (problem != null) { status = problem; return false; }

@@ -1,6 +1,7 @@
-/* Shared spacing scale in game UI units. Fixed offsets align the map
+/* Shared colours and spacing in game UI units. Fixed offsets align the map
    markers, plots and icons with their measured centres. */
 .noodle-workspace, .noodle-markers, .noodle-launcher {
+    --noodle-muted-icon: #98adbd;
     --noodle-space-xxs: 2rem;
     --noodle-space-xs: 4rem;
     --noodle-space-s: 6rem;
@@ -37,7 +38,8 @@
 }
 .noodle-editor { left: 60rem; }
 .noodle-row, .noodle-button, .noodle-pin { display: flex; flex-direction: row; align-items: center; }
-.noodle-badge, .noodle-check { display: flex; align-items: center; justify-content: center; margin-right: var(--noodle-space-m); }
+.noodle-badge, .noodle-check { display: flex; align-items: center; justify-content: center; }
+.noodle-lane-change .noodle-badge, .noodle-check { margin-right: var(--noodle-space-m); }
 .noodle-flex, .noodle-label, .noodle-title { flex-grow: 1; }
 .noodle-secondary { color: #bacee0; font-size: 13.5rem; }
 .noodle-icon {
@@ -49,6 +51,7 @@
     background-position: center;
     pointer-events: none;
 }
+.noodle-mask { mask-size: contain; mask-position: center; mask-repeat: no-repeat; }
 .noodle-icon-logo-small { width: 26rem; height: 26rem; }
 .noodle-bowl { position: relative; overflow: hidden; }
 .noodle-sheet { position: absolute; top: 0; left: 0; opacity: 0; pointer-events: none; }
@@ -145,7 +148,6 @@
 .noodle-points, .noodle-tooltip { padding-top: var(--noodle-space-l); padding-bottom: var(--noodle-space-l); }
 .noodle-points { min-height: 43rem; }
 .noodle-points > * + * { margin-left: var(--noodle-space-s); }
-.noodle-points .noodle-badge { margin-right: 0; }
 .noodle-point-line { flex-grow: 1; flex-basis: 0; height: 1rem; }
 .noodle-switches { justify-content: flex-start; }
 /* Inset belongs to the panel. Only consecutive controls add a gap. */
@@ -196,14 +198,11 @@
 .noodle-badge, .noodle-repick { width: 21rem; height: 21rem; border-radius: 11rem; }
 .noodle-repick { padding: 0; }
 .noodle-repick:hover .noodle-badge, .noodle-repick:focus .noodle-badge { border: 1rem solid white; }
-.noodle-badge {
-    color: #14283a; font-weight: bold; font-size: 13rem;
-}
-.noodle-a { background-color: #6ed8ff; }
-.noodle-b { background-color: #ffb660; }
-.noodle-badge.noodle-pending { background-color: transparent; }
-.noodle-a.noodle-pending { color: #6ed8ff; border: 1rem solid #6ed8ff; }
-.noodle-b.noodle-pending { color: #ffb660; border: 1rem solid #ffb660; }
+.noodle-a { --noodle-point-colour: #6ed8ff; }
+.noodle-b { --noodle-point-colour: #ffb660; }
+.noodle-badge { flex-shrink: 0; background-color: var(--noodle-point-colour); }
+.noodle-badge .noodle-icon { background-color: #14283a; }
+.noodle-badge.noodle-pending { background-color: var(--noodle-muted-icon); }
 .noodle-lane-result { font-weight: bold; }
 .noodle-field { min-height: 33rem; }
 .noodle-field-label { flex-grow: 1; flex-basis: 0; margin-right: var(--noodle-space-xl); }
@@ -251,11 +250,11 @@
 .noodle-road-link, .noodle-list-item {
     justify-content: flex-start; width: 100%;
     padding-top: var(--noodle-space-xs);
-    padding-right: var(--noodle-space-l);
     padding-bottom: var(--noodle-space-xs);
     padding-left: var(--noodle-space-l);
     text-align: left;
 }
+.noodle-road-link { padding-right: var(--noodle-space-l); }
 .noodle-road-line, .noodle-inline-road { width: 100%; }
 .noodle-road-info { min-width: 0; flex-grow: 1; flex-shrink: 1; flex-basis: 0; }
 .noodle-road-link .noodle-road-info { margin-right: var(--noodle-space-m); }
@@ -286,7 +285,7 @@
 .noodle-search:focus { border-color: #6cd6ff; }
 .noodle-road-list { min-height: 0; max-height: 536rem; flex-shrink: 1; overflow-y: auto; padding-bottom: var(--noodle-space-xxl); }
 .noodle-road-heading { margin-top: var(--noodle-space-m); margin-bottom: var(--noodle-space-xxs); color: #96defc; font-size: 13rem; font-weight: bold; }
-.noodle-road-end, .noodle-section-grade {
+.noodle-section-grade {
     padding-top: var(--noodle-space-xs);
     padding-right: var(--noodle-space-m);
     padding-bottom: var(--noodle-space-xs);
@@ -294,18 +293,18 @@
     border-radius: 5rem;
     font-size: 13rem;
 }
-.noodle-road-end { flex-shrink: 0; margin-left: var(--noodle-space-s); font-weight: bold; background-color: #143449; color: #b7eaff; }
+.noodle-road-end { flex-shrink: 0; margin-left: var(--noodle-space-s); }
+.noodle-road-end > * + * { margin-left: var(--noodle-space-xs); }
 .noodle-recommended { flex-shrink: 0; }
 .noodle-network-row { margin-top: var(--noodle-space-s); flex-shrink: 0; }
-.noodle-list-item { width: 0; min-width: 0; flex-grow: 1; }
+.noodle-list-item { width: 0; min-width: 0; flex-grow: 1; padding-right: 0; }
 .noodle-list-item .noodle-road-name, .noodle-list-item .noodle-secondary {
     max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.noodle-favourite { width: 40rem; padding: 0; }
+.noodle-favourite { padding-left: var(--noodle-space-s); padding-right: var(--noodle-space-l); }
 .noodle-favourite .noodle-icon {
     width: 20rem; height: 20rem;
-    mask-size: contain; mask-position: center; mask-repeat: no-repeat;
-    background-color: #98adbd;
+    background-color: var(--noodle-muted-icon);
 }
 .noodle-favourite.noodle-selected .noodle-icon { background-color: #ffcb62; }
 .noodle-favourite:hover .noodle-icon { background-color: white; }

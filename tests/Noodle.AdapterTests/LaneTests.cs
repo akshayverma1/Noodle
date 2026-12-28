@@ -95,6 +95,37 @@ namespace Noodle.AdapterTests
             }
         }
 
+        internal static void RoundStubAuto(HighwayLanes stub, bool first)
+        {
+            var catalog = new HighwayCatalog();
+            var main = new HighwayCatalog.Entry { Index = 1, Highway = true, Lanes = 2, Back = 2 };
+            var pair = new HighwayCatalog.Entry { Index = 2, Highway = true, Lanes = 2 };
+            ((List<HighwayCatalog.Entry>)catalog.Entries).AddRange(new[] { main, pair });
+            Piece Lane(float z) => first ? Line(100, 300, z) : Line(300, 100, z);
+            var lanes = new[] { Lane(18), Lane(22) };
+            Check(HighwayLanes.TryFromCurves(new Unity.Entities.Entity { Index = 74 }, new float3(200, 1, 18),
+                true, true, lanes, out var other, out _), "Pick a two-lane one-way highway beside a rounded stub");
+            var session = new ConnectSession(fitAtContacts: true);
+            session.Pick(first ? stub : other);
+            session.Pick(first ? other : stub);
+            var a = first ? main : pair;
+            var b = first ? pair : main;
+            Check(session.B != null && catalog.Connector(session, a, b) == main,
+                "Auto continues the four-lane two-way highway from a rounded stub in either pick order");
+            session.ChooseConnector(pair, a, b);
+            Check(catalog.Connector(session, a, b) == pair, "Manual choice overrides rounded stub continuation");
+            session.ChooseConnector(null, a, b);
+            Check(catalog.Connector(session, a, b) == main, "Returning to Auto restores the rounded stub's main road");
+            var moved = stub.DragStub(new float3(0, 2, first ? 2 : -2));
+            session.Reposition(moved, first);
+            Check((first ? session.LaneA : session.LaneB) == 2 && stub.NearestLane == 1 &&
+                moved.JunctionNode == stub.JunctionNode && !session.ReverseStub(first),
+                "A sideways drag moves the selection to another lane on the same arm");
+            session.Edit(first ? "reverseA" : "reverseB");
+            Check(session.ReverseStub(first) && (first ? session.LaneA : session.LaneB) == 2,
+                "Flipping the curve keeps the selected lane at the rounded end");
+        }
+
         // Keep assembly resolution in Main ahead of JIT compilation of game types.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void Run()

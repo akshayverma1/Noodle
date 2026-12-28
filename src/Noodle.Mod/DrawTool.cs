@@ -362,7 +362,7 @@ namespace Noodle.Mod
             if (visible.Count == 0 && !cursor.HasValue) return ShowSlopeNodes(buffer, deps, null);
             DrawWarnings(buffer);
             PreviewOverlay.DrawSketch(buffer, visible, DrawType(visible), CombHeight(visible.Path), CursorFraction,
-                drawAim == null ? plan != null && frames >= 2 : hoverSubmitted && stillFrames >= 4);
+                NativeBlend(drawAim != null));
             var drawn = plan?.Drawing ?? hoverPlan?.Drawing;
             if (drawn != null)
                 foreach (var junction in drawn.Junctions)

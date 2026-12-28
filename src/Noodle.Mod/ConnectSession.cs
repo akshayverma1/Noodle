@@ -100,12 +100,27 @@ namespace Noodle.Mod
             return BranchHeading(first, source.Pose(first ? LaneA : LaneB), other, curve, shared);
         }
 
+        internal bool ReverseStub(bool first)
+        {
+            var source = first ? A : B;
+            bool facesAway = (source.Station == 1) != (first != source.Reversed);
+            bool flipped = !Straight && !Loop && (first ? ReversedA : ReversedB);
+            return facesAway != flipped;
+        }
+
         // The hover guide and native courses share the same heading rule.
         // Only the final fit knows the exact mouths and connector width.
         internal LanePose BranchHeading(bool first, LanePose selected, LanePose other, bool curve, bool shared,
             double clearance = 0, double inset = 0)
         {
             var source = first ? A : B;
+            if (source.RoundStub && !Straight)
+            {
+                // Continue the main road straight out of the cap, independent
+                // of the direction of the return ramp sharing its node.
+                return ReverseStub(first) ? new LanePose(selected.X, selected.Y, selected.Z,
+                    -selected.Tx, -selected.Ty) : selected;
+            }
             if (curve && source.AtJunction && !source.Path && !source.Rail && (!shared || source.Opposite == 0))
             {
                 // A new arm needs room between the through lane and the
@@ -583,7 +598,7 @@ namespace Noodle.Mod
             var prior = first ? A : B;
             // The map picker follows the connected road and stops at forks.
             if (prior == null || road == null || road.Track != prior.Track || road.Path != prior.Path || Overlaps(road, first ? B : A) ||
-                prior.Edge == road.Edge && prior.Transition?.Node == road.Transition?.Node &&
+                prior.Edge == road.Edge && prior.JunctionNode == road.JunctionNode && prior.Transition?.Node == road.Transition?.Node &&
                 prior.Reversed == road.Reversed && (first ? LaneA : LaneB) == road.NearestLane &&
                 Math.Abs(prior.Station - road.Station) < .0005f) return;
             if (first)

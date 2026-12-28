@@ -124,9 +124,9 @@ export async function checkPicker(catalog, state, render) {
         about.querySelector(".noodle-actions .noodle-icon-noodles"), "Missing support link or bowl icon");
     await click(one('[aria-label="Close About"]'));
     check(!one(".noodle-about"), "Close About");
-    const flip = one(".noodle-points .noodle-fit");
-    check(flip?.textContent === "Flip" && fill(flip) === secondary && all(".noodle-footer button").length === 1 &&
-        one(".noodle-footer .noodle-build"), "Expected a compact Flip in the selection row and Build in the footer");
+    const swap = one(".noodle-points .noodle-fit");
+    check(swap?.textContent === "Switch" && fill(swap) === secondary && all(".noodle-footer button").length === 1 &&
+        one(".noodle-footer .noodle-build"), "Expected a compact Switch in the selection row and Build in the footer");
     state.canReset = true;
     render();
     await tick();
@@ -142,6 +142,15 @@ export async function checkPicker(catalog, state, render) {
     const increments = all('.noodle-editor .noodle-increment[aria-disabled="false"]');
     check(secondary === "rgb(41, 65, 84)" && increments.length >= 2 && increments.every(el => fill(el) === secondary),
         "Enabled plus and minus buttons should match the road picker");
+    function checkPointBadges(pendingId) {
+        for (const badge of all(".noodle-points .noodle-badge")) {
+            const id = badge.getAttribute("aria-label"), glyph = badge.firstElementChild;
+            const selected = id === "A" ? "rgb(110, 216, 255)" : "rgb(255, 182, 96)";
+            check(getComputedStyle(glyph).maskImage.includes("/" + id.toLowerCase() + ".svg") &&
+                fill(glyph) === "rgb(20, 40, 58)" && fill(badge) === (id === pendingId ? "rgb(152, 173, 189)" : selected),
+                "Wrong endpoint icon or colour for " + id);
+        }
+    }
     const endpoints = { a: state.a, b: state.b, snap: state.snap };
     for (const a of [0, 1]) {
         Object.assign(state, { a, b: 0, snap: !!a });
@@ -151,7 +160,11 @@ export async function checkPicker(catalog, state, render) {
         check(fill(one('.noodle-switches [aria-label="Snap"]')) === (state.snap ? "rgb(20, 123, 168)" : secondary),
             "Snap should use the secondary fill when off and the selected fill when on");
         const prompt = one(".noodle-points");
-        check(prompt && prompt.textContent === (a ? "APick pointB" : "Pick pointAon a road, track or path."), "Missing Connect instruction");
+        const instruction = Array.from(prompt.children, el =>
+            el.querySelector(".noodle-badge")?.getAttribute("aria-label") ||
+            el.getAttribute("aria-label") || el.textContent).filter(Boolean).join(" ");
+        check(instruction === (a ? "A Pick point B" : "Pick point A on a road, track or path."), "Missing Connect instruction");
+        checkPointBadges(a ? "B" : "A");
         fits(prompt);
     }
     Object.assign(state, endpoints);
@@ -159,16 +172,18 @@ export async function checkPicker(catalog, state, render) {
     await tick();
     const ends = rect(one(".noodle-points")), centre = rect(one(".noodle-points .noodle-fit"));
     check(all(".noodle-points .noodle-point-line").length === 2 &&
-        Math.abs(centre.left + centre.right - ends.left - ends.right) < 1, "Flip should be centred between A and B");
+        Math.abs(centre.left + centre.right - ends.left - ends.right) < 1, "Switch should be centred between A and B");
     for (const id of ["A", "B"]) {
         const select = () => one('.noodle-points [aria-label="Reselect ' + id + '"]');
         const left = rect(select()).left;
         await click(select());
         check(select().querySelector(".noodle-pending") && Math.abs(rect(select()).left - left) < 1 &&
-            !one(".noodle-points .noodle-fit"), "Repicking should outline the active point in place");
+            !one(".noodle-points .noodle-fit"), "Repicking should keep the active point in place");
+        checkPointBadges(id);
         fits(one(".noodle-points"));
         await click(select());
-        check(one(".noodle-points .noodle-fit"), "Cancelling reselection should restore Flip");
+        check(one(".noodle-points .noodle-fit"), "Cancelling reselection should restore Switch");
+        checkPointBadges();
     }
     check(!one('[aria-label="Elevation step"]'), "Unexpected elevation step in Connect grade mode");
     const control = rect(one(".noodle-road-link"));
@@ -188,10 +203,12 @@ export async function checkPicker(catalog, state, render) {
     first.forEach((name, i) => {
         const row = shown[i], star = row.nextElementSibling, ends = row.querySelector(".noodle-road-end");
         check(row.innerText.includes(name) && rect(row).bottom <= box.bottom, "Missing recommendation " + name);
-        check(star.matches(".noodle-favourite") && rect(star).right < box.right &&
-            (!ends || rect(ends).right < rect(star).left), "Star overlaps road or endpoint");
+        check(star.matches(".noodle-favourite") && rect(star).right < box.right, "Star outside the picker");
         const saved = star.getAttribute("aria-pressed") === "true";
         const glyph = star.firstElementChild;
+        if (ends) check(rect(ends).right <= rect(star).left + .25 &&
+            Math.abs(rect(glyph).left - rect(ends).right - 6 * size) < .25,
+            "Keep one small gap between the endpoint badge and star");
         check(getComputedStyle(glyph).maskImage.includes(saved ? "/starFilled.svg" : "/star.svg") &&
             (!saved || fill(glyph) === "rgb(255, 203, 98)"), "Missing favourites icon or fill");
         check(fill(row) === "rgba(0, 0, 0, 0)" && fill(star) === fill(row) &&

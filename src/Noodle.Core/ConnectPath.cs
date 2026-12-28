@@ -442,11 +442,11 @@ namespace Noodle.Core
                     break;
                 }
             }
-            if ((IsCorner || bend != null || Crossing != null) && (a.Curvature != 0 || b.Curvature != 0))
+            if ((IsCorner || bend != null || Crossing != null || Vertical?.TerrainProfile == true) &&
+                (a.Curvature != 0 || b.Curvature != 0))
             {
-                // Interpolate both point and tangent on the same Hermite
-                // curve. A chord through spiral samples can put a short
-                // section on the wrong side of its own tangent.
+                // Terrain can force short spans too. Interpolate position and
+                // tangent together so a cut between samples stays on the curve.
                 double chord = stations[i] - stations[i - 1];
                 double turn2 = (a.Tx - b.Tx) * (a.Tx - b.Tx) + (a.Ty - b.Ty) * (a.Ty - b.Ty);
                 double arc = chord * (1 + turn2 / 24);

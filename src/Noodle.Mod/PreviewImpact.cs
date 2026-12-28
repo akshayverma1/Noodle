@@ -56,7 +56,7 @@ namespace Noodle.Mod
             if (!End(plan.Start) || !End(plan.End)) return false;
             if (plan.Drawing != null)
                 foreach (var join in plan.Drawing.Junctions)
-                    if (!End(join)) return false;
+                    if (!End(join)) Note(join.Source.Edge, Change.ChangeSection);
             if (plan.CopySources != null)
             {
                 int part = 0;

@@ -89,6 +89,13 @@ namespace Noodle.Mod
         {
             result = null;
             if (!math.all(math.isfinite(hit)) || !em.HasComponent<Curve>(Edge)) return false;
+            // A sideways drag at a rounded end moves across its lanes.
+            // Only walk onto another section once we leave the mouth.
+            if (RoundStub && SnapDistance(hit, exit) <= SnapMetres)
+            {
+                result = DragStub(hit);
+                return true;
+            }
             Entity edge = Edge;
             float Distance(Entity id) => MathUtils.Distance(em.GetComponentData<Curve>(id).m_Bezier.xz, hit.xz, out _);
             float best = Distance(edge);
@@ -128,7 +135,7 @@ namespace Noodle.Mod
         }
 
         internal static bool TrySnapTransition(EntityManager em, Entity target, float3 hit,
-            bool exit, bool leftHand, out HighwayLanes road, bool path = false)
+            bool exit, bool leftHand, out HighwayLanes road, bool path = false, bool includeStub = false)
         {
             road = null;
             bool direct = em.HasComponent<Node>(target);
@@ -145,6 +152,12 @@ namespace Noodle.Mod
             var u = HighwaySection.Read(em, first, path);
             var v = HighwaySection.Read(em, second, path);
             if (u == null || v == null || u.Path != path || v.Path != path) return false;
+            if (includeStub && TryRoundStub(node, pos, u, v, hit, exit, out var stub))
+            {
+                if (!direct && stub.SnapDistance(hit, exit) > SnapMetres) return false;
+                road = stub;
+                return true;
+            }
             // A regular two-way node has two valid approaches. Use the
             // nearer carriageway instead of the buffer's storage order.
             TryTransition(node, pos, u, v, hit, exit, leftHand, direct, out road, allowShared: true);
@@ -189,9 +202,7 @@ namespace Noodle.Mod
                 float2 end = exit ? piece.Curve.d.xz : piece.Curve.a.xz;
                 // Lane curves are trimmed at the start of the node mesh.
                 // Carry their lateral offsets up to the actual road mouth.
-                MathUtils.Distance(axis.xz, end, out float t);
-                float2 direction = math.normalizesafe(MathUtils.Tangent(axis.xz, t)) * (reverse ? -1 : 1);
-                offsets[i] = math.dot(end - MathUtils.Position(axis.xz, t), MathUtils.Right(direction));
+                offsets[i] = LaneOffset(axis, end, reverse);
                 if (!math.isfinite(offsets[i])) return false;
                 trim = math.max(trim, math.abs(math.dot(end - mouth.xz, forward)));
                 order.Add(i);

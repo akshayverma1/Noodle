@@ -205,6 +205,17 @@ namespace Noodle.Core
             TryFit(path, out fit, preferredSpan, allowNode, requiredNodes) ||
             TryFit(path, out fit, MinimumSpan, allowNode, requiredNodes);
 
+        // Draw pins the player's intersections on every pass. Clearance and
+        // node spacing are preferences. Cities and Anarchy decide what fits.
+        public static bool TryFitDrawing(ConnectPath path, out NativeFit fit, double preferredSpan,
+            Func<LanePose, bool> clear = null, IReadOnlyList<double> junctions = null)
+        {
+            if (clear != null && TryFitWithFallback(path, out fit, preferredSpan, clear, junctions)) return true;
+            if (TryFitWithFallback(path, out fit, preferredSpan, requiredNodes: junctions)) return true;
+            return path != null && path.Length > 0 && path.Length <= MaxLength * MaxSegments &&
+                TryPartition(path, .5, .05, null, out fit, junctions);
+        }
+
         public static bool TryFit(ConnectPath path, out NativeFit fit, double minimumSpan = MinLength,
             Func<LanePose, bool> allowNode = null, IReadOnlyList<double> requiredNodes = null)
         {

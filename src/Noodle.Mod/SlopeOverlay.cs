@@ -18,29 +18,38 @@ namespace Noodle.Mod
     public sealed partial class ConnectTool
     {
         private EntityQuery slopeNodes;
-        private NativeParallelHashSet<Entity> runTargets;
+        private NativeParallelHashSet<Entity> nodeFilter;
         private JobHandle targetReader;
         private HighwayPick targetStart;
+        private HighwayPick[] targetSelection;
         private WorkMode targetMode;
 
         private void ReleaseTargets()
         {
             targetReader.Complete();
-            if (runTargets.IsCreated) runTargets.Dispose();
+            if (nodeFilter.IsCreated) nodeFilter.Dispose();
             targetStart = null;
+            targetSelection = null;
         }
 
         private void UpdateTargets()
         {
-            if (runTargets.IsCreated && targetStart == Anchor && targetMode == Design.Mode) return;
+            var start = Design.EditingRun ? Anchor : null;
+            var selection = Design.Mode == WorkMode.Move && Design.Selection.Length > 0 ? Design.Selection : null;
+            if (nodeFilter.IsCreated && targetStart == start && targetMode == Design.Mode && targetSelection == selection) return;
             targetReader.Complete();
-            targetStart = Anchor;
+            targetStart = start;
+            targetSelection = selection;
             targetMode = Design.Mode;
-            if (!runTargets.IsCreated) runTargets = new NativeParallelHashSet<Entity>(128, Allocator.Persistent);
-            else runTargets.Clear();
-            if (targetStart == null || !Design.EditingRun) return;
+            if (!nodeFilter.IsCreated) nodeFilter = new NativeParallelHashSet<Entity>(128, Allocator.Persistent);
+            else nodeFilter.Clear();
+            // Run tools include reachable nodes. Move already paints the selected
+            // group in colour, so exclude those nodes from the grey background.
+            if (selection != null)
+                foreach (var pick in selection) nodeFilter.Add(pick.Node);
+            if (targetStart == null) return;
             foreach (var node in Design.RouteFromAnchor(ReplacingStart).Targets(EntityManager))
-                if (node != targetStart.Node) runTargets.Add(node);
+                if (node != targetStart.Node) nodeFilter.Add(node);
         }
 
         internal bool CanEndRun(HighwayPick candidate)
@@ -49,7 +58,7 @@ namespace Noodle.Mod
             if (candidate == null || candidate.Node == Anchor.Node ||
                 Design.Mode != WorkMode.Slope && !candidate.First.SameNetwork(Anchor.First)) return false;
             UpdateTargets();
-            return candidate.FollowEdge ? Design.RouteFromAnchor(ReplacingStart).FitsApproach(candidate) : runTargets.Contains(candidate.Node);
+            return candidate.FollowEdge ? Design.RouteFromAnchor(ReplacingStart).FitsApproach(candidate) : nodeFilter.Contains(candidate.Node);
         }
 
         private void CreateSlopeOverlay()
@@ -71,7 +80,7 @@ namespace Noodle.Mod
         {
             public Buffer Output;
             public float4x4 Clip;
-            public bool Underground;
+            public bool Underground, ExcludeSelection;
             public Entity Held, Other, Hover;
             [ReadOnly] public NativeParallelHashSet<Entity> Targets;
             [ReadOnly] public EntityTypeHandle Entities;
@@ -117,8 +126,9 @@ namespace Noodle.Mod
                     var point = math.mul(Clip, new float4(position, 1));
                     if (point.w <= 0 || math.cmax(math.abs(point.xy)) > point.w * 1.06f) continue;
                     var node = entities[i];
-                    if (node == Held || node == Other || node == Hover ||
-                        Held != Entity.Null && !Targets.Contains(node)) continue;
+                    if (node == Held || node == Other || node == Hover) continue;
+                    if (ExcludeSelection && Targets.Contains(node)) continue;
+                    if (Held != Entity.Null && !Targets.Contains(node)) continue;
                     var attached = edges[i];
                     float sum = 0;
                     int count = 0;
@@ -149,10 +159,11 @@ namespace Noodle.Mod
                 Output = buffer,
                 Clip = camera.projectionMatrix * camera.worldToCameraMatrix,
                 Underground = Underground,
-                Held = Anchor?.Node ?? Entity.Null,
+                ExcludeSelection = targetSelection != null,
+                Held = targetStart?.Node ?? Entity.Null,
                 Other = Replacing == Repick.None ? Design.EndPick?.Node ?? Entity.Null : Entity.Null,
                 Hover = hover?.Node ?? Entity.Null,
-                Targets = runTargets,
+                Targets = nodeFilter,
                 Entities = GetEntityTypeHandle(),
                 Nodes = GetComponentTypeHandle<Node>(true),
                 Connected = GetBufferTypeHandle<ConnectedEdge>(true),

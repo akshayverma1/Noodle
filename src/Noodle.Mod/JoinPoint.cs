@@ -73,13 +73,13 @@ namespace Noodle.Mod
         private float nodeClearance, nodeInset, mergeMargin;
         private List<(Bezier4x3 axis, float clearance)> switchArms;
         internal bool TrackSwitch => switchArms != null;
-        internal double LevelRun => Existing || Interior || TrackSwitch ? 2 * nodeClearance : 0;
+        internal double LevelRun => Existing || Interior || AtJunction ? 2 * nodeClearance : 0;
 
-        // Measure after any slide, in the connector's direction of travel.
-        // At a fork, project the through-road grade onto the branch.
+        // Like Ramp, keep the first section at the junction's height.
+        // Only a free extension continues the slope of its existing road.
         internal double ContactGrade()
         {
-            if (AtJunction || Interior && (Source.Path || Source.Rail)) return 0;
+            if (LevelRun > 0) return 0;
             var t = MathUtils.Tangent(Centre, T);
             double run = math.length(t.xz);
             return run > .0001 ? (Source.Reversed ? -100 : 100) * t.y * Math.Cos(Turn) / run : 0;
@@ -149,6 +149,11 @@ namespace Noodle.Mod
                 // selected lanes can be several metres off the cut axes.
                 point.freeHeading = true;
                 pos = point.Position;
+                if (source.RoundStub)
+                {
+                    pos = source.OpenMouth(axis, lane, road.DrivingOffsets, out var contact, session.ReverseStub(outgoing));
+                    point.Contact = contact;
+                }
                 if (source.Rail)
                     point.RightSide = selected.Tx * (other.Y + pos.z) - selected.Ty * (other.X - pos.x) > 0;
                 point.Pose = new LanePose(pos.x, -pos.z, pos.y, selected.Tx, selected.Ty);
@@ -168,7 +173,7 @@ namespace Noodle.Mod
                 point.T = outgoing != source.Reversed ? 1 : 0;
                 point.RightSide = right;
                 turn = (outgoing ? 1 : -1) * (right ? 1 : -1) * angleDegrees * Math.PI / 180;
-                var contact = new float3((float)selected.X, (float)selected.Z, -(float)selected.Y);
+                var contact = new float3((float)selected.X, change.Position.y, -(float)selected.Y);
                 var normal = MathUtils.Right(change.Forward);
                 if (change.Shared && road.Back > 0) pos = change.Position;
                 else

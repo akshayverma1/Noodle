@@ -173,14 +173,6 @@ namespace Noodle.Mod
             required == 0 || ReadPorts(entering, node, true, from, transit) &&
                 ReadPorts(leaving, node, false, to, transit) && Follow(uint.MaxValue) != 0;
 
-        private bool Through(JoinPoint p)
-        {
-            if (!p.Interior && !p.Existing) return true;
-            if (!Pass(p.ApproachRoad, p.Junction, p.DepartureRoad)) return false;
-            return p.Source.Opposite == 0 || p.Source.Transition?.ReturnThrough == 0 ||
-                Pass(p.DepartureRoad, p.Junction, p.ApproachRoad);
-        }
-
         private Entity NodeAt(Entity edge, bool end)
         {
             var data = em.GetComponentData<Edge>(edge);
@@ -302,16 +294,12 @@ namespace Noodle.Mod
             if (!join.Complete || !join.AtJunction && (join.Entering == Entity.Null || join.Leaving == Entity.Null))
                 return "The new branch did not join the selected section.";
             bool path = plan.BuildType.Path;
-            bool rail = plan.BuildType.Rail;
-            if (!path && !rail) ReadJunction(node);
-            if (join.AtJunction ? plan.Drawing != null && !KeepsJunction(join) :
-                path ? !Pathway.Through(em, join.Entering, node, join.Leaving) :
-                rail ? join.After == null ? !TrackGeometry.Through(em, join.Entering, node, join.Leaving) :
-                    !ThroughSwitch(join) : !Through(join))
+            if (!join.AtJunction && !(path ? Pathway.Through(em, join.Entering, node, join.Leaving) :
+                join.After == null ? TrackGeometry.Through(em, join.Entering, node, join.Leaving) : ThroughSwitch(join)))
                 return "The intersection would interrupt an existing route.";
 
             bool Turn(Entity incoming, Entity outgoing) => path ? Pathway.Through(em, incoming, node, outgoing, forwardOnly: true) :
-                rail ? TrackGeometry.Routes(em, incoming, node, outgoing) > 0 : Pass(incoming, node, outgoing);
+                TrackGeometry.Routes(em, incoming, node, outgoing) > 0;
             bool into = false, outOf = false, starts = false, ends = false;
             int arms = 0;
             for (int i = 0; i < geometry.Count; ++i)
@@ -336,96 +324,43 @@ namespace Noodle.Mod
                     outOf |= Turn(id, join.Entering) || Turn(id, join.Leaving);
                 }
             }
-            var routes = plan.Courses;
-            bool terminal = plan.Drawing == null || !plan.Drawing.Closed &&
-                (routes[0].m_StartPosition.m_Entity == join.Anchor ||
-                 routes[routes.Length - 1].m_EndPosition.m_Entity == join.Anchor);
-            if (arms != (terminal ? 1 : 2)) return "The new section missed its junction. Move the nearest point.";
+            if (arms != 1) return "The new section missed its junction. Move the nearest point.";
             var type = plan.BuildType;
             if ((!into && (type.Back > 0 || (type.Reverse ? ends : starts))) ||
                 (!outOf && (type.Back > 0 || (type.Reverse ? starts : ends))))
             {
-                if (rail && plan.Drawing == null)
-                {
-                    // This is a physical branch and the existing routes passed
-                    // the checks above. Missing turns on the new branch are
-                    // useful feedback, not a reason to veto the game's preview.
-                    string end = join.Outgoing ? "A" : "B";
-                    string advice = join.CanFlip ? $" Try Flip {end}." : " Check the approach angle.";
-                    Warning ??= $"Some trains may be unable to turn at {end}." + advice;
-                    return null;
-                }
-                return rail ? "Trains cannot make this turn. Try a shallower angle." :
-                    path ? "The path cannot join here. Check the path types and travel direction." :
-                    "Traffic cannot turn at this intersection. Change the angle or direction.";
+                if (path) return "The path cannot join here. Check the path types and travel direction.";
+                string end = join.Outgoing ? "A" : "B";
+                string advice = join.CanFlip ? $" Try Flip {end}." : " Check the approach angle.";
+                Warning ??= $"Some trains may be unable to turn at {end}." + advice;
             }
             return null;
         }
 
-        // Draw and rail Connect use the same endpoint order, even on a reversed prefab.
+        // Road Connect draws turn guides separately. Only track and path
+        // connectors reach this check, including reversed prefabs.
         private string CheckPath(RoadPlan plan, PreviewGeometry geometry)
         {
             var type = plan.BuildType;
             var roads = geometry.Roads;
-            var drawing = plan.Drawing;
             if (!Chain(roads, 0, geometry.Count, type))
-                return type?.Path == true ? "The path breaks along this bend. Try a wider turn." :
-                    type?.Rail == true ? "The tracks don’t meet along this bend. Try a wider turn." :
-                    "Traffic cannot travel the full length of the new road.";
-            if (drawing != null)
+                return type.Path ? "The path breaks along this bend. Try a wider turn." :
+                    "The tracks don’t meet along this bend. Try a wider turn.";
+            string CheckEnd(bool atA)
             {
-                foreach (var join in drawing.Junctions)
-                {
-                    var issue = CheckIntersection(join, plan, geometry);
-                    if (issue != null) return issue;
-                }
-            }
-            var first = roads[0];
-            var last = roads[geometry.Count - 1];
-            if (drawing?.Closed == true)
-            {
-                var node = NodeAt(first, false);
-                if (type.Path)
-                    return node == NodeAt(last, true) && Pathway.Through(em, last, node, first) ? null :
-                        "The path does not close at the first point. Move the nearest bend.";
-                if (type.Rail)
-                    return node == NodeAt(last, true) && TrackGeometry.Through(em, last, node, first) ? null :
-                        "The tracks don’t meet at the first point. Move the nearest bend.";
-                if (!RoadJoin(type.Reverse ? first : last, node, type.Reverse ? last : first, type.Lanes, type.Back))
-                    return "The lanes do not meet at the first point. Move the nearest bend.";
-            }
-            string connectionError = null;
-            bool Connected(bool atA)
-            {
-                var point = drawing == null ? default : atA ? drawing.Start : drawing.End;
-                if (drawing != null && !point.Attached) return true;
-                if (drawing == null)
-                {
-                    var join = atA ? plan.Start : plan.End;
-                    if (join.AtJunction || join.Interior)
-                    {
-                        connectionError = CheckIntersection(join, plan, geometry);
-                        return connectionError == null;
-                    }
-                }
-                var existing = drawing == null ? (atA ? plan.Start.Entering : plan.End.Leaving) :
-                    (atA ? drawing.Approach : drawing.Departure);
-                if (existing == Entity.Null) return false;
+                var join = atA ? plan.Start : plan.End;
+                if (join.AtJunction || join.Interior) return CheckIntersection(join, plan, geometry);
+                var existing = atA ? join.Entering : join.Leaving;
                 bool atStart = atA != type.Reverse;
-                var drawn = atStart ? first : last;
+                var drawn = roads[atStart ? 0 : geometry.Count - 1];
                 var node = NodeAt(drawn, !atStart);
-                if (drawing != null && !JoinPoint.EndsAt(em, node, point.Node)) return false;
-                if (type.Path) return Pathway.Through(em, existing, node, drawn);
-                if (type.Rail) return drawing == null ?
-                    TrackGeometry.Reaches(em, atA ? existing : drawn, node, atA ? drawn : existing, type.Back > 0) :
-                    TrackGeometry.Through(em, existing, node, drawn);
-                return RoadJoin(atA ? existing : drawn, node, atA ? drawn : existing, 1, type.Back);
+                if (existing != Entity.Null && (type.Path ? Pathway.Through(em, existing, node, drawn) :
+                    TrackGeometry.Reaches(em, atA ? existing : drawn, node, atA ? drawn : existing, type.Back > 0)))
+                    return null;
+                return type.Path ? "The paths don’t connect. Check the path type at each end." :
+                    "The tracks don’t connect. Check the direction and number of tracks at each end.";
             }
-            if (Connected(true) && Connected(false)) return null;
-            if (connectionError != null) return connectionError;
-            if (type.Path) return "The paths don’t connect. Check the path type at each end.";
-            return type.Rail ? "The tracks don’t connect. Check the direction and number of tracks at each end." :
-                "The snapped lanes don’t connect. Check the direction and road type.";
+            return CheckEnd(true) ?? CheckEnd(false);
         }
 
         // A relocation can cross a lane drop, junction or a road

@@ -252,6 +252,36 @@ namespace Noodle.AdapterTests
                 Program.Check(Distance(11) == 0 && Distance(16) == 4 && Distance(21) > HighwayLanes.SnapMetres &&
                     Distance(-13) > HighwayLanes.SnapMetres && float.IsPositiveInfinity(Distance(11, 9)),
                     "Snap includes the rounded surface and nearby grass without capturing the stretch or another level");
+
+                // Cities can shift the junction between the two mouths.
+                // The main highway still ends at z = 0. Its lanes are
+                // trimmed by 9 m and are stored in neither driver's order.
+                var shifted = centre + new float3(0, 0, 4);
+                float sign = first ? 1 : -1;
+                HighwayLanes Pick(float z)
+                {
+                    if (!HighwayLanes.TryRoundStub(node, shifted, reverse ? main : ramp, reverse ? ramp : main,
+                        centre + new float3(1, 0, sign * z), first, out var pick))
+                        throw new Exception("Missing return stub");
+                    return pick;
+                }
+                road = Pick(6);
+                Program.Check(road.Edge == main.Id && road.RoundStub && road.NearestLane == 1 &&
+                    road.JunctionPosition.Equals(shifted), "Both arm orders pick the main highway and retain its actual node");
+                LaneTests.RoundStubAuto(road, first);
+                foreach (int lane in new[] { 1, 2 })
+                {
+                    var expected = centre + new float3(0, 0, sign * (10 - lane * 4));
+                    var full = road.OpenMouth(main.Axis, lane, new[] { -6f, -2f }, out var contact);
+                    var single = road.OpenMouth(main.Axis, lane, new[] { 0f }, out _);
+                    Program.Check(math.distance(centre, full) < .001f && math.distance(expected, contact) < .001f &&
+                        math.distance(single, expected) < .001f && Math.Abs(road.Pose(lane).Y + expected.z) < .001,
+                        "The full highway stays centred and a single lane follows the selected grip");
+                }
+                var through = new HighwaySection { Ends = new Edge { m_Start = node }, Axis =
+                    NetUtils.StraightCurve(centre, new float3(80, 2, 0)) };
+                Program.Check(!HighwayLanes.TryRoundStub(node, centre, main, through, centre, first, out _),
+                    "An ordinary through road is not a return stub");
             }
         }
 

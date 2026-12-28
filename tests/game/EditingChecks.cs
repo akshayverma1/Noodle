@@ -859,6 +859,44 @@ namespace Noodle.Mod
                 }));
             }
 
+            editorChecks.Enqueue(("Draw a terrain-following curve from one street across another", 64, step =>
+            {
+                // Keep both host streets clear of the junctions reused by Slope and Smooth.
+                var west = P(-630, -410);
+                var far = P(-476, -512);
+                if (step == 0)
+                {
+                    Connect();
+                    Anarchy(true);
+                    tool.TestPlan = new RoadPlan(PracticeStreet(1, 1).Prefab, new[]
+                    {
+                        RoadPlan.Course(NetUtils.StraightCurve(west, P(-550, -410)), Entity.Null, Entity.Null, 0, 1),
+                        RoadPlan.Course(NetUtils.StraightCurve(far, P(-476, -434)), Entity.Null, Entity.Null, 0, 1)
+                    });
+                }
+                if (step == 15) Apply("Seed streets for the curved crossing");
+                if (step == 30)
+                {
+                    DrawStreet();
+                    Need(tool.TryDrawJunction(GradeEdge(west, true), P(-590, -410), out var branch) &&
+                        branch.Junction, "Could not snap to the first street");
+                    tool.PlaceDrawPoint(branch);
+                    tool.PlaceDrawPoint(new DrawPoint(P(-552, -465)));
+                    tool.PlaceDrawPoint(new DrawPoint(P(-415, -441)));
+                }
+                if (step == 45)
+                {
+                    Need(tool.Draft.AutoGrade && tool.Draft.Intersections && tool.CanBuild &&
+                        tool.Pending?.Drawing?.Junctions.Count == 2, "Curve lost its branch or crossing");
+                    tool.Command("buildDraw");
+                }
+                if (step != 64) return;
+                int Degree(float3 start) => HighwaySection.Degree(EntityManager,
+                    EntityManager.GetComponentData<Edge>(GradeEdge(start, true)).m_End);
+                Need(tool.Draft.Count == 0 && Degree(west) == 3 && Degree(far) == 4,
+                    "Expected a T-junction and a four-way crossing from one Build");
+            }));
+
             // These fixtures are also used by Smooth and Slope. Undo the
             // redo as well, so those checks see the original layout.
             foreach (bool junction in new[] { true, false })

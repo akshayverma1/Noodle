@@ -102,7 +102,8 @@ function all(node) { return node?.children ? [node, ...node.children.flatMap(all
 const cls = (tree, name) => all(tree).filter(n => n.props.className?.split(" ").includes(name));
 const networkOptions = (tree, group = "all") => cls(cls(tree, "noodle-" + group)[0], "noodle-list-item");
 const networkIds = (tree, group) => networkOptions(tree, group).map(n => n.props.key);
-const text = node => node?.children ? node.children.map(text).filter(x => x !== "").join(" ") : node ?? "";
+const text = node => node?.props?.role === "img" ? node.props["aria-label"] :
+    node?.children ? node.children.map(text).filter(x => x !== "").join(" ") : node ?? "";
 const button = (tree, label) => all(tree).find(n => n.type === "button" && (text(n) === label || n.props["aria-label"] === label));
 function click(tree, label) {
     const item = button(tree, label);
@@ -298,6 +299,10 @@ const points = () => text(cls(render(), "noodle-points")[0]);
 const pendingPoints = () => cls(cls(render(), "noodle-points")[0], "noodle-pending").map(text);
 function checkReselect(expected) {
     const row = cls(render(), "noodle-points")[0];
+    for (const point of cls(row, "noodle-badge")) {
+        const id = point.props["aria-label"].toLowerCase();
+        assert.equal(cls(point, "noodle-icon-" + id)[0].props.style.maskImage, "url('coui://noodle-icons/" + id + ".svg')");
+    }
     assert.deepEqual(cls(row, "noodle-repick").map(text), expected);
     for (const id of expected) {
         click(row, "Reselect " + id);
@@ -334,7 +339,7 @@ state.canReset = false;
     Object.assign(state, { rail: false, path: true, sourceA: 14 });
     assert.equal(points(), "A Pick point B");
     Object.assign(state, { b: 1, countB: 1, sourceB: 15, grade: 0, bend: 0, length: 148.5 });
-    assert.equal(points(), "A Flip B");
+    assert.equal(points(), "A Switch B");
     assert.deepEqual(pendingPoints(), []);
     checkReselect(["A", "B"]);
     state.repick = 1;
@@ -446,6 +451,7 @@ menu = cls(render(), "noodle-picker")[0];
 assert.equal(button(menu, "Auto").props["aria-pressed"], false);
 assert.match(button(menu, "Auto").props["data-noodle-tip"], /both A and B/);
 assert.deepEqual(cls(cls(menu, "noodle-recommended")[0], "noodle-road-end").map(text), ["A + B"]);
+assert.deepEqual(cls(cls(menu, "noodle-road-end")[0], "noodle-badge").map(text), ["A", "B"]);
 assert.deepEqual(networkIds(menu, "recommended"), [1]);
 assert.deepEqual(networkIds(menu, "favourites"), [1]);
 assert.equal(networkIds(menu).filter(i => i === 1).length, 1);
@@ -970,7 +976,7 @@ const limited = render();
 assert.equal(button(limited, "Reset"), undefined);
 state.canReset = true;
 assert.equal(text(cls(render(), "noodle-footer")[0]), "Reset Build");
-click(render(), "Flip");
+click(render(), "Switch");
 expect("swapEnds");
 assert.ok(button(render(), "Undo") && button(render(), "Redo"));
 click(render(), "Reset");
@@ -1138,8 +1144,8 @@ for (const mode of [1, 2, 5, 6, 7, 8]) {
     assert.equal(cls(render(), "noodle-actions").length, 0);
     state.placing = false;
     assert.deepEqual(pendingPoints(), []);
-    assert.equal(points(), mode === 6 ? "A 4 lanes across B" : mode === 7 ? "A Flip B" : "A 175 m B");
-    if (mode === 7) { click(render(), "Flip"); expect("flipSlope"); }
+    assert.equal(points(), mode === 6 ? "A 4 lanes across B" : mode === 7 ? "A Switch B" : "A 175 m B");
+    if (mode === 7) { click(render(), "Switch"); expect("flipSlope"); }
     checkReselect(["A", "B"]);
     state.repick = 2;
     assert.deepEqual(pendingPoints(), ["B"]);
@@ -1443,6 +1449,14 @@ enter("Next elevation", "3.75");
 expect("set-step:0.375", "step+", "step-", "snapAxis", "set-height:3.75");
 state.canClose = true;
 state.pointCount = 4;
+state.status = "Checking road…";
+assert.equal(cls(render(), "noodle-move-note").length, 0);
+state.status = "The game blocked this section.";
+assert.deepEqual(cls(render(), "noodle-move-note").map(text), [state.status]);
+state.canBuild = true;
+assert.equal(cls(render(), "noodle-move-note").length, 0);
+state.status = "";
+state.canBuild = false;
 click(render(), "Join ends");
 expect("closeRoad");
 state.canClose = false;

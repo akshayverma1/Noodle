@@ -132,6 +132,10 @@ namespace Noodle.Mod
             var change = a?.ChangedLanes > 0 ? a.Transition : b?.ChangedLanes > 0 ? b.Transition : null;
             if (change != null)
                 return Variant(change.Wide.Type, change.Offsets.Length - change.Through, 0);
+            // A return ramp can remain beside a severed highway. Continue
+            // the two-way main road even when the other pick is one-way.
+            if (a?.RoundStub == true && source?.Back > 0) return source;
+            if (b?.RoundStub == true && target?.Back > 0) return target;
             // A one-way connector uses only the selected direction of the
             // two-way road. Prefer its narrower count in either pick order.
             if (source?.Road == true && target?.Road == true && (source.Back == 0) != (target.Back == 0))

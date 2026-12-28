@@ -37,9 +37,53 @@ namespace Noodle.AdapterTests
             Program.Check(draw.Step == .375 && draw.Height == .375, "Draw advances by the exact typed step");
         }
 
+        // Start on a street, bend through a free point and cross a second street
+        // at x=114. Different terrain samples used to block either fit.
+        private static void CurvedIntersections()
+        {
+            var street = new HighwaySection
+            {
+                Id = new Entity { Index = 14 }, Forward = 1, Backward = 1,
+                Axis = NetUtils.StraightCurve(new float3(-70, 102, 0), new float3(70, 102, 0))
+            };
+            foreach (var (bump, run) in new[] { (1d, 20d), (.25, 7d) })
+            foreach (bool eased in new[] { false, true })
+            {
+                double Ground(double x, double z) => 102 + .01 * z + bump * Math.Sin((x - z) / run);
+                var draft = new DrawSession { Eased = eased };
+                draft.Add(new DrawPoint(new float3(0, 102, 0), street, station: .5f));
+                draft.Add(new DrawPoint(new float3(38, (float)Ground(38, -55), -55)));
+                draft.Add(new DrawPoint(new float3(175, (float)Ground(175, -31), -31)));
+                draft.Solve(Ground);
+                double span = NativeFit.PreferredSpan(16);
+                if (!NativeFit.TryFitDrawing(draft.Path, out _, span))
+                    throw new Exception("Draw failed before locating the crossing on uneven terrain");
+                double at = 140;
+                for (int i = 0; i < 4; i++)
+                {
+                    var p = draft.Path.At(at);
+                    at += (114 - p.X) / p.Tx;
+                }
+                double height = Ground(114, -draft.Path.At(at).Y);
+                if (!draft.FitJunctions(new[] { (0d, 102d, 17d), (at, height, 17d) }, span, out var fit))
+                    throw new Exception("Draw blocked a curve crossing a second street");
+                int shared = 0;
+                for (int i = 1; i < fit.Segments.Count; i++)
+                {
+                    var a = fit.Segments[i - 1];
+                    var b = fit.Segments[i];
+                    if (a.End == at && b.Start == at && Math.Abs(a.D.Z - height) < .00001 && b.A.Z == a.D.Z) ++shared;
+                }
+                if (shared != 1 || fit.Segments[0].A.Z != 102)
+                    throw new Exception("Draw moved a crossing while fitting a curve");
+            }
+            Program.Check(true, "Draw keeps the snapped start and crossing on curved streets over uneven terrain");
+        }
+
         internal static void Run()
         {
             ElevationSteps();
+            CurvedIntersections();
             bool Near(double a, double b) => Math.Abs(a - b) < .00001;
             var s = new DrawSession();
             DrawPoint P(float x, float z, float y = 102) => new DrawPoint(new float3(x, y, z));
@@ -200,7 +244,10 @@ namespace Noodle.AdapterTests
                 both.Segments[0].End == 72 && both.Segments[2].End == 180 &&
                 !NativeFit.TryFit(s.Path, out _, 3, requiredNodes: new[] { 72d, 73d }) &&
                 !NativeFit.TryFit(s.Path, out _, 3, requiredNodes: new[] { double.NaN }),
-                "Two junctions share one drawing while invalid and overlapping required nodes are rejected");
+                "The standard fit keeps ordinary junctions apart and rejects invalid stations");
+            Program.Check(s.FitJunctions(new[] { (72d, 102d, 17d), (73d, 102d, 17d) }, 10, out var close) &&
+                close.Segments[0].End == 72 && close.Segments[1].End == 73,
+                "Draw submits even closely spaced crossings to the game's preview");
 
             var street = new HighwaySection
             {

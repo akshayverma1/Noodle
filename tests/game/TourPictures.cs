@@ -120,7 +120,7 @@ namespace Noodle.Mod
             writers.Complete();
             if (Drawing)
             {
-                PreviewOverlay.DrawSketch(buffer, Draft, DrawType(Draft), CombHeight(Draft.Path), CursorFraction, true);
+                PreviewOverlay.DrawSketch(buffer, Draft, DrawType(Draft), CombHeight(Draft.Path), CursorFraction, NativeBlend());
                 for (int i = 0; i < Draft.Count; i++)
                 {
                     var p = Draft.Position(i);
@@ -132,10 +132,10 @@ namespace Noodle.Mod
             {
                 if (Design.Pick == null) return;
                 PreviewOverlay.DrawNetwork(buffer, Design, Design.Pick, CombHeight(Design.Path), CursorFraction,
-                    Highways, true);
+                    Highways, NativeBlend());
             }
             else PreviewOverlay.Draw(buffer, Session, null, CombHeight(DisplayPath), CursorFraction, DisplayPath,
-                null, Connector, null, true, false, plan);
+                null, Connector, null, NativeBlend(), plan);
             DrawHandles(buffer);
         }
     }

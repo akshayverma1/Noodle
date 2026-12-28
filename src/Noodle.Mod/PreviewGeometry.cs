@@ -75,9 +75,10 @@ namespace Noodle.Mod
                     continue;
                 }
                 // Cities fits vertical handles to the adjoining network. A
-                // normal connection and its history still describe the same
-                // road after that fit. Keep elevation checks for loop crossings.
-                bool nativeHeight = plan.Restore != null || plan.Start != null && plan.Reference?.Crossing == null;
+                // drawing, normal connection and its history still describe
+                // the same road after that fit. Keep loop crossings distinct.
+                bool nativeHeight = plan.Drawing != null || plan.Restore != null ||
+                    plan.Start != null && plan.Reference?.Crossing == null;
                 bool same = nativeHeight ? JoinPoint.SameHorizontal(curve, reference) : JoinPoint.Same(curve, reference);
                 if (!same && !MatchesFork(plan, i, curve))
                 {
@@ -153,6 +154,27 @@ namespace Noodle.Mod
         private RoadPlan reported;
 #endif
 
+        // Hover plans don't run build validation. One matching temporary
+        // section is enough to start fading the sketch, even at a split.
+        internal static bool HasSurface(EntityManager em, EntityQuery surfaces, RoadPlan plan)
+        {
+            using (var edges = surfaces.ToEntityArray(Unity.Collections.Allocator.Temp))
+            foreach (var edge in edges)
+            {
+                var temp = em.GetComponentData<Temp>(edge);
+                if ((temp.m_Flags & (TempFlags.Delete | TempFlags.Combine | TempFlags.Cancel)) != 0) continue;
+                var prefab = em.GetComponentData<PrefabRef>(edge).m_Prefab;
+                var curve = em.GetComponentData<Curve>(edge).m_Bezier;
+                for (int i = 0; i < plan.Courses.Length; ++i)
+                {
+                    if (plan.TypeAt(i) != prefab || plan.OriginalAt(i) != temp.m_Original) continue;
+                    if (MatchesFork(plan, i, curve) || CourseSlice.Match(plan.Courses[i].m_Curve, curve, out _, out _))
+                        return true;
+                }
+            }
+            return false;
+        }
+
         private static bool MatchesFork(RoadPlan plan, int i, Bezier4x3 curve)
         {
             // Rails use the same off-centre mouths as roads. Cities refits
@@ -169,9 +191,13 @@ namespace Noodle.Mod
             if (plan.Start == null || plan.BuildType.Path) return false;
             var start = plan.BuildType.Reverse ? plan.End : plan.Start;
             var end = plan.BuildType.Reverse ? plan.Start : plan.End;
+            // Reattaching to a rounded end can recenter the shared node
+            // just like widening a fork. The next node stays on the curve.
+            float MouthWidth(JoinPoint join) =>
+                join.After?.Width ?? (join.Source.RoundStub ? plan.BuildType.Width : 0);
             return CourseSlice.Fork(plan.Courses[i].m_Curve, curve,
-                i == 0 ? start.After?.Width ?? 0 : 0,
-                i == plan.Courses.Length - 1 ? end.After?.Width ?? 0 : 0);
+                i == 0 ? MouthWidth(start) : 0,
+                i == plan.Courses.Length - 1 ? MouthWidth(end) : 0);
         }
 
         internal static bool OpenBridge(EntityManager em, Entity road)

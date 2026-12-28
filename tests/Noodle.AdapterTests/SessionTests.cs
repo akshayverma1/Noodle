@@ -985,6 +985,37 @@ namespace Noodle.AdapterTests
                 "Requesting Auto starts again at the suggested radius");
         }
 
+        private static void CheckUnequalLandings()
+        {
+            bool Level(NativeSegment c, double z) =>
+                Near(c.A.Z, z) && Near(c.B.Z, z) && Near(c.C.Z, z) && Near(c.D.Z, z);
+            const double start = 30;
+            foreach (var (length, end) in new[] { (240d, 34d), (64d, 29d) })
+            {
+                if (!ConnectSolver.TrySolve(new LanePose(0, 0, start, 1, 0), new LanePose(length, 0, end, 1, 0),
+                    out var plan, straight: true)) throw new Exception("Missing straight connection");
+                var s = new ConnectSession();
+                ConnectPath Profile(string edit)
+                {
+                    s.Edit(edit);
+                    var path = s.Profile(plan, 24, 32);
+                    Check(NativeFit.TryFit(path, out var fit, NativeFit.MinimumSpan) &&
+                        Level(fit.Segments[0], start) && Level(fit.Segments[fit.Segments.Count - 1], end),
+                        $"Connect keeps both end sections level at their own heights ({length} m, {edit})");
+                    return path;
+                }
+
+                // The short link trims each landing to one quarter of the span.
+                double first = Math.Min(24, length / 4), run = length - first - Math.Min(32, length / 4);
+                Check(Near(Profile("gradeAuto").GradeAt(first + run / 4), 100 * (end - start) / (.875 * run)),
+                    "Connect calculates the automatic grade over the middle run");
+                Check(Near(Profile("set-grade:-1.5").GradeAt(first + run / 4), -1.5),
+                    "Connect applies the manual grade beyond the first landing");
+                Check(Near(Profile("set-rise:1").At(length / 2).Z, start + 1),
+                    "Connect holds the requested height halfway along the entire connection");
+            }
+        }
+
         private static void CheckStockLandings()
         {
             // Actual stock launch, Keep and Balance cross-sections. A fixed
@@ -1187,6 +1218,7 @@ namespace Noodle.AdapterTests
             CheckArrows();
             CheckAutomaticForks();
             CheckTrafficSide();
+            CheckUnequalLandings();
             CheckStockLandings();
             CheckBalance();
             var a = Highway(1, -350, 0, default);

@@ -445,7 +445,7 @@ namespace Noodle.Mod
                 }
                 return true;
             }
-            return NativeFit.TryFitWithFallback(Path, out fit, minSpan, Outside, required);
+            return NativeFit.TryFitDrawing(Path, out fit, minSpan, Outside, required);
         }
 
         internal float3 Position(int index)

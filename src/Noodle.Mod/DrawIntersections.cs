@@ -69,8 +69,8 @@ namespace Noodle.Mod
                 if (node != Entity.Null) position = em.GetComponentData<Node>(node).m_Position;
                 foreach (var cut in anchors)
                 {
-                    if (math.distance(cut.Value.Position, position) <= .075f && Math.Abs(cut.Key - at) < .075) return null;
-                    if (Math.Abs(cut.Key - at) < 3) return "Two intersections are too close together. Move a point.";
+                    // A shared node can be reported by each incident edge.
+                    if (Math.Abs(cut.Key - at) < .075) return null;
                     if (cut.Value.Source.Edge == host.Id || cut.Value.Source.Transition?.Narrow.Id == host.Id)
                         return "The route meets the same road section twice. Build one crossing at a time.";
                 }
@@ -168,7 +168,7 @@ namespace Noodle.Mod
             {
                 cuts.Sort((a, b) => a.at.CompareTo(b.at));
                 return draft.FitJunctions(cuts, minSpan, out result) ? null :
-                    "Give the intersection more room. Move a nearby point or ease the bend.";
+                    "Couldn’t fit the curve through the crossing. Move a point or turn off Create intersections.";
             }
         }
 

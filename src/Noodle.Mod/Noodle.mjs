@@ -7,7 +7,7 @@ const editKey = bindValue("noodle", "editKey", 0);
 const markers = bindValue("noodle", "markers", "{}");
 const iconHost = window.noodlePreviewIcons || "coui://noodle-icons/";
 const logo = "logo-small";
-const icon = (name, angle = 0, tint = false) => h("div", { className: "noodle-icon noodle-icon-" + name,
+const icon = (name, angle = 0, tint = false) => h("div", { className: "noodle-icon noodle-icon-" + name + (tint ? " noodle-mask" : ""),
     "aria-hidden": true, style: { [tint ? "maskImage" : "backgroundImage"]: "url('" + iconHost + name + ".svg')",
         transform: angle ? "rotate(" + angle + "deg)" : undefined } });
 const named = (name, label) => div("noodle-row noodle-named", icon(name), h("span", null, label));
@@ -65,8 +65,10 @@ const shapeToggle = (...buttons) => div("noodle-row noodle-shape-row", toggle(..
 const sideToggle = (right, tip) => toggle(option("Left", "left", !right, tip("left")), option("Right", "right", right, tip("right")));
 const row = (label, control, tip = "") => h("div", { className: "noodle-row noodle-choice", ...help(tip, label) },
     div("noodle-label", label), control);
-const badge = (id, pending = false) => div("noodle-badge noodle-" + id.toLowerCase() +
-    (pending ? " noodle-pending" : ""), id.toUpperCase());
+const badge = (id, pending = false) => h("div", {
+    className: "noodle-badge noodle-" + id.toLowerCase() + (pending ? " noodle-pending" : ""),
+    role: "img", "aria-label": id.toUpperCase()
+}, icon(id.toLowerCase(), 0, true));
 const modes = ["Connect", "Ramp", "Divide", "Move", "Draw", "Smooth", "Merge", "Slope", "Parallel"];
 const toolbarOrder = [3, 4, 0, 1, 2, 6, 7, 5, 8];
 const shortcut = bindValue("noodle", "shortcut", "");
@@ -450,9 +452,9 @@ function Profiles({ state }) {
         plot("grade", "Grade", reading, grades, -gradeScale, gradeScale, index, distances, events, gradeLines, summary),
         div("noodle-profile-divider"),
         plot("curvature", "Curvature", radius, k, -kScale, kScale, index, distances, events, markers),
-        div("noodle-row noodle-distance", div("noodle-from", state.mode ? "Start" : "A"),
+        div("noodle-row noodle-distance", state.mode ? div("noodle-from", "Start") : badge("A"),
             inspecting ? metres(distances[index]) + (state.mode ? " from start" : " from A") : metres(state.length),
-            div("noodle-to", state.mode ? "End" : "B")));
+            state.mode ? div("noodle-to", "End") : badge("B")));
 }
 
 
@@ -588,7 +590,8 @@ function networkGroup(title, entries, spec, c, choose) {
         return h("div", { key: i, className: "noodle-row noodle-network-row" + (selected ? " noodle-selected" : "") },
             pressButton(div("noodle-row noodle-road-line",
                 div("noodle-road-info", div("noodle-road-name", label), div("noodle-secondary", detail)),
-                role ? div("noodle-road-end", role) : null),
+                role ? div("noodle-row noodle-road-end", from ? badge("A") : null,
+                    from && to ? h("span", null, "+") : null, to ? badge("B") : null) : null),
                 () => choose(i), selected, "noodle-list-item", tip, false,
                 { key: i, "data-noodle-title": label }),
             pressButton(icon(favourite ? "starFilled" : "star", 0, true), "favourite-" + i, favourite, "noodle-favourite",
@@ -993,8 +996,8 @@ function slopeControls(s) {
             option("Keep", "nodes-keep", !s.slideNodes, "Change heights only. Keep each node in its current position on the map."),
             option("Slide", "nodes-slide", s.slideNodes, "Slide nodes along the route to place the flat section. Junctions, corners and changes of road type stay in place."))) : null,
         end ? row("Hold in place", toggle(
-            option("A", "hold-a", !s.fromEnd, "Keep A fixed and adjust the height of B."),
-            option("B", "hold-b", s.fromEnd, "Keep B fixed and adjust the height of A."))) : null,
+            option(badge("A"), "hold-a", !s.fromEnd, "Keep A fixed and adjust the height of B."),
+            option(badge("B"), "hold-b", s.fromEnd, "Keep B fixed and adjust the height of A."))) : null,
         end || crest ? div("noodle-block",
             row("Elevation", toggle(
                 option("Grade %", "byGrade", !s.byHeight, "Hold the grade from " + fixed + " along the approach."),
@@ -1025,7 +1028,7 @@ function slopeControls(s) {
         summary ? h("div", { className: "noodle-block noodle-slope-profile", ...help(crest ?
             "The first grade leads from A to the crest or dip. The second leads back to B." :
             "The profile runs from A to B. A positive grade rises towards B.") }, summary,
-            div("noodle-row noodle-distance", div("noodle-from", "A"), div("noodle-to", "B"))) : null);
+            div("noodle-row noodle-distance", badge("A"), badge("B"))) : null);
 }
 
 function selectionPoints(s, c, picked, complete) {
@@ -1049,7 +1052,7 @@ function selectionPoints(s, c, picked, complete) {
     }
     let centre;
     if (active) centre = h("span", null, "Pick a new " + kind + " for " + active);
-    else if (!s.mode || s.mode === 7) centre = button("Flip", s.mode === 7 ? "flipSlope" : "swapEnds", "noodle-fit", false,
+    else if (!s.mode || s.mode === 7) centre = button("Switch", s.mode === 7 ? "flipSlope" : "swapEnds", "noodle-fit", false,
         s.mode === 7 ? "Swap A and B along the slope." : "Swap the start and destination. Existing one-way traffic keeps its direction.");
     else {
         const count = c.trackCounts?.[s.firstRoad];
@@ -1300,7 +1303,7 @@ function AboutPanel({ close }) {
 function HelpPanel({ state: s, mode, close }) {
     const toggleShortcut = useValue(shortcut);
     const note = [
-        "Green arrows show which way traffic can travel on the new connection. Flip swaps the start and destination. Ctrl+Z undoes a built connection. " +
+        "Green arrows show which way traffic can travel on the new connection. Use Switch to swap the start and destination. Ctrl+Z undoes a built connection. " +
             (s.canReverseA || s.canReverseB ? "Use Flip A or Flip B to curve toward the other approach at that end. " : "") +
             (s.rail ? "Choose a connector of the same track family. At an interior pick, Split narrows the main line and Combine widens it. Keep shares the existing tracks." :
             "For a loop, drag the rim to resize it or the centre to move it. Brackets around A or B mark the centre of an extra bend."),
@@ -1346,8 +1349,8 @@ function Workspace({ state: s, catalog: c }) {
         mode === 3 ? s.adjusting ? "Apply stiffness" : "Move" :
         mode === 5 ? "Apply smoothing" : mode === 7 ? "Apply slope" : "Build";
     const advisory = s.canBuild && s.routingNote ? div("noodle-move-note", s.routingNote) : null;
-    const info = s.repick ? "Choose a new point or press Esc to keep the current selection." :
-        s.error || (s.status && !s.status.startsWith("Built ") ? s.status : "") ||
+    const issue = s.error || (s.status && !s.status.startsWith("Built ") ? s.status : "");
+    const info = s.repick ? "Choose a new point or press Esc to keep the current selection." : issue ||
         (mode ? instructions[mode] : s.pickingSource ? "Pick the starting end at A." : s.a ? s.path ? "Pick a point on a path at B." :
             s.rail ? "Pick a matching track at B." : "Choose the destination lane at B." : instructions[0]);
     const buildTip = s.needsReview ? "Apply the preview, including the extra changes marked in orange." : mode === 4 && !complete ? "Place at least two points." :
@@ -1454,8 +1457,9 @@ function Workspace({ state: s, catalog: c }) {
         mode === 4 && s.review && !s.tiedEnd ? button(s.closed ? "Reopen" : "Extend", "extend", "noodle-quiet", false,
             "Continue drawing from the last point.") : null;
     const historyTool = !mode || mode === 3 || mode === 5 || mode === 7;
-    const note = !s.historyReview && historyTool &&
-        (s.moveNote || (pendingMove && showBuild && !canBuild && (s.status || s.error) ? info : ""));
+    const drawIssue = mode === 4 && complete && !s.dragging && !s.canBuild && !issue.startsWith("Checking ") && issue;
+    const note = !s.historyReview && (drawIssue || historyTool &&
+        (s.moveNote || (pendingMove && showBuild && !canBuild && (s.status || s.error) ? info : "")));
     const history = historyTool ? div("noodle-row",
         ...["Undo", "Redo"].map((label, i) => button(icon(i ? "redo" : "undo"),
             i ? "redoMove" : "undoMove", "noodle-action", pendingMove || s.dragging || s.moveBusy || !(i ? s.canRedo : s.canUndo),

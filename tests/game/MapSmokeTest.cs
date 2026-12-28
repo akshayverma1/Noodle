@@ -494,6 +494,19 @@ namespace Noodle.Mod
                 stockJoinFailed = true;
                 TracePreview();
             }
+            if (sample < 4 && tool.CanBuild)
+            {
+                var plan = tool.Pending;
+                if (!tool.HasPreviewSurface) throw new Exception("No matching stock connector mesh for the preview");
+                void CheckLanding(JoinPoint end, int i)
+                {
+                    if (end.LevelRun > 0 && math.cmax(math.abs(plan.Courses[i].m_Curve.y.abcd - end.Position.y)) > .001f)
+                        throw new Exception("Connector grade extends into the section beside the main road");
+                }
+                int last = plan.Courses.Length - 1;
+                CheckLanding(plan.Start, plan.BuildType.Reverse ? last : 0);
+                CheckLanding(plan.End, plan.BuildType.Reverse ? 0 : last);
+            }
             switch (sample)
             {
                 case 0: tool.Command("set-grade:0"); break;

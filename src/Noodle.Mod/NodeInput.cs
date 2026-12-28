@@ -29,7 +29,6 @@ namespace Noodle.Mod
         private JobHandle UpdateNodeInput(JobHandle deps)
         {
             over = Grip.None;
-            HighwayPick nearby = null;
             if (nodePress == null && !Design.Placed)
             {
                 var previous = nodeHover ?? hoverMove;
@@ -50,7 +49,6 @@ namespace Noodle.Mod
                     bool add = action == NodeAction.Add;
                     if (add ? !nodeHover.Interior : nodeHover.Second == null)
                     {
-                        nearby = nodeHover;
                         Hint = add ? "Pick a point between nodes." : "Pick a node between two sections.";
                         if (shiftedPress && !nodeHover.Interior)
                         {
@@ -106,23 +104,20 @@ namespace Noodle.Mod
             }
             deps = UpdatePlan(deps);
             var pick = Design.NodeEdit != NodeAction.Move ? Design.Pick : nodePress ?? nodeHover;
-            nearby ??= pick;
-            if (nearby == null && Design.Pick == null) return deps;
             var buffer = overlay.GetBuffer(out var writers);
             writers.Complete();
-            if (nearby != null) PreviewOverlay.NodeTargets(buffer, EntityManager, nearby.First.Id, node: nearby.Node);
             if (Design.NodeEdit == NodeAction.Move && Design.Pick != null)
-                PreviewOverlay.DrawNetwork(buffer, Design, Design.Pick, 0, -1, Highways, false);
-            if (pick == null) return deps;
+                PreviewOverlay.DrawNetwork(buffer, Design, Design.Pick, 0, -1, Highways);
+            if (pick == null) return ShowSlopeNodes(buffer, deps, null);
             if (Design.NodeEdit != NodeAction.Move)
-                PreviewOverlay.DrawNetwork(buffer, Design, pick, CombHeight(Design.Path), CursorFraction, Highways, false);
+                PreviewOverlay.DrawNetwork(buffer, Design, pick, CombHeight(Design.Path), CursorFraction, Highways);
             if (cameras.TryGetViewer(out var viewer))
             {
                 var point = Design.NodeEdit == NodeAction.Slide ? Design.Target : pick.Position;
                 var kind = NodeMode == NodeAction.Add ? Grip.AddNode : NodeMode == NodeAction.Remove ? Grip.RemoveNode : Grip.SlideNode;
                 handles[handleCount++] = new Handle { Kind = kind, Point = point, Viewport = viewer.camera.WorldToViewportPoint(point) };
             }
-            return deps;
+            return ShowSlopeNodes(buffer, deps, pick);
         }
     }
 }

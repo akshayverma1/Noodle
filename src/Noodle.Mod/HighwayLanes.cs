@@ -46,9 +46,11 @@ namespace Noodle.Mod
         internal Entity JunctionNode { get; private set; }
         internal bool AtJunction => JunctionNode != Entity.Null;
         internal float3 JunctionPosition { get; private set; }
+        internal bool RoundStub => stubOffsets != null;
+        private float[] stubOffsets;
         private int junctionDegree;
         internal int Count => order.Count;
-        internal int NearestLane { get; }
+        internal int NearestLane { get; private set; }
         internal float Station { get; }
         internal bool Reversed => pieces[order[0]].Delta.x > pieces[order[0]].Delta.y;
         internal int Opposite { get; private set; }
@@ -95,25 +97,32 @@ namespace Noodle.Mod
             return lane - 1 - ConnectorLane(lane, connector.Lanes);
         }
 
+        private static float LaneOffset(Bezier4x3 axis, float2 point, bool reversed)
+        {
+            MathUtils.Distance(axis.xz, point, out float t);
+            var tangent = math.normalizesafe(MathUtils.Tangent(axis.xz, t)) * (reversed ? -1 : 1);
+            return math.dot(point - MathUtils.Position(axis.xz, t), MathUtils.Right(tangent));
+        }
+
         // Lane curves stop before the logical node. Carry the chosen lane's
         // lateral offset to the physical mouth, without shortening the road
         // by the length of that trim. A wider connector uses its matching
         // driving lane, which can be offset from its own geometric centre.
-        internal float3 OpenMouth(Bezier4x3 axis, int lane, float[] connector, out float3 contact)
+        internal float3 OpenMouth(Bezier4x3 axis, int lane, float[] connector, out float3 contact,
+            bool reverseConnector = false)
         {
             float end = Station;
             var mouth = end == 0 ? axis.a : axis.d;
             var direction = math.normalizesafe(MathUtils.Tangent(axis.xz, end)) * (Reversed ? -1 : 1);
             var normal = MathUtils.Right(direction);
-            var selected = Pose(lane);
-            var point = new float2((float)selected.X, -(float)selected.Y);
-            MathUtils.Distance(axis.xz, point, out float t);
-            var right = MathUtils.Right(math.normalizesafe(MathUtils.Tangent(axis.xz, t))) * (Reversed ? -1 : 1);
-            float offset = math.dot(point - MathUtils.Position(axis.xz, t), right);
+            float offset = RoundStub ? stubOffsets[order[lane - 1]] :
+                LaneOffset(axis, MathUtils.Position(Curve(lane).xz, t), Reversed);
+            if (RoundStub) mouth.y = JunctionPosition.y;
             contact = mouth;
             contact.xz += offset * normal;
+            if (connector == null || connector.Length == 0) return contact;
             int index = ConnectorLane(lane, connector.Length);
-            mouth.xz += (offset - connector[index]) * normal;
+            mouth.xz += (offset - (reverseConnector ? -1 : 1) * connector[index]) * normal;
             return mouth;
         }
 
@@ -168,6 +177,12 @@ namespace Noodle.Mod
         internal LanePose Pose(int laneNumber)
         {
             if (Transition != null) return Transition.Pose(laneNumber);
+            if (RoundStub)
+            {
+                var at = OpenMouth(section.Axis, laneNumber, null, out _);
+                var tangent = math.normalizesafe(MathUtils.Tangent(section.Axis.xz, Station)) * (Reversed ? -1 : 1);
+                return new LanePose(at.x, -at.z, at.y, tangent.x, -tangent.y);
+            }
             Bezier4x3 curve = Curve(laneNumber);
             float3 p = MathUtils.Position(curve, t);
             if (AtJunction) p = JunctionPosition;
@@ -381,13 +396,59 @@ namespace Noodle.Mod
             return true;
         }
 
+        // A return ramp and the main road can both leave a node on the same
+        // side after bulldozing its continuation. Extend the wider arm along
+        // its own centreline, even if the shared node has been recentered.
+        internal static bool TryRoundStub(Entity node, float3 position, HighwaySection a, HighwaySection b,
+            float3 hit, bool outgoing, out HighwayLanes result)
+        {
+            result = null;
+            float2 Away(HighwaySection road) => road.Ends.m_Start == node ?
+                road.Axis.b.xz - road.Axis.a.xz : road.Axis.c.xz - road.Axis.d.xz;
+            if (a.Rail || b.Rail || a.Path || b.Path || math.dot(Away(a), Away(b)) <= 0) return false;
+            var main = a.Width == b.Width ?
+                (math.min(a.Forward, a.Backward) >= math.min(b.Forward, b.Backward) ? a : b) :
+                (a.Width > b.Width ? a : b);
+            if (!AtNode(main, node, position, 2, outgoing, out result)) return false;
+            var stub = result;
+            var offsets = stub.stubOffsets = new float[main.Snapshot.Count];
+            foreach (int index in stub.order)
+            {
+                var lane = main.Snapshot[index].Curve;
+                offsets[index] = LaneOffset(main.Axis, stub.t == 1 ? lane.d.xz : lane.a.xz, stub.Reversed);
+            }
+            stub.order.Sort((i, j) => offsets[i].CompareTo(offsets[j]));
+            stub.NearestLane = stub.StubLane(hit);
+            return true;
+        }
+
+        internal HighwayLanes DragStub(float3 hit)
+        {
+            int lane = StubLane(hit);
+            if (lane == NearestLane) return this;
+            var moved = (HighwayLanes)MemberwiseClone();
+            moved.NearestLane = lane;
+            return moved;
+        }
+
+        private int StubLane(float3 hit)
+        {
+            var axis = section.Axis;
+            var normal = MathUtils.Right(math.normalizesafe(MathUtils.Tangent(axis.xz, Station))) * (Reversed ? -1 : 1);
+            float across = math.dot(hit.xz - MathUtils.Position(axis.xz, Station), normal);
+            int nearest = 0;
+            for (int i = 1; i < Count; ++i)
+                if (math.abs(stubOffsets[order[i]] - across) < math.abs(stubOffsets[order[nearest]] - across)) nearest = i;
+            return nearest + 1;
+        }
+
         internal static bool TryConnectNode(EntityManager em, Entity target, float3 hit, bool outgoing, bool leftHand,
             out HighwayLanes result)
         {
             // Preserve lane maths at a normal taper. Removing one arm of a
             // junction can leave two roads that aren't a through pair, e.g.
             // a one-way ramp turning back alongside a two-way highway.
-            if (TrySnapTransition(em, target, hit, outgoing, leftHand, out result)) return true;
+            if (TrySnapTransition(em, target, hit, outgoing, leftHand, out result, includeStub: true)) return true;
             bool direct = em.HasComponent<Node>(target);
             var node = target;
             if (!direct && !HighwaySection.TryNearestEnd(em, target, hit, out node, out _, out _)) return false;

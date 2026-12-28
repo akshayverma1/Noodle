@@ -215,10 +215,10 @@ namespace Noodle.Mod
 
         internal static void Draw(Buffer buffer, ConnectSession session, HighwayLanes hover, float comb, float cursor,
             ConnectPath path, ConnectPath guide, HighwayCatalog.Entry type, HighwayCatalog.Entry guideType,
-            bool native, bool guideNative, RoadPlan plan, Repick replacing = Repick.None)
+            float nativeBlend, RoadPlan plan, Repick replacing = Repick.None)
         {
-            Pavement(buffer, path, type, Route, native);
-            Pavement(buffer, guide, guideType, Hover, guideNative);
+            Pavement(buffer, path, type, Route, nativeBlend);
+            Pavement(buffer, guide, guideType, Hover, nativeBlend);
             if (hover != null) Lane(buffer, hover, hover.NearestLane, Hover);
             if (session.A != null && replacing != (session.PickingSource ? Repick.B : Repick.A))
                 Lane(buffer, session.A, session.LaneA, session.PickingSource ? Finish : Start, plan?.Start);
@@ -246,7 +246,7 @@ namespace Noodle.Mod
         }
 
         internal static void DrawSketch(Buffer buffer, DrawSession draft, HighwayCatalog.Entry type,
-            float comb, float cursor, bool native)
+            float comb, float cursor, float nativeBlend)
         {
             if (draft.Path == null)
             {
@@ -254,12 +254,12 @@ namespace Noodle.Mod
                     buffer.DrawDashedLine(Finish, new Line3.Segment(draft.Position(i - 1), draft.Position(i)), .7f, 3, 2);
                 return;
             }
-            Pavement(buffer, draft.Path, type, Route, native, draft.Reverse);
+            Pavement(buffer, draft.Path, type, Route, nativeBlend, draft.Reverse);
             Trace(buffer, draft.Path, Route, Scale(comb, draft.Path), cursor, new PreviewArrows(type, draft.Reverse), draft: draft);
         }
 
         internal static void DrawNetwork(Buffer buffer, NetworkDesign design, HighwayPick source,
-            float comb, float cursor, HighwayCatalog catalog, bool native, bool hovering = false)
+            float comb, float cursor, HighwayCatalog catalog, float nativeBlend = 0, bool hovering = false)
         {
             bool split = design.Mode == WorkMode.Split;
             bool merge = design.Mode == WorkMode.Merge;
@@ -272,9 +272,9 @@ namespace Noodle.Mod
                 (run.Reverse[0] != main.Reverse) != (design.CopyBeside && design.FlipCopy) :
                 merge ? design.ReverseMerge : design.Entry;
             bool otherReverse = merge ? !design.OneWayMerge || design.ReverseMerge : design.SecondInward;
-            Pavement(buffer, design.Other, other, Finish, native, otherReverse);
-            if (design.Mode != WorkMode.Move) Pavement(buffer, design.Path, main, Route, native, reverse);
-            Pavement(buffer, design.Stem, design.First, Route, native, design.ReverseMerge);
+            Pavement(buffer, design.Other, other, Finish, nativeBlend, otherReverse);
+            if (design.Mode != WorkMode.Move) Pavement(buffer, design.Path, main, Route, nativeBlend, reverse);
+            Pavement(buffer, design.Stem, design.First, Route, nativeBlend, design.ReverseMerge);
             if (design.EditingRun)
             {
                 Trace(buffer, design.Path, Route, Scale(comb, design.Path), cursor, new PreviewArrows(main, reverse), design);
@@ -321,7 +321,7 @@ namespace Noodle.Mod
                     var c = originalMove?.Axes[i] ?? design.Chain.Axis(i);
                     if (design.Mode == WorkMode.Move)
                         buffer.DrawDashedCurve(Hover, new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), .6f, 3, 2);
-                    else if (!native) Highlight(c);
+                    else if (nativeBlend == 0) Highlight(c);
                     if (i > 0 && i != design.Chain.Pivot && design.Mode != WorkMode.Move) buffer.DrawCircle(Hover, c.a + lift, 3f);
                 }
                 if (design.Mode == WorkMode.Move && design.Moved != null)
@@ -373,16 +373,18 @@ namespace Noodle.Mod
             Trace(buffer, design.Stem, Route, comb, -1, new PreviewArrows(design.First, design.ReverseMerge));
         }
 
-        // At ground level the game's temporary mesh can be clipped by the
-        // terrain until it is built. Draw each rail pair or lane divider
-        // at its prefab offset on a translucent, full-width surface.
+        // The sketch covers gaps while the game generates its mesh. Once
+        // ready, expose the actual sidewalks, shoulders, upgrades and rails.
+        // Keep a thin outline even where terrain clips the temporary mesh.
         private static void Pavement(Buffer buffer, ConnectPath path, HighwayCatalog.Entry type, Color edge,
-            bool native, bool inbound = false)
+            float nativeBlend, bool inbound = false)
         {
             if (path == null || type == null) return;
-            var surface = new Color(.115f, .16f, .205f, native ? .76f : .91f);
-            var stripe = new Color(.92f, .95f, 1f, native ? .75f : .9f);
-            if (native) edge = new Color(.82f, .91f, .98f, .62f);
+            float sketch = 1 - nativeBlend;
+            var surface = new Color(.115f, .16f, .205f, .91f * sketch);
+            var stripe = new Color(.92f, .95f, 1f, .9f * sketch);
+            edge = Color.Lerp(edge, new Color(Start.r, Start.g, Start.b, .74f), nativeBlend);
+            float stroke = math.lerp(.38f, .19f, nativeBlend);
             float half = type.Width * .5f;
             int n = math.clamp((int)math.ceil((float)path.Length / 14), 2, 500);
             float step = (float)(path.Length / n);
@@ -404,10 +406,10 @@ namespace Noodle.Mod
             for (int i = 1; i <= n; i++)
             {
                 var next = path.At(path.Length * i / n);
-                buffer.DrawCurve(surface, Span(last, next, 0), type.Width);
-                float boundary = native ? math.max(0, half - .45f) : half;
-                buffer.DrawCurve(edge, Span(last, next, boundary), native ? .19f : .38f);
-                buffer.DrawCurve(edge, Span(last, next, -boundary), native ? .19f : .38f);
+                if (sketch > 0) buffer.DrawCurve(surface, Span(last, next, 0), type.Width);
+                buffer.DrawCurve(edge, Span(last, next, half), stroke);
+                buffer.DrawCurve(edge, Span(last, next, -half), stroke);
+                if (sketch <= 0) { last = next; continue; }
                 var lanes = type.Offsets;
                 if (type.Rail)
                 {

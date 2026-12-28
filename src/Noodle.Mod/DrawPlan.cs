@@ -24,7 +24,7 @@ namespace Noodle.Mod
             var saved = first ? Start.Road : End.Road;
             if (saved?.Id != original || (first ? Approach : Departure) != Entity.Null ||
                 em.GetComponentData<PrefabRef>(road).m_Prefab != saved.Type ||
-                !JoinPoint.Same(em.GetComponentData<Curve>(road).m_Bezier, saved.Axis)) return false;
+                !JoinPoint.SameHorizontal(em.GetComponentData<Curve>(road).m_Bezier, saved.Axis)) return false;
             var ends = em.GetComponentData<Edge>(road);
             if (!JoinPoint.EndsAt(em, ends.m_Start, saved.Ends.m_Start) ||
                 !JoinPoint.EndsAt(em, ends.m_End, saved.Ends.m_End)) return false;
@@ -45,16 +45,9 @@ namespace Noodle.Mod
             if (draft.First.Attached && !road.Matches(draft.First.Road) ||
                 draft.Last.Attached && !road.Matches(draft.Last.Road))
                 return "Match the network type at both ends, or move the point away to draw separately.";
-            if (!draft.First.Allows(true, draft.Reverse) || !draft.Last.Allows(false, draft.Reverse))
-                return "Traffic runs the other way here. Reverse the direction or choose another end.";
-            if (road.Rail && road.Back == 0 && (draft.First.Extension && draft.First.Allows(true, !draft.Reverse) ||
-                draft.Last.Extension && draft.Last.Allows(false, !draft.Reverse)))
-                return "Choose a two-way track to match the end you picked.";
-            if (road.Back > 0 && (!draft.First.Allows(true, !draft.Reverse) || !draft.Last.Allows(false, !draft.Reverse)))
-                return road.Path ? "Choose a one-way cycle path to match the end you picked." :
-                    road.Rail ? "Choose a one-way track to match the end you picked." :
-                    "The snapped road only carries traffic one way. Choose a one-way road.";
 
+            // Orient suggests a direction. Players can build a dead end and
+            // reverse the road later, just as they can with the native tool.
             var start = draft.Reverse ? draft.Last : draft.First;
             var finish = draft.Reverse ? draft.First : draft.Last;
             var drawing = new DrawPlan
@@ -64,7 +57,7 @@ namespace Noodle.Mod
                 End = finish.Junction ? default : finish
             };
             double minSpan = NativeFit.PreferredSpan(road.Width);
-            if (!NativeFit.TryFitWithFallback(path, out var fit, minSpan))
+            if (!NativeFit.TryFitDrawing(path, out var fit, minSpan))
                 return "The curve misses a point. Widen the tightest bend.";
             if (draft.Intersections && (!road.Rail || draft.First.Junction || draft.Last.Junction))
             {
@@ -73,8 +66,6 @@ namespace Noodle.Mod
                 path = draft.Path;
             }
             var data = terrain.GetHeightData(true);
-            if (path.FoldsInsideEdge(road.Width))
-                return "The inside edge folds over. Move the points farther apart.";
             bool flip = road.Reverse != draft.Reverse;
             var courses = RoadPlan.Fitted(em, ref data, road.Prefab, path, fit, flip);
             courses[0].m_StartPosition.m_Entity = flip ? draft.Last.Node : draft.First.Node;

@@ -96,7 +96,7 @@ Choose the lane where traffic should leave at A and the lane it should reach at 
 
 You can select two open one-way ends in either order on roads, tracks and cycle paths. Traffic always goes from A to B. If you pick B first, the panel asks for A. Right-click once to undo the last pick.
 
-The row below the quick controls shows which point to pick next. Once both are selected, **Flip** between A and B swaps the starting point and destination. Existing one-way traffic keeps its direction, so swapping two open one-way ends can leave the connector facing the wrong way. Flip again to switch back.
+The row below the quick controls shows which point to pick next. Once both are selected, **Switch** between A and B swaps the starting point and destination. Existing one-way traffic keeps its direction, so swapping two open one-way ends can leave the connector facing the wrong way. Click **Switch** again to swap them back.
 
 After building, **Undo** removes the connector and restores the approaches, including sections it split or changed. **Redo** rebuilds the recorded connection. Other construction elsewhere stays in place.
 
@@ -232,7 +232,7 @@ Slope keeps the original road type, elevated spans, tunnels, quays and retaining
 | Crest or dip | Raise a bridge or lower a tunnel. Drag **Position** to move the high or low point and **Level run** to extend the flat section. |
 | Free end | Hold A or B and raise or lower the other end, even at a junction. Connected sections follow the moving end. A positive grade climbs away from the held end. |
 
-Use **Flip** to swap A and B. Both crest handles stay visible at zero level length. A flat section needs two interior nodes. If a grade and height limit set the position automatically, dragging **Position** switches to height control and keeps the height you reached.
+Use **Switch** to swap A and B. Both crest handles stay visible at zero level length. A flat section needs two interior nodes. If a grade and height limit set the position automatically, dragging **Position** switches to height control and keeps the height you reached.
 
 **Interior nodes → Keep** uses existing node positions. **Slide** redistributes the same nodes along the alignment. Junctions, changes of type and sharp corners keep their positions on the map. They can still change height. Changing **Height limit** keeps your choice of **Keep** or **Slide**.
 
