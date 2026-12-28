@@ -45,7 +45,7 @@ The new `artifacts/Noodle-<version>-Paradox` folder holds the Windows ZIP, the e
 
 ### Recapture the gallery
 
-The [approved images](gallery.md) ship in the repository. Recapturing them requires the local art kit with `assets/Screenshots/Source/shot-plans.json` and `assets/Screenshots/Diagram/Noodle-Clothoids.png`. With Steam running, Cities II closed and the local Mods folder empty, use a 16∶9 game resolution and run
+The [approved images](gallery.md), [shot plans](../assets/Screenshots/Source/shot-plans.json) and [clothoid diagram](../assets/Screenshots/Diagram/Noodle-Clothoids.png) are included in the repository. With Steam running, Cities II closed and the local Mods folder empty, use a 16∶9 game resolution and run
 
 ```powershell
 dotnet build src/Noodle.Mod -c Smoke
@@ -62,7 +62,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Export-Gallery.p
 
 The headings and paragraphs in [gallery.md](gallery.md) set the display order and caption text. The exporter keeps the complete caption on each image, records it in `gallery.json` and stops if it cannot fit the full text. The turbine uses the overhead view (`01-plan.png`).
 
-Review the full frames in the new `Exports` folder before copying the approved images to `assets/Paradox-Mods/Screenshots`. Check each label, the join at each ramp, the selected lanes, the build button and both Smooth alignments. The diagram is copied from the kit without changes. Staging writes the nine ordered screenshot entries to `Listing/Screenshots.xml.inc` for use in the publisher configuration.
+Review the full frames in the new `Exports` folder before copying the approved images to `assets/Paradox-Mods/Screenshots`. Check each label, the join at each ramp, the selected lanes, the build button and both Smooth alignments. The export copies the diagram unchanged. Staging writes the nine ordered screenshot entries to `Listing/Screenshots.xml.inc` for use in the publisher configuration.
 
 The numbers in filenames and test logs below identify the original capture sites. They stay the same when the display order changes.
 

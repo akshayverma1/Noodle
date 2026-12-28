@@ -1,0 +1,12 @@
+- Don't add unnecessary contraints to what the user can or cannot do. This is a design tool, so the user's process could be messy. e.g. someone might create two perpendicular roads that overlap at the same elevation without intersecting. The user might later move one of them to add clearance. Or, the user might connect a road going the wrong way and fix it later. Rely on the game to handle these constraints and display warning symbols.
+- Make the interactions feel like magic. Don't burden the user with technical jargon or complexity. Design for their intent and behaviour.
+- Anticipate use with and without anarchy. With Anarchy off, respect the game's validation. With Anarchy on, allow the user to override almost everything.
+- Don't over-engineer validation checks. The game handles a lot of validation on its own, which we should use to the fullest extent.
+- When an operation could result in a network upgrade being removed, try to copy over the upgrades to the new road. If you can't copy them, display a warning. But do not block the action.
+- Single source of truth: write modular code that's well-organised and doesn't have duplicated logic or unnecessary overrides. Use the same logic across the mod wherever possible.
+- UI design: Use a consistent set of design tokens for font sizes, colours, spacings, etc. Reuse components wherever possible.
+- UI copywriting: Keep labels, warnings and errors user friendly. Avoid jargon.
+- Release notes: Simple, scannable and easy to understand bullet-list of what changed.
+- Before publishing release notes or updating the README or other outside-facing copy, point out what you're changing and ask for approval.
+- The game is very slow to load. Write code first and the batch-test changes in-game later.
+- Install the mod locally when you're done so that it can be tested.

@@ -1,0 +1,20 @@
+Trip,Starting lane,Receiving lane,Road sections,Lane changes on a section,Metres to receiving lane with Roadworks (right-hand traffic),Metres to receiving lane without Roadworks (left-hand traffic)
+"Connected lane end",1,1,6,0,264.7,264.7
+"Draw snapped",1,1,8,0,349.8,349.8
+"Existing left exit",1,3,6,0,277.0,277.0
+"Existing right exit",3,1,6,0,277.1,277.1
+"Free road to lane start",1,3,6,0,269.2,269.2
+"Interior left exit",1,1,3,0,50.6,50.6
+"Lane end to added lane",1,3,6,0,277.3,277.3
+"Lane end to free road",1,1,6,0,267.9,267.9
+"Left merge",1,1,6,0,278.1,278.1
+"Loop over",1,1,25,0,908.8,909.0
+"Loop under",1,1,26,0,820.6,820.4
+"Right exit",5,1,3,0,118.0,118.0
+"Right merge",1,4,7,0,277.2,277.2
+"Two ending lanes, inner",2,4,6,0,285.3,285.3
+"Two ending lanes, outer",1,3,6,0,284.2,284.3
+"Two-lane exit, inner",2,2,3,1,112.3,112.3
+"Two-lane exit, outer",1,1,3,0,109.4,109.4
+"Two-lane merge, inner",1,4,7,0,285.2,285.2
+"Two-lane merge, outer",2,5,7,0,285.7,285.7

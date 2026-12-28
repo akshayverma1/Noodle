@@ -1,0 +1,25 @@
+Step,Edit,Original radius m,Original minimum m,Original other clearance m,Originally buildable,New radius m,New minimum m,New other clearance m,Now buildable
+1,Loop,53.00,7.25,0.00,True,53.00,7.25,0.00,True
+2,Type 0 m,7.25,7.25,0.00,True,7.25,7.25,0.00,True
+3,Decrease at the limit,7.25,7.25,0.00,True,7.25,7.25,0.00,True
+4,Auto,53.00,7.25,0.00,True,53.00,7.25,0.00,True
+5,Under,53.00,7.25,4.47,False,53.00,7.25,4.47,True
+6,8 m separation,53.00,7.25,2.98,True,53.00,7.25,2.98,True
+7,10 m separation,53.00,7.25,3.72,False,53.00,7.25,3.72,True
+8,14 m separation,53.00,7.40,0.00,False,53.00,7.25,5.21,True
+9,16 m separation,53.00,7.25,0.00,False,53.00,7.25,5.96,True
+10,12 m separation and type 0 m,7.25,7.25,0.00,True,7.25,7.25,7.81,True
+11,25 m radius,25.00,7.25,0.00,False,25.00,7.25,8.29,True
+12,40 m radius,40.00,7.25,0.00,False,40.00,7.25,5.78,True
+13,53 m radius,53.00,7.25,0.00,True,53.00,7.25,4.47,True
+14,65 m radius,65.00,7.25,0.00,True,65.00,7.25,3.86,True
+15,80 m radius,80.00,7.25,0.00,True,80.00,7.25,8.29,True
+16,Auto and raise by 1 m,53.00,7.25,5.47,False,53.00,7.25,5.47,True
+17,Raise by 2 m,53.00,7.25,6.47,False,53.00,7.25,6.47,True
+18,Raise by 4 m,53.00,7.25,8.47,False,53.00,7.25,8.47,True
+19,Raise by 8 m,53.00,7.25,12.00,False,53.00,7.25,12.00,True
+20,0% and turn left,53.00,7.25,0.00,True,53.00,7.25,0.00,True
+21,Over,53.00,7.25,0.00,False,53.00,7.25,0.00,True
+22,Turn right,53.00,7.25,0.00,True,53.00,7.25,0.00,True
+23,Under,53.00,7.25,4.47,False,53.00,7.25,4.47,True
+24,Over,53.00,7.25,0.00,True,53.00,7.25,0.00,True

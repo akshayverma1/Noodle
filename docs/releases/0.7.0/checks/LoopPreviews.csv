@@ -1,0 +1,29 @@
+Order,Action,Radius m,Radius floor m,Other road clearance m,Can build,Game preview result
+1,loop,53.00,7.01,0.00,True,Ready · 25 sections · 2 lanes
+2,set-radius:0,7.01,7.01,0.00,True,Ready · 22 sections · 2 lanes
+3,radius-,7.01,7.01,0.00,True,Ready · 22 sections · 2 lanes
+4,autoRadius,53.00,7.01,0.00,True,Ready · 25 sections · 2 lanes
+5,under,53.00,7.01,0.00,True,Ready · 24 sections · 2 lanes
+6,set-clearance:7.5,53.00,7.01,0.00,False,The game would fill in the overpass. Raise the bridge or lower the other level.
+7,set-clearance:8.25,53.00,7.01,0.00,True,Ready · 23 sections · 2 lanes
+8,set-clearance:8.75,53.00,7.01,0.00,True,Ready · 24 sections · 2 lanes
+9,set-clearance:10,53.00,7.01,0.00,True,Ready · 23 sections · 2 lanes
+10,set-clearance:14,53.00,7.01,0.00,True,Ready · 24 sections · 2 lanes
+11,set-clearance:16,53.00,7.01,0.00,True,Ready · 23 sections · 2 lanes
+12,set-clearance:12 set-radius:0,7.01,7.01,0.00,True,Ready · 22 sections · 2 lanes
+13,set-radius:25,25.00,7.01,0.00,True,Ready · 24 sections · 2 lanes
+14,set-radius:40,40.00,7.01,0.00,True,Ready · 24 sections · 2 lanes
+15,set-radius:53,53.00,7.01,0.00,True,Ready · 24 sections · 2 lanes
+16,set-radius:65,65.00,7.01,0.00,True,Ready · 26 sections · 2 lanes
+17,set-radius:80,80.00,7.01,0.00,True,Ready · 27 sections · 2 lanes
+18,autoRadius set-rise:1,53.00,7.01,0.98,True,Ready · 26 sections · 2 lanes
+19,set-rise:2,53.00,7.01,1.95,True,Ready · 25 sections · 2 lanes
+20,set-rise:4,53.00,7.01,3.90,True,Ready · 26 sections · 2 lanes
+21,set-rise:8,53.00,7.01,7.80,True,Ready · 26 sections · 2 lanes
+22,set-grade:0 slide,53.00,7.40,0.00,True,Ready · 21 sections · 2 lanes
+23,fixed,53.00,7.01,0.00,True,Ready · 24 sections · 2 lanes
+24,set-grade:0 left,53.00,7.01,0.00,True,Ready · 24 sections · 2 lanes
+25,over,53.00,7.01,0.00,True,Ready · 24 sections · 2 lanes
+26,right,53.00,7.01,0.00,True,Ready · 24 sections · 2 lanes
+27,under,53.00,7.01,0.00,True,Ready · 24 sections · 2 lanes
+28,over,53.00,7.01,0.00,True,Ready · 24 sections · 2 lanes

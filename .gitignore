@@ -1,4 +1,4 @@
-# Keep writing drafts, design notes and internal reports local by default.
+# Keep loose drafts and exports outside the project folders local.
 *.md
 *.mdx
 *.doc
@@ -9,31 +9,9 @@
 *.pages
 *.txt
 *.notes
-*.private.*
-*.private
-*.local
-*.local.*
-/docs/*
+!/AGENTS.md
 !/README.md
 !/CONTRIBUTING.md
-!/docs/practice.md
-!/docs/testing.md
-!/docs/ui-guidelines.md
-!/docs/guide.md
-!/docs/Paradox-Mods.md
-!/docs/gallery.md
-# Archive material stays local. Add only reviewed release notes here.
-!/docs/releases/
-/docs/releases/*
-!/docs/releases/0.9.0/
-/docs/releases/0.9.0/*
-!/docs/releases/0.9.0/notes.md
-!/docs/releases/0.9.7/
-/docs/releases/0.9.7/*
-!/docs/releases/0.9.7/notes.md
-!/docs/releases/0.9.8/
-/docs/releases/0.9.8/*
-!/docs/releases/0.9.8/notes.md
 !LICENSE.txt
 !LICENSE.md
 !NOTICE.txt
@@ -49,10 +27,24 @@
 /drafts/
 .scratch/
 .codex/
-.agents/
-.claude/
 
-# Game sessions, crash data, captures and distributable packages.
+# Loose captures and image exports.
+*.png
+!/src/Noodle.Mod/Icons/logo-animation.png
+*.jpg
+*.jpeg
+*.webp
+*.heic
+*.gif
+*.bmp
+screenshots/
+captures/
+
+# Include documentation, source artwork and illustrations by default.
+!/docs/**
+!/assets/**
+
+# Game sessions, crash data and packages outside the version archive.
 artifacts/
 *.log
 *.log.*
@@ -64,12 +56,14 @@ artifacts/
 *.cid
 *.save
 *.routes
+!/docs/releases/*/checks/*.routes
 !/tests/Noodle.AdapterTests/Data/Plains-0.5.routes
 !/tests/Noodle.AdapterTests/Data/Plains-0.6.routes
 !/tests/Noodle.AdapterTests/Data/Plains-0.7.routes
 !/tests/Noodle.AdapterTests/Data/Plains-0.8.routes
 !/tests/Noodle.AdapterTests/Data/Plains-0.9.routes
 *.zip
+!/builds/Noodle-[0-9]*-Windows.zip
 *.7z
 *.rar
 *.bak
@@ -79,16 +73,6 @@ artifacts/
 *.webm
 *.avi
 *.mkv
-*.png
-!/src/Noodle.Mod/Icons/logo-animation.png
-*.jpg
-*.jpeg
-*.webp
-*.heic
-*.gif
-*.bmp
-screenshots/
-captures/
 /Logs/
 /Saves/
 /Mods/
@@ -100,37 +84,16 @@ pdx_mods_cache.json
 *.user.json
 *.local.json
 *.bak.*
-# Only the finished branding is for distribution. The editable artwork,
-# drafts, layout references and asset working files stay local.
-/assets/*
-!/assets/buy-me-a-bowl.svg
-!/assets/Logo/
-!/assets/Toolbar/
-!/assets/Paradox-Mods/
-/assets/Logo/*
-!/assets/Logo/Colour/
-/assets/Logo/Colour/*
-!/assets/Logo/Colour/Bowl.png
-!/assets/Logo/Colour/Horizontal.png
-!/assets/Logo/Colour/Signature.png
-!/assets/Logo/Colour/Wordmark.png
-/assets/Toolbar/*
-!/assets/Toolbar/Noodle-Glyph.svg
-!/assets/Toolbar/Noodle-Glyph-Small.svg
-!/assets/Toolbar/Noodle-Glyph-Micro.svg
-!/assets/Toolbar/Noodle-Button.svg
-!/assets/Toolbar/Noodle-Button-Small.svg
-!/assets/Toolbar/Noodle-Button-Micro.svg
-/assets/Paradox-Mods/*
-!/assets/Paradox-Mods/Banner.jpg
-!/assets/Paradox-Mods/Gallery.jpg
-!/assets/Paradox-Mods/Square.png
-!/assets/Paradox-Mods/Thumbnail.png
-!/assets/Paradox-Mods/Screenshots/
-/assets/Paradox-Mods/Screenshots/*
-!/assets/Paradox-Mods/Screenshots/0[1-9]-*.jpg
-!/assets/Paradox-Mods/Screenshots/01b-Charlotte-Overhead.jpg
-!/assets/Paradox-Mods/Screenshots/10-Clothoids.png
+
+# Keep private files and disposable outputs out of public folders too.
+*.private.*
+*.private
+*.local
+*.local.*
+*.blend[0-9]*
+~$*
+/assets/Screenshots/Source/out/
+/assets/Source/Road-Geometry/Roads-new.svg
 
 # Local credentials and per-machine settings.
 .env

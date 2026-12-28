@@ -1,0 +1,6 @@
+{
+  "name": "noodle-studies",
+  "private": true,
+  "scripts": { "render": "node render.cjs && node board.cjs", "diagram": "node diagram.cjs" },
+  "dependencies": { "sharp": "0.33.5" }
+}

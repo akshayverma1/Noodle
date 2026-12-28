@@ -14,3 +14,7 @@
 *.cmd text eol=crlf
 *.jpg binary
 *.png binary
+*.zip binary
+*.blend binary
+*.xlsx binary
+*.gif binary

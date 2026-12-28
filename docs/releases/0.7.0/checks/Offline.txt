@@ -1,0 +1,389 @@
+Running Reference...
+
+Running standalone
+Standalone HTML matches the bundled prototype sources.
+
+Running fixtures
+17 portable projects and geometry baselines verified
+All reference projects passed the prototype import and redraw checks.
+
+Running interaction
+Asterholm junction 300.5510964698457 2 passed
+Divided highway 925.1177385713174 -0.1 passed
+Flyover 281.5189145927192 2.2 passed
+Loop ramp 407.6465966035897 -2.9 passed
+Curve study 806.1178665921332 -0.1 passed
+Braided ramps 327.84421594498474 1.8 passed
+Loop study 204.09212170438562 -2.2 passed
+Draw, move, undo, divide, delete, split and connect passed
+
+Running connections
+{
+  n: 1537,
+  count: 544655,
+  maxError: 3.6914915568786455e-15,
+  maxJoin: 1.734723475976807e-18,
+  maxHeading: 1.5543102122089704e-15,
+  maxPosition: 0
+}
+Lane-specific picks, dragging, numeric changes, lane drops, loop reversal, bent ramp joins, undo and redo passed.
+
+Running eased
+{
+  n: 1538,
+  count: 535510,
+  maxError: 5.0306980803327406e-15,
+  maxJoin: 8.673617379884035e-19,
+  maxHeading: 1.5543121391590997e-15,
+  maxPosition: 0
+}
+Lane-specific picks, dragging, numeric changes, lane drops, loop reversal, bent ramp joins, undo and redo passed.
+
+Running loop-study
+40m reproduction, trim, fixed vs sliding, drag, undo, redo, spiral length and turn reversal passed
+{
+  n: 6528,
+  err: 8.526512829121202e-14,
+  maxDelta: 1.5050108714145165,
+  arcError: 1.2490009027033011e-15
+}
+
+Running loop-geometry
+scene 3, id 3, side -1, G2, 53 m: length 407.8 m, arc(s) 247.7°, crossings none
+scene 3, id 3, side -1, G3, 53 m: length 408.1 m, arc(s) 247.4°, crossings none
+scene 3, id 3, side 1, G2, 53 m: length 410.0 m, arc(s) 228.4°, crossings none
+scene 3, id 3, side 1, G3, 53 m: length 409.1 m, arc(s) 227.9°, crossings none
+scene 6, id 5, side -1, G2, 48 m: length 662.9 m, arc(s) 270.7°, crossings [ 577, 211 ]
+scene 6, id 5, side -1, G3, 48 m: length 664.6 m, arc(s) 270.7°, crossings [ 594, 228 ]
+scene 6, id 5, side 1, G2, 48 m: length 666.9 m, arc(s) 270.7°, crossings [ 192, 558 ]
+scene 6, id 5, side 1, G3, 48 m: length 666.6 m, arc(s) 270.7°, crossings [ 180, 546 ]
+scene 7, id 3, side -1, G2, 40 m: length 387.0 m, arc(s) 270.7°, crossings [ 449, 143 ]
+scene 7, id 3, side -1, G3, 40 m: length 387.0 m, arc(s) 270.7°, crossings [ 449, 143 ]
+scene 7, id 3, side 1, G2, 40 m: length 204.1 m, arc(s) 247.7°, crossings none
+scene 7, id 3, side 1, G3, 40 m: length 208.6 m, arc(s) 220.9°, crossings none
+3264 cases, 1686 self-intersections, uninterrupted arc 186.7° to 278.9°
+Maximum errors {
+  radial: '8.53e-14',
+  pos: '0.00e+0',
+  tangent: '2.80e-15',
+  maxCurve: '2.34e-17',
+  maxHeading: '4.44e-15',
+  maxChord: '1.97e-4'
+}
+All checks passed.
+
+All Roadworks prototype checks passed.
+PASS Reference (8.9 s)
+Running Panel...
+PASS panel: road filters, balanced groups, live edits, cancellation, held and duplicate keys, text to slider transitions, grade steps, profiles, tooltips, all modes and examples.
+PASS Panel (1.1 s)
+Running Geometry...
+PASS Right split 5 to 4, 148 m through, edge bound 0.0000 mm, ramp centre error 0.0000 mm
+PASS Left split 5 to 3, 148 m through, edge bound 0.0000 mm, ramp centre error 0.0000 mm
+PASS Interior split 5 to 4, 160 m through, edge bound 0.0305 mm, ramp centre error 0.2517 mm
+PASS Left exit 3 to 2, 85 m through, edge bound 0.0153 mm, ramp centre error 0.0000 mm
+PASS Right merge 3 to 4, 100 m through, edge bound 0.0305 mm, ramp centre error 0.2460 mm
+PASS Left merge 3 to 4, 98 m through, edge bound 0.0000 mm, ramp centre error 0.0000 mm
+PASS Left exit 4 to 2, 85 m through, edge bound 0.0305 mm, ramp centre error 0.0000 mm
+PASS Right merge 3 to 5, 100 m through, edge bound 0.0305 mm, ramp centre error 0.2460 mm
+PASS 10 exit and merge tangents, largest 2.000°
+PASS Right on-ramp to B5, retained edge aligned, 2.000° entry
+PASS Left on-ramp to B1, retained edge aligned, 2.000° entry
+PASS Move together, eight sections, largest tangent change 0.0007°
+PASS Smooth, eight sections, largest tangent change 0.0004°
+PASS Parallel merge, both carriageways aligned at the shared stem
+PASS Angled merge, both carriageways aligned at the shared stem
+PASS 10 retained roads at existing lane changes, maximum control point drift 0.7324 mm, including the fixed far junction
+PASS Draw on five roads, edited waypoints, 1.2 m rise, snapped ends, reverse, both directions and a selected one-lane road, largest horizontal waypoint miss 0.000 mm
+PASS Loop over, one self-crossing, return height relative to entry 12.0000 m
+PASS Loop under, one self-crossing, return height relative to entry -12.0000 m
+PASS Large loop, one self-crossing, return height relative to entry 12.0000 m
+PASS Straight entry, one self-crossing, return height relative to entry 12.0000 m
+PASS Left exit to right gain, maximum ramp centre error 0.4883 mm
+PASS Right exit to left gain, maximum ramp centre error 0.2441 mm
+PASS Existing end to free road, maximum ramp centre error 0.0153 mm
+PASS Free road to existing start, maximum ramp centre error 0.0000 mm
+PASS Two existing lanes, maximum ramp centre error 0.0305 mm
+PASS Existing end to new start, maximum ramp centre error 0.0076 mm
+PASS Right merge 2 to 3, 100 m through, edge bound 0.0000 mm, ramp centre error 0.0000 mm
+PASS 9 junctions covering 1024 m, maximum lateral drift bound 0.0305 mm
+PASS Rejected a centred 3-to-2 taper, a level crossing and a Draw road missing its points
+PASS Geometry (0.1 s)
+Running Geometry07...
+PASS Right split 5 to 4, 148 m through, edge bound 0.0000 mm, ramp centre error 0.0000 mm
+PASS Left split 5 to 3, 148 m through, edge bound 0.0000 mm, ramp centre error 0.0000 mm
+PASS Interior split 5 to 4, 160 m through, edge bound 0.0305 mm, ramp centre error 0.2517 mm
+PASS Left exit 3 to 2, 85 m through, edge bound 0.0153 mm, ramp centre error 0.0000 mm
+PASS Right merge 3 to 4, 100 m through, edge bound 0.0305 mm, ramp centre error 0.2460 mm
+PASS Left merge 3 to 4, 98 m through, edge bound 0.0000 mm, ramp centre error 0.0000 mm
+PASS Left exit 4 to 2, 85 m through, edge bound 0.0305 mm, ramp centre error 0.0000 mm
+PASS Right merge 3 to 5, 100 m through, edge bound 0.0305 mm, ramp centre error 0.2460 mm
+PASS 8 ramp configurations, largest outside lane error 0.0153 mm, largest vertical error 0.0293 mm and 10 continuous ring sections
+PASS 10 exit and merge tangents, largest 2.000°
+PASS Right on-ramp to B5, retained edge aligned, 2.000° entry
+PASS Left on-ramp to B1, retained edge aligned, 2.000° entry
+PASS Move together, eight sections, largest tangent change 0.0007°
+PASS Smooth, eight sections, largest tangent change 0.0004°
+PASS Parallel merge, both carriageways aligned at the shared stem
+PASS Angled merge, both carriageways aligned at the shared stem
+PASS 10 retained roads at existing lane changes, maximum control point drift 0.7324 mm, including the fixed far junction
+PASS Draw on five roads, edited waypoints, 1.2 m rise, snapped ends, reverse, both directions and a selected one-lane road, largest horizontal waypoint miss 0.000 mm
+PASS Loop over, one self-crossing, return height relative to entry 8.7500 m
+PASS Loop under, one self-crossing, return height relative to entry -8.7500 m
+PASS Large loop, one self-crossing, return height relative to entry 8.7500 m
+PASS Straight entry, one self-crossing, return height relative to entry 8.7500 m
+PASS Slide, one self-crossing, return height relative to entry 8.7500 m
+PASS Left exit to right gain, maximum ramp centre error 0.4883 mm
+PASS Right exit to left gain, maximum ramp centre error 0.2441 mm
+PASS Existing end to free road, maximum ramp centre error 0.0153 mm
+PASS Free road to existing start, maximum ramp centre error 0.0000 mm
+PASS Two existing lanes, maximum ramp centre error 0.0305 mm
+PASS Existing end to new start, maximum ramp centre error 0.0076 mm
+PASS Right merge 2 to 3, 100 m through, edge bound 0.0000 mm, ramp centre error 0.0000 mm
+PASS 9 junctions covering 1024 m, maximum lateral drift bound 0.0305 mm
+PASS Rejected a centred 3-to-2 taper, a level crossing and a Draw road missing its points
+PASS Rejected a misplaced merge, mainline jog, early slope, abrupt rise, open ring and low deck
+PASS Geometry07 (0.1 s)
+Running Core...
+first-connect  215.667392708 m, 33 stations passed, max absolute error 2.22E-016
+  4 cubics, max plan 0.008496 m, height 0.000000 m, heading 0.031450 deg, curvature 6.444E-005 /m
+first-straight 200.000000000 m, 33 stations passed, max absolute error 0.00E+000
+  3 cubics, max plan 0.000000 m, height 0.000000 m, heading 0.000000 deg, curvature 0.000E+000 /m
+connect        325.210606094 m, 33 stations passed, max absolute error 2.84E-014
+  7 cubics, max plan 0.003622 m, height 0.003522 m, heading 0.014271 deg, curvature 3.154E-005 /m
+connect-lanes  325.611387253 m, 33 stations passed, max absolute error 1.42E-013
+  7 cubics, max plan 0.003608 m, height 0.003514 m, heading 0.014202 deg, curvature 3.134E-005 /m
+flyover        278.875571372 m, 33 stations passed, max absolute error 5.68E-014
+  7 cubics, max plan 0.003790 m, height 0.003460 m, heading 0.017482 deg, curvature 4.474E-005 /m
+bend           284.042525673 m, 33 stations passed, max absolute error 1.14E-013
+  8 cubics, max plan 0.004198 m, height 0.036448 m, heading 0.027022 deg, curvature 8.493E-005 /m
+loop-15         76.534321226 m, 33 stations passed, max absolute error 1.71E-013
+loop-40        204.092142611 m, 33 stations passed, max absolute error 6.87E-013
+  7 cubics, max plan 0.004136 m, height 0.001032 m, heading 0.016989 deg, curvature 4.836E-005 /m
+loop-fixed     260.949885429 m, 33 stations passed, max absolute error 6.37E-011
+  7 cubics, max plan 0.004427 m, height 0.000378 m, heading 0.032582 deg, curvature 3.336E-004 /m
+loop-72        402.187020759 m, 33 stations passed, max absolute error 9.15E-011
+  9 cubics, max plan 0.005782 m, height 0.002659 m, heading 0.014032 deg, curvature 2.685E-005 /m
+loop-left      407.787547495 m, 33 stations passed, max absolute error 6.01E-011
+  10 cubics, max plan 0.002556 m, height 0.014964 m, heading 0.010774 deg, curvature 3.649E-005 /m
+loop-eased     204.092121704 m, 33 stations passed, max absolute error 1.88E-012
+200 fixed-end loops, radius bounds, curved contacts and crossing rejection passed.
+Prototype parallel returns, bounded slide and G3 rate checks passed.
+6528 tight loops passed. Maximum radial error 5.97E-013 m, maximum centre movement per metre of radius 1.505011 m.
+Internal nodes clear both previous road ends on the 140 m sliding return.
+354 fixed loops at 76–120 m in quarter-metre steps clear both road ends.
+Eased loops clear both mainlines with unchanged contacts on both turn sides.
+12 oblique slides, 16 split profiles and six-section G3 fit passed.
+PASS outer lane alignment on left and right splits, merges and asymmetric ramps.
+1920 parallel forks passed with preserved road edges, exact gaps, rise and no curved tail.
+Replay rht-suite    5 built, 5 fitted, plan 0.000081 m, height 0.000013 m, heading 0.000671 deg
+Replay lht-suite    7 built, 7 fitted, plan 0.000109 m, height 0.000015 m, heading 0.001112 deg
+Replay custom       5 built, 5 fitted, plan 0.000050 m, height 0.000013 m, heading 0.000754 deg
+Replay return       15 built, 16 fitted, plan 0.014161 m, height 0.000061 m, heading 0.066060 deg
+Replay slide-free   8 built, 8 fitted, plan 0.000145 m, height 0.000000 m, heading 0.000578 deg
+Replay flyover      9 built, 7 fitted, plan 0.000244 m, height 0.000125 m, heading 0.001761 deg
+Replay underpass    11 built, 7 fitted, plan 0.000244 m, height 0.000095 m, heading 0.001761 deg
+Replay slide-right  10 built, 10 fitted, plan 0.000573 m, height 0.000012 m, heading 0.000560 deg
+Replay eased-right  12 built, 12 fitted, plan 0.000589 m, height 0.000012 m, heading 0.002201 deg
+Replay slide-left   10 built, 10 fitted, plan 0.000387 m, height 0.000010 m, heading 0.000859 deg
+Replay eased-custom 12 built, 12 fitted, plan 0.000343 m, height 0.000010 m, heading 0.002276 deg
+11 Plains replays, 20000 stations vs built roads, max plan 0.014161 m, height 0.000125 m.
+PASS Slope · 4540 checks of both directions, fixed ends, easing, crests, dips and level decks
+36 native fits keep both ramp junctions level through grade, rise and loop centre edits.
+120 loop centre drags, mirrored approaches and both deck orders passed.
+112 grade-separated loop fits, 112 initial limits, 448 radius drags, worst separation error 0.000000 m, at most 5 candidates, archived switchback rejected.
+48 multi-node drags, 192 smooth stretches, 120 two-way merges, 144 shallow tapers, 32 loop limits passed.
+96 moved nodes with free or fixed endpoint directions and grades passed.
+129 checks for clearance, tangencies, shared junctions and multiple crossings passed.
+through        807.865214101 m, 33 stations passed, max error 3.41E-013
+split          300.043813298 m, 33 stations passed, max error 3.69E-013
+split-down     300.043813298 m, 33 stations passed, max error 3.69E-013
+divide         924.878866397 m, 66 stations passed, max error 6.82E-013
+Grade, signed curvature, endpoint and invalid input checks passed.
+PASS Core (4.6 s)
+Running Adapter...
+PASS Two-lane exit highlights only the outer pair up to the cut
+PASS Right-hand entry highlights lane five downstream of the cut
+PASS Left ramp selects the correct half at the seam
+PASS Left ramp selects the correct half at the seam
+PASS Opposite traffic selects its own outside lane
+PASS Driver-left lane order, free-end snap and elevation
+PASS An approach from grass snaps only to the correct open end within 8 m
+PASS Stable station without snapping to a shared end
+PASS Reversed edge and lane direction
+PASS Two-way pick uses the nearest lane's direction
+PASS Free A on a two-way road snaps to traffic leaving the end
+PASS Free B takes the accepting direction
+PASS Two cubics form one lane
+PASS Reject a lane drop
+PASS Reject disconnected lane halves
+PASS Reject ambiguous continuations even with matching lane counts
+PASS Positive right turn in plan coordinates
+PASS Negative left turn in plan coordinates
+PASS Switch to an entry at a road boundary without moving the pick
+PASS Switch back to the original exit in both storage directions
+PASS Switch to an entry at a road boundary without moving the pick
+PASS Switch back to the original exit in both storage directions
+PASS Switch to an entry at a road boundary without moving the pick
+PASS Switch back to the original exit in both storage directions
+PASS Switch to an entry at a road boundary without moving the pick
+PASS Switch back to the original exit in both storage directions
+PASS 480 lane-change snaps across both sides of the node, reversed edges and trimmed lanes
+PASS 1,440 approaches from grass near the road mouth, junction gap and visible lane end
+PASS 640 offsets at centred and pre-aligned lane gains and losses, free and connected far ends
+PASS Only a tap on the last point finishes a Draw draft. Drags and releases over UI keep drawing
+PASS Draw cursor preview is independent and follows endpoint heights
+PASS Draw solves through multiple points with a typed start elevation and a snapped grade with level ends
+PASS Draw retains exact points, eased curvature and fixed end rise through edits
+PASS Draw resumes after Finish and Back removes only the last point
+PASS Draw snaps near an oblique heading without pulling distant points
+PASS Draw samples hills between placements and applies the bracket step only to the next point
+PASS Changing elevation in review shifts the full profile
+PASS 16 closed roads match position, tangent, curvature, height and slope at the seam
+PASS Draw locks both open ends, directions and heights in 16 orientations
+PASS Stock highway uses first 1.25 m grid level that yields a bridge
+PASS Custom bridge minimum follows its road definition
+PASS Collision envelope sets a floor for low-profile decks
+PASS Manual clearance survives a road change
+PASS Wait for both road variants before changing the lane count
+PASS Balance both ends by default
+PASS An unavailable receiving road keeps its existing lanes
+PASS Respect Keep after a later change to the connector
+PASS Single-lane balance
+PASS Keep compatible through road choices
+PASS Changing connector width updates both lane groups
+PASS Undoing B keeps the exit choice
+PASS Hover balances only the proposed merge
+PASS A free end has no downstream road to change
+PASS Dragging back onto B restores its lane gain
+PASS Keep at B leaves A alone
+PASS Independent lane choices
+PASS Balance off restores both roads
+PASS Never drop the entire approach
+PASS Reset clears automatic lane changes
+Lane balance, manual overrides, road changes, Back and end drags passed.
+PASS Aiming at B draws a temporary guide without committing a pick
+PASS An edited hover path does not affect the active selection
+PASS Narrow ramp centreline
+PASS Midpoint control follows the displayed route length
+PASS Suppress a second hover target on the pick at A
+PASS Same-edge B leaves A selected
+PASS Clothoid mode keeps both opposing picks
+PASS Switching to a crossing loop keeps both picks
+PASS first-connect preview after invalid picks
+PASS A changes 2 to 3 without repicking
+PASS B changes 1 to 2 without repicking
+PASS Lane index stays in range
+PASS Straight follows the chord
+PASS Bend moves the middle and preserves G2 joins
+PASS Grade changes in percent with both endpoint heights intact
+PASS Midpoint follows the elevation step without moving either endpoint
+PASS Back keeps A, bend and grade
+PASS Re-pick restores the adjusted curve
+PASS Defaults preserve both picks
+PASS Cancel clears both roads and the preview
+PASS first-straight preview after cancellation
+PASS Loop guide waits for actual join angles without changing A
+PASS A loop crosses over itself at fixed picks
+PASS Swapping levels keeps the plan
+PASS Underpass rise is relative to B
+PASS Clearance snaps to the active elevation step
+PASS Clearance steps back on the same grid
+PASS Under edits the grade at B
+PASS Over edits the grade at A
+PASS Left loop still crosses
+PASS Turn and radius edits retain both lanes
+PASS Back clears one pick at a time before closing
+PASS Reset restores the G2 tool
+PASS Default shape fits a small opposing loop immediately
+PASS Large loop automatically fits approaches without a 385 m minimum
+PASS An extra approach has no effect on the calculated radius or picks
+PASS Use only available parallel straights
+PASS A rejected slide gives the original picks a single retry
+PASS Retry retains radius, both selections and direction
+PASS Centre drag keeps the working contacts
+PASS An unbuildable layout still shows the chosen design without trying other radii
+PASS Manual radius retains both picks
+PASS No provisional radius before contact alignment
+PASS Balanced approach fits the full deck at the 7.01 m rim
+PASS Both deck levels after under
+PASS Keep the crossing fixed while editing under (radius 53, min 7.01, lengths 715.148893861971 and 715.148893861971, crossing 3598.83410732988, 2651.50308934886 and 3598.83410732988, 2651.50308934886, clearance 8.75/8.75)
+PASS Both deck levels after set-clearance:7.5
+PASS Keep the crossing fixed while editing set-clearance:7.5 (radius 53, min 7.01, lengths 715.148893861971 and 715.148893861971, crossing 3598.83410732988, 2651.50308934886 and 3598.83410732988, 2651.50308934886, clearance 7.5/7.5)
+PASS Both deck levels after set-clearance:8.25
+PASS Keep the crossing fixed while editing set-clearance:8.25 (radius 53, min 7.01, lengths 715.148893861971 and 715.148893861971, crossing 3598.83410732988, 2651.50308934886 and 3598.83410732988, 2651.50308934886, clearance 8.25/8.25)
+PASS Both deck levels after set-clearance:8.75
+PASS Keep the crossing fixed while editing set-clearance:8.75 (radius 53, min 7.01, lengths 715.148893861971 and 715.148893861971, crossing 3598.83410732988, 2651.50308934886 and 3598.83410732988, 2651.50308934886, clearance 8.75/8.75)
+PASS Both deck levels after set-clearance:10
+PASS Keep the crossing fixed while editing set-clearance:10 (radius 53, min 7.01, lengths 715.148893861971 and 715.148893861971, crossing 3598.83410732988, 2651.50308934886 and 3598.83410732988, 2651.50308934886, clearance 10/10)
+PASS Both deck levels after set-clearance:8
+PASS Keep the crossing fixed while editing set-clearance:8 (radius 53, min 7.01, lengths 715.148893861971 and 715.148893861971, crossing 3598.83410732988, 2651.50308934886 and 3598.83410732988, 2651.50308934886, clearance 8/8)
+PASS Both deck levels after set-clearance:14
+PASS Keep the crossing fixed while editing set-clearance:14 (radius 53, min 7.01, lengths 715.148893861971 and 715.148893861971, crossing 3598.83410732988, 2651.50308934886 and 3598.83410732988, 2651.50308934886, clearance 14/14)
+PASS Both deck levels after set-clearance:16
+PASS Keep the crossing fixed while editing set-clearance:16 (radius 53, min 7.01, lengths 715.148893861971 and 715.148893861971, crossing 3598.83410732988, 2651.50308934886 and 3598.83410732988, 2651.50308934886, clearance 16/16)
+PASS Both deck levels after set-clearance:12
+PASS Keep the crossing fixed while editing set-clearance:12 (radius 53, min 7.01, lengths 715.148893861971 and 715.148893861971, crossing 3598.83410732988, 2651.50308934886 and 3598.83410732988, 2651.50308934886, clearance 12/12)
+PASS Both deck levels after set-rise:4
+PASS Keep the crossing fixed while editing set-rise:4 (radius 53, min 7.01, lengths 715.148893861971 and 715.148893861971, crossing 3598.83410732988, 2651.50308934886 and 3598.83410732988, 2651.50308934886, clearance 12/12)
+PASS Both deck levels after over
+PASS Keep the crossing fixed while editing over (radius 53, min 7.01, lengths 715.148893861971 and 715.148893861971, crossing 3598.83410732988, 2651.50308934886 and 3598.83410732988, 2651.50308934886, clearance 12/12)
+PASS Both deck levels after set-grade:0
+PASS Keep the crossing fixed while editing set-grade:0 (radius 53, min 7.01, lengths 715.148893861971 and 715.148893861971, crossing 3598.83410732988, 2651.50308934886 and 3598.83410732988, 2651.50308934886, clearance 12/12)
+PASS 36 close loops fit with slide and at the radius stop, 0 also fit with fixed ends, largest shift 60.00 m
+PASS Automatic loop between close ends, mirror -1
+PASS Close ends keep the crossing at the radius limit, mirror -1
+PASS Repeated decrease keeps the close loop, mirror -1
+PASS Automatic loop between close ends, mirror 1
+PASS Close ends keep the crossing at the radius limit, mirror 1
+PASS Repeated decrease keeps the close loop, mirror 1
+PASS Changing width at the floor keeps the same crossing
+PASS Repeated drag below limit keeps the preview
+PASS Minimum radius and straight approaches at width 6
+PASS Decreasing at the limit leaves the preview in place
+PASS Changing width at the floor keeps the same crossing
+PASS Repeated drag below limit keeps the preview
+PASS Minimum radius and straight approaches at width 8
+PASS Decreasing at the limit leaves the preview in place
+PASS Changing width at the floor keeps the same crossing
+PASS Repeated drag below limit keeps the preview
+PASS Minimum radius and straight approaches at width 16
+PASS Decreasing at the limit leaves the preview in place
+PASS Changing width at the floor keeps the same crossing
+PASS Repeated drag below limit keeps the preview
+PASS Minimum radius and straight approaches at width 24
+PASS Decreasing at the limit leaves the preview in place
+PASS Anarchy supports low crossings and a shallow join
+PASS A tangent join is editable
+PASS Normal clearance returns without losing the picks
+PASS Manual radius accepts fractions above 150 m
+PASS Increase snaps to next half percent
+PASS Decrease snaps to negative half percent
+PASS Entered rise stays fixed through a change of length
+PASS Changing units preserves the shape and rejects malformed input
+PASS 3060 exact three-way junctions, 307 stations exposed different rounding
+PASS 19 earlier driving samples
+PASS 30 reloaded trips including on-ramps, merges, edited curves and a straight-entry loop
+PASS 40 saved trips including lane gains, level ramp mouths, a sliding loop and a closed drawing
+PASS Wrong first exit lane fails even when the car corrects it later
+PASS Wrong merge into the prior outer lane fails
+PASS Skipping an intervening road fails
+PASS A third-lane exit has to enter the selected connector lane
+PASS A lane swap at the far snapped Draw end fails
+PASS A shortcut between the two loop decks fails
+PASS A measured lane change can finish across the next node after a correct exit
+PASS A lateral jump with no observed lane change still fails
+PASS Lane change evidence never excuses a wrong initial exit
+PASS An earlier lane change cannot excuse a later lane jump
+PASS Adapter (5.9 s)
+PASS all 6 offline suites (20.7 s). No game launch.
+
+Extended and short loop sweeps
+
+Unfitted indices 275, 2162, 3901, 8162, 8264, 9880, 11329, 12258, 13024, 19867, 23127, 23839, 28398, 28546, 28919, 29351, 35636, 37123
+37982 of 38000 pairs fit. 455784 radius drags kept the crossing, deck and preview.
+Initial misses included 18 without a plan and 0 without a cubic fit. 13 pairs were closer than a road width. Largest distance among misses 23.85 m.
+
+Unfitted indices 275, 2162, 3901
+5997 of 6000 pairs fit. 35982 radius drags kept the crossing, deck and preview.
+Initial misses included 3 without a plan and 0 without a cubic fit. 2 pairs were closer than a road width. Largest distance among misses 13.67 m.

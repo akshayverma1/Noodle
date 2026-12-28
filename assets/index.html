@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Noodle · Road &amp; Rail Tools</title>
+<link rel="icon" href="Toolbar/Noodle-Button-Micro.svg">
+<style>
+*{box-sizing:border-box}
+:root{--paper:#fffaf1;--cream:#fff4db;--ink:#08392f;--mute:#62726a;--rule:#143f3029;--gold:#ffc529;--blue:#40c8fa}
+body{margin:0;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:var(--ink);background:var(--paper)}
+main,header,footer{width:min(1240px,92%);margin:auto}header,nav,aside,.controls,.buttons,footer,.line,.links{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,aside,.line,footer{justify-content:space-between}
+header{padding:27px 0 24px;border-bottom:1px solid var(--rule)}
+header img{width:122px}
+nav{gap:28px;font-weight:570}
+img{display:block;max-width:100%}
+a{color:inherit;text-decoration:none}
+nav a:hover,.links a:hover,footer a:hover,.link:hover{text-decoration:underline;text-underline-offset:4px}
+a:focus-visible,button:focus-visible{outline:3px solid #158bba;outline-offset:4px}
+section{border-bottom:1px solid var(--rule);padding:38px 0 46px}
+h1,h2,p,h3,figure{margin:0;min-width:0}
+h1,h2{font-size:clamp(24px,2.2vw,34px);letter-spacing:-.052em;font-weight:630;line-height:1.1}h3{font-size:17px;font-weight:600;letter-spacing:-.02em}
+p{color:var(--mute);max-width:62ch;line-height:1.5}
+aside{margin-bottom:23px}
+.kicker,small{font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--mute)}
+.kicker{font-size:11px;text-transform:uppercase;letter-spacing:.12em;font-weight:580}
+.covers{display:grid;grid-template-columns:minmax(0,16fr) minmax(0,9fr);gap:20px}
+.covers img,.stage,.samples,.prints,.sourceimg{width:100%;border-radius:13px;overflow:hidden}
+.line{padding:14px 0 0;gap:10px}.line small{display:block;margin-top:3px}
+.links{gap:6px;font-size:13px;font-weight:600}
+.links a,.tag{border:1px solid var(--rule);padding:6px 10px;border-radius:9px}
+.links a:hover{border-color:var(--ink);text-decoration:none}
+button{font:inherit;border:none;cursor:pointer;color:inherit;background:none}
+.buttons{gap:2px;background:#e8ebe1;border-radius:12px;padding:4px}
+.buttons button{font-size:14px;font-weight:580;padding:8px 14px;border-radius:9px}
+button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+.stage{display:flex;background:#1a3135;padding:26px clamp(14px,3.2vw,52px);gap:24px;color:var(--paper);align-items:center}
+.stage>img{width:174px;flex:none}
+.stage h3{font-size:22px;margin-bottom:7px;letter-spacing:-.04em}
+.stage p{color:#cad5ce}
+.stage .links{margin-top:20px;gap:10px}
+.stage a{border-color:#e8fff352;color:white}
+.stage a:hover{background:#ffffff13;border-color:white}
+.samples{display:grid;grid-template-columns:repeat(8,1fr);margin-top:12px;gap:10px;background:#e5ebdf;padding:24px 12px}
+.samples a{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:16px;min-height:102px}
+.samples a:hover small{text-decoration:underline}
+.samples.white{background:#273d40}.white small{color:#fff}
+.pick{display:grid;gap:16px;margin-top:18px;grid-template-columns:1fr 1fr 1fr}
+select{font:inherit;background:var(--paper);color:var(--ink);padding:5px 10px;border:1px solid var(--rule);border-radius:8px}
+.marks{display:grid;grid-template-columns:1.1fr 1fr .68fr;gap:20px}
+.prints{height:clamp(170px,18vw,260px);display:flex;justify-content:center;align-items:center;padding:12%;background:var(--ink)}
+.prints img{width:100%;height:100%;object-fit:contain}
+.marks[data-tone="Ink"] .prints{background:var(--cream)}
+.marks[data-tone="Colour"] .prints{background:#356337}
+.marks[data-tone="Colour"] img{filter:drop-shadow(1px 6px 7px #082d2466)}
+.marks figure:last-child{grid-column:1/-1}
+.marks figure:last-child .prints{height:clamp(185px,25vw,370px);padding:3.8%}
+.swatches{display:grid;grid-template-columns:repeat(6,1fr);gap:14px}
+.swatches i{display:block;height:85px;border-radius:10px;margin-bottom:10px;border:1px solid #0001}
+.swatches b{font-size:14px;display:block}.swatches small{font-size:13px}
+.sourceimg{max-width:290px}
+.sources{display:grid;grid-template-columns:repeat(3,1fr);gap:30px}
+.sources h3{margin-bottom:5px}
+.sources p{font-size:14px;margin-bottom:16px}
+footer{padding:22px 0 40px}
+@media(max-width:850px){
+nav{font-size:14px;gap:15px}.covers,.marks{gap:16px}.links a{padding:5px 8px}
+.marks{grid-template-columns:1fr 1fr}.marks figure:last-child{grid-column:auto}
+.marks figure:last-child .prints{height:clamp(170px,18vw,260px);padding:8%}
+.swatches{grid-template-columns:repeat(3,1fr)}
+}
+@media(max-width:670px){
+header{gap:14px;padding:19px 0}header img{width:105px}nav{gap:16px}
+.covers,.sources{grid-template-columns:1fr;gap:28px}
+section{padding:26px 0 30px}aside{margin-bottom:17px}.stage{padding:26px;display:grid;gap:18px}.stage>img{width:118px}
+.samples{grid-template-columns:repeat(4,1fr);gap:12px 0;padding:16px 10px 24px}.samples a{min-height:80px}.marks figure .prints,.marks figure:last-child .prints{height:128px}
+.line{padding-top:10px;gap:7px}.marks h3{font-size:15px}.buttons button{font-size:13px;padding:8px 12px}
+}
+</style>
+<header id="top"><img src="Logo/Single-Colour/Wordmark-Ink.svg" alt="Noodle">
+<nav><a href="#covers">Paradox Mods</a><a href="#toolbar">Toolbar</a><a href="#logo">Logos</a><a href="#source">Source</a></nav></header>
+<main>
+<section id="covers">
+<aside><h1>Paradox Mods</h1><span class="kicker">Noodle &nbsp; · &nbsp; Road &amp; Rail Tools</span></aside>
+<div class="covers">
+<figure><a href="Source/Banner-Original.png"><img src="Paradox-Mods/Banner.jpg" width="1920" alt="Noodle · Road &amp; Rail Tools lettering and the smiling bowl framed by a turbine interchange and a trumpet"></a>
+<figcaption class="line"><div><h3>Wide artwork</h3><small>16∶9</small></div><div class="links"><a download href="Paradox-Mods/Thumbnail.png">1024 PNG</a><a download href="Paradox-Mods/Gallery.jpg">1600 JPG</a><a download href="Paradox-Mods/Banner.jpg">1920 JPG</a></div></figcaption></figure>
+<figure><a href="Source/Square-1280.png"><img src="Paradox-Mods/Square.png" alt="Noodle · Road &amp; Rail Tools square cover" width="1024"></a>
+<figcaption class="line"><div><h3>Square cover</h3><small>1∶1</small></div><div class="links"><a download href="Paradox-Mods/Square.png">1024 PNG</a><a download href="Source/Square-1280.png">1280 PNG</a></div></figcaption></figure>
+</div>
+</section>
+<section id="toolbar">
+<aside><h2>Game toolbar</h2><div class="buttons" id="modes" role="group" aria-label="Icon type"><button aria-pressed="true" data-mode="Button">Blue button</button><button aria-pressed="false" data-mode="Glyph">White glyph</button></div></aside>
+<div class="stage"><img id="large" src="Toolbar/Noodle-Button.svg" alt="Three noodle lanes lifted by chopsticks from a smiling bowl">
+<div><h3 id="stage-title">Complete button</h3><p id="stage-note">Use this when the toolbar needs its own blue background.</p><div id="svglinks" class="links"></div></div></div>
+<div id="thumbs" class="samples"></div>
+<div class="line"><small>Click a size to save its PNG. Samples use CSS pixels.</small><div class="controls"><label for="px">All sizes</label><select id="px" aria-label="PNG size"></select><div class="links"><a id="savepng" href="Toolbar/PNG/Noodle-Button-40.png" download>Save PNG</a></div></div></div>
+</section>
+<section id="logo"><aside><h2>Logo artwork</h2><div class="buttons" id="tones" role="group" aria-label="Logo colour"><button data-tone="Colour" aria-pressed="true">Colour</button><button data-tone="Ink" aria-pressed="false">Ink</button><button data-tone="White" aria-pressed="false">White</button><button data-tone="Gold" aria-pressed="false">Gold</button></div></aside>
+<div class="marks" id="marks"></div>
+</section>
+<section><aside><h2>Palette</h2><div class="links"><a download href="Reference/Palette.gpl">sRGB swatches · GPL</a></div></aside><div class="swatches" id="swatches"></div></section>
+<section id="source"><aside><h2>Source files</h2><div class="links"><a href="README.md">Usage notes</a></div></aside>
+<div class="sources">
+<div><h3>Wide banner</h3><p>Open the SVG to edit the outlined subtitle, turbine and trumpet over the illustrated base.</p><div class="links"><a download href="Source/Banner-Original.png">Native PNG</a><a download href="Source/Banner.svg">Layered SVG</a></div></div>
+<div><h3>Square layout</h3><p>Move the lettering, bowl and interchanges independently. The outlined subtitle is a separate group.</p><div class="links"><a download href="Source/Square.svg">Layered SVG</a><a download href="Source/Backdrop.jpg">Backdrop</a></div></div>
+<div><h3>Interchanges</h3><p>Use the road overlay on another map, or adjust the curve parameters in the Road-Geometry folder.</p><div class="links"><a download href="Source/Roads.svg">SVG</a><a download href="Source/Roads.png">PNG</a><a href="Source/Road-Geometry/alignments.cjs" download>Alignments</a></div></div>
+</div></section>
+</main>
+<footer><div class="links"><a href="Reference/Overview.png">Overview</a><a href="Reference/Toolbar-Sizes.png">Scale check</a></div><a class="link" href="#top">Back to top ↑</a></footer>
+<script>
+const $=id=>document.getElementById(id);
+const sizes=[16,20,24,28,32,36,40,48,56,64,80,96,128,256,512,1024];
+let mode='Button';
+const icon=(size)=>'Toolbar/PNG/Noodle-'+mode+'-'+size+'.png';
+const link=(p,t)=>'<a download href="'+p+'">'+t+'</a>';
+const pixel=()=>$('savepng').href=icon($('px').value);
+$('px').innerHTML=sizes.map(x=>'<option value="'+x+'">'+x+' px</option>').join('');
+$('px').value=40;
+$('px').onchange=pixel;
+function toolbar(m){
+ mode=m;
+ const white=m==='Glyph',stem='Toolbar/Noodle-'+m;
+ $('large').src=stem+'.svg';
+ $('stage-title').textContent=white?'Transparent glyph':'Complete button';
+ $('stage-note').textContent=white?'Use this when the game draws the control behind the white icon.':'Use this when the toolbar needs its own blue background.';
+ $('svglinks').innerHTML=link(stem+'-Micro.svg','16–36 px · SVG')+link(stem+'-Small.svg','40–80 px · SVG')+link(stem+'.svg','96+ px · SVG');
+ $('thumbs').classList.toggle('white',white);
+ $('thumbs').innerHTML=[16,24,32,36,40,48,56,64].map(x=>link(icon(x),'<img src="'+icon(x)+'" alt="'+x+' pixel '+m.toLowerCase()+'" width="'+x+'"><small>'+x+' px</small>')).join('');
+ pixel();
+}
+function logos(tone){
+ const root=tone==='Colour'?'Logo/Colour/':'Logo/Single-Colour/';
+ $('marks').dataset.tone=tone;
+ $('marks').innerHTML=['Wordmark','Signature','Bowl','Horizontal'].map(kind=>{
+ let stem=root+kind+(tone==='Colour'?'':'-'+tone);
+ const sources={Signature:'Source/Signature.svg',Horizontal:'Source/Horizontal.svg'};
+ const svg=tone==='Colour'?sources[kind]:stem+'.svg';
+ const label=sources[kind]?'Noodle · Road &amp; Rail Tools, ':'Noodle, ';
+ return '<figure><div class="prints"><img src="'+stem+(tone==='Colour'?'.png':'.svg')+'" alt="'+label+tone+' '+kind.toLowerCase()+'"></div><figcaption class="line"><h3>'+kind+'</h3><div class="links">'+(svg?link(svg,'SVG'):'')+link(stem+'.png','PNG')+'</div></figcaption></figure>'
+ }).join('');
+}
+function control(id,attr,fn){const nodes=$(id).querySelectorAll('button');nodes.forEach(b=>b.onclick=()=>{nodes.forEach(el=>el.setAttribute('aria-pressed',el===b?'true':'false'));fn(b.dataset[attr])})}
+control('modes','mode',toolbar);control('tones','tone',logos);toolbar(mode);logos('Colour');
+const colours=[['Noodle','#FFC529'],['Porcelain','#FFF4DB'],['Car','#F54B20'],['Field','#719444'],['Ink','#08392F'],['Toolbar','#40C8FA']];
+$('swatches').innerHTML=colours.map(([name,hex])=>'<div><i style="background:'+hex+'"></i><b>'+name+'</b><small>'+hex+'</small></div>').join('');
+</script>
+</html>

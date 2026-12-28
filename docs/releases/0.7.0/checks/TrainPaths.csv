@@ -1,0 +1,9 @@
+Railway,Direction,Travel m,Path elements,Visited
+grade,A to B,652.94,9,10
+grade,B to A,652.94,9,10
+tunnel,A to B,663.58,15,16
+tunnel,B to A,663.58,15,16
+under bridge,A to B,54.40,1,2
+under bridge,B to A,54.40,1,2
+over tunnel,A to B,54.40,1,2
+over tunnel,B to A,54.40,1,2

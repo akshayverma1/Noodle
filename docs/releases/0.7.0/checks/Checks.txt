@@ -1,0 +1,108 @@
+Noodle 0.7.0
+Selected test results on unlocked Plains, right-hand traffic
+
+PASS Anarchy enabled on open, off and back on
+PASS unlocked stock 1–5 lane highways
+PASS Back removes B, then A, retaining the tool and shape
+PASS cancel, 314 road edges, cash and both lane snapshots unchanged
+PASS practice tour, 22 buildable examples, 2 camera views, no permanent changes
+PASS elevated deck exactly at the crossing, section 19 above 5, no raised sides
+PASS clear supports, 8.50 m beyond the lower road or rail edge
+PASS elevated deck exactly at the crossing, section 6 above 17, no raised sides
+PASS clear supports, 8.96 m beyond the lower road or rail edge
+PASS network suite
+PASS elevated deck exactly at the crossing, section 21 above 7, no raised sides
+PASS clear supports, 8.69 m beyond the lower road or rail edge
+PASS editor suite
+PASS radius stop at 4.93 m, picks retained
+PASS elevated deck exactly at the crossing, section 14 above 2, no raised sides
+PASS clear supports, 8.50 m beyond the lower road or rail edge
+PASS design suite
+PASS elevated deck exactly at the crossing, section 16 above 4, no raised sides
+PASS clear supports, 8.62 m beyond the lower road or rail edge
+PASS Slope fixed ends 12 unchanged plan sections
+PASS insufficient rail clearance blocked Only 8.5 m at the track. Leave at least 8.75 m or use Anarchy.
+PASS low rail warning Only 8.5 m at the track. Allow at least 8.75 m for trains.
+PASS clear supports, 40.50 m beyond the lower road or rail edge
+PASS Slope bridge over train track 12 unchanged plan sections
+PASS Slope road tunnel below train track 9 unchanged plan sections
+PASS underground selection road tunnel below train track
+PASS Slope free rail end 7 unchanged plan sections
+PASS Slope rail tunnel below road 9 unchanged plan sections
+PASS underground selection rail tunnel below road
+PASS Slope, railway and tunnel suite
+PASS elevated deck exactly at the crossing, section 19 above 5, no raised sides
+PASS clear supports, 8.50 m beyond the lower road or rail edge
+PASS elevated deck exactly at the crossing, section 6 above 17, no raised sides
+PASS clear supports, 8.96 m beyond the lower road or rail edge
+PASS all network exercises after reload
+PASS elevated deck exactly at the crossing, section 21 above 7, no raised sides
+PASS clear supports, 8.69 m beyond the lower road or rail edge
+PASS all editor exercises after reload
+PASS elevated deck exactly at the crossing, section 14 above 2, no raised sides
+PASS clear supports, 8.50 m beyond the lower road or rail edge
+PASS all design exercises after reload
+PASS elevated deck exactly at the crossing, section 16 above 4, no raised sides
+PASS clear supports, 8.62 m beyond the lower road or rail edge
+PASS refinements after reload
+PASS Slope fixed ends 12 unchanged plan sections after reload
+PASS clear supports, 40.50 m beyond the lower road or rail edge
+PASS Slope bridge over train track 12 unchanged plan sections after reload
+PASS Slope road tunnel below train track 9 unchanged plan sections after reload
+PASS Slope free rail end 7 unchanged plan sections after reload
+PASS Slope rail tunnel below road 9 unchanged plan sections after reload
+PASS Slope, railway and tunnel reload
+PASS temporary save and reload
+PASS 140 route checks matched saved cubics, physical lanes and car routes
+PASS train grade A to B 652.94 m, 9 elements, 10 visited
+PASS train grade B to A 652.94 m, 9 elements, 10 visited
+PASS train tunnel A to B 663.58 m, 15 elements, 16 visited
+PASS train tunnel B to A 663.58 m, 15 elements, 16 visited
+PASS train under bridge A to B 54.40 m, 1 elements, 2 visited
+PASS train under bridge B to A 54.40 m, 1 elements, 2 visited
+PASS train over tunnel A to B 54.40 m, 1 elements, 2 visited
+PASS train over tunnel B to A 54.40 m, 1 elements, 2 visited
+PASS 8 train paths on 4 saved alignments
+PASS junction traffic for 40 cars on the reloaded map
+PASS 7.50 m preview at crossing, open bridge False, 23 sections
+PASS clear supports, 9.44 m beyond the lower road or rail edge
+PASS 8.75 m preview at crossing, open bridge True, 24 sections
+PASS 28 release loop previews with both decks, 27 buildable, 1 blocked quay, back and cancel preserved 749 roads and balance 6136850
+PASS clear supports, 9.44 m beyond the lower road or rail edge
+PASS release reload with the normal Noodle and Core pair
+PASS release inspection completed
+
+Saved curve replay
+PASS Right split 5 to 4, 148 m through, edge bound 0.0000 mm, ramp centre error 0.0000 mm
+PASS Left split 5 to 3, 148 m through, edge bound 0.0000 mm, ramp centre error 0.0000 mm
+PASS Interior split 5 to 4, 160 m through, edge bound 0.0305 mm, ramp centre error 0.2517 mm
+PASS Left exit 3 to 2, 85 m through, edge bound 0.0153 mm, ramp centre error 0.0000 mm
+PASS Right merge 3 to 4, 100 m through, edge bound 0.0305 mm, ramp centre error 0.2460 mm
+PASS Left merge 3 to 4, 98 m through, edge bound 0.0000 mm, ramp centre error 0.0000 mm
+PASS Left exit 4 to 2, 85 m through, edge bound 0.0305 mm, ramp centre error 0.0000 mm
+PASS Right merge 3 to 5, 100 m through, edge bound 0.0305 mm, ramp centre error 0.2460 mm
+PASS 8 ramp configurations, largest outside lane error 0.0153 mm, largest vertical error 0.0293 mm and 10 continuous ring sections
+PASS 10 exit and merge tangents, largest 2.000°
+PASS Right on-ramp to B5, retained edge aligned, 2.000° entry
+PASS Left on-ramp to B1, retained edge aligned, 2.000° entry
+PASS Move together, eight sections, largest tangent change 0.0007°
+PASS Smooth, eight sections, largest tangent change 0.0004°
+PASS Parallel merge, both carriageways aligned at the shared stem
+PASS Angled merge, both carriageways aligned at the shared stem
+PASS 10 retained roads at existing lane changes, maximum control point drift 0.7324 mm, including the fixed far junction
+PASS Draw on five roads, edited waypoints, 1.2 m rise, snapped ends, reverse, both directions and a selected one-lane road, largest horizontal waypoint miss 0.000 mm
+PASS Loop over, one self-crossing, return height relative to entry 8.7500 m
+PASS Loop under, one self-crossing, return height relative to entry -8.7500 m
+PASS Large loop, one self-crossing, return height relative to entry 8.7500 m
+PASS Straight entry, one self-crossing, return height relative to entry 8.7500 m
+PASS Slide, one self-crossing, return height relative to entry 8.7500 m
+PASS Left exit to right gain, maximum ramp centre error 0.4883 mm
+PASS Right exit to left gain, maximum ramp centre error 0.2441 mm
+PASS Existing end to free road, maximum ramp centre error 0.0153 mm
+PASS Free road to existing start, maximum ramp centre error 0.0000 mm
+PASS Two existing lanes, maximum ramp centre error 0.0305 mm
+PASS Existing end to new start, maximum ramp centre error 0.0076 mm
+PASS Right merge 2 to 3, 100 m through, edge bound 0.0000 mm, ramp centre error 0.0000 mm
+PASS 9 junctions covering 1024 m, maximum lateral drift bound 0.0305 mm
+PASS Rejected a centred 3-to-2 taper, a level crossing and a Draw road missing its points
+PASS Rejected a misplaced merge, mainline jog, early slope, abrupt rise, open ring and low deck

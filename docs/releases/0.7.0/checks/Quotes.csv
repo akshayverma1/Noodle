@@ -1,0 +1,62 @@
+Order,Operation,Courses,Quoted,Funds before,Funds after
+1,two separate approaches,58,17312,6250000,6232688
+2,through road,7,216,6232688,6232472
+3,Split,6,440,6232472,6232032
+4,Divide,8,736,6232032,6231296
+5,Move,2,0,6231296,6231296
+6,Interior split,8,616,6231296,6230680
+7,4 to 3 slip road,7,216,6230680,6230464
+8,Loop over,25,3292,6230464,6227172
+9,Loop under,21,3074,6227172,6224098
+10,Curved ends,4,416,6224098,6223682
+11,Bridge,3,2832,6223682,6220850
+12,Existing left exit,4,208,6220850,6220642
+13,Existing right exit,4,208,6220642,6220434
+14,Editor examples,50,17112,6220434,6203322
+15,5 to 4 right,6,728,6203322,6202594
+16,5 to 3 left,6,736,6202594,6201858
+17,Interior 5 to 4,6,742,6201858,6201116
+18,Balance ramp,7,1052,6201116,6200064
+19,Automatic large loop,29,5952,6200064,6194112
+20,City road,4,896,6194112,6193216
+21,Custom connector,3,112,6193216,6193104
+22,Zero median,8,608,6193104,6192496
+23,Add outside left,4,712,6192496,6191784
+24,Two-lane balance,7,1454,6191784,6190330
+25,Lane end to free road,4,208,6190330,6190122
+26,Free road to lane start,4,208,6190122,6189914
+27,Two ending lanes,4,448,6189914,6189466
+28,Lane end to added lane,4,576,6189466,6188890
+29,Draw four points,9,752,6188890,6188138
+30,Draw snapped,10,608,6188138,6187530
+31,Draw reverse,3,264,6187530,6187266
+32,Draw both ways,4,1024,6187266,6186242
+33,Draw custom,4,288,6186242,6185954
+34,Connected lane end,4,208,6185954,6185746
+35,Design entry,6,728,6185746,6185018
+36,Design entry-mid,6,468,6185018,6184550
+37,Design together,6,0,6184550,6184550
+38,Design smooth,8,0,6184550,6184550
+39,Design merge,7,576,6184550,6183974
+40,Design angled,7,816,6183974,6183158
+41,Design tangent,18,2514,6183158,6180644
+42,Refinement share-exit,8,540,6180644,6180104
+43,Refinement widen-entry,8,628,6180104,6179476
+44,Refinement widen-exit,6,636,6179476,6178840
+45,Refinement share-single-entry,6,284,6178840,6178556
+46,Refinement widen-end,7,728,6178556,6177828
+47,Refinement ring,10,480,6177828,6177348
+48,Refinement slide,21,1910,6177348,6175438
+49,Refinement ramp-at-node,5,114,6175438,6175324
+50,Refinement ramp-at-gain,5,152,6175324,6175172
+51,Refinement ramp-at-drop,5,152,6175172,6175020
+52,Prepare fixed ends,12,5614,6175020,6169406
+53,Slope fixed ends,12,0,6169406,6169406
+54,Prepare bridge over train track,13,5656,6169406,6163750
+55,Slope bridge over train track,12,0,6163750,6163750
+56,Prepare road tunnel below train track,10,11480,6163750,6152270
+57,Slope road tunnel below train track,9,0,6152270,6152270
+58,Prepare free rail end,7,3360,6152270,6148910
+59,Slope free rail end,7,0,6148910,6148910
+60,Prepare rail tunnel below road,10,12008,6148910,6136902
+61,Slope rail tunnel below road,9,0,6136902,6136902
