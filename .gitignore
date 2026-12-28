@@ -31,6 +31,9 @@
 !/docs/releases/0.9.7/
 /docs/releases/0.9.7/*
 !/docs/releases/0.9.7/notes.md
+!/docs/releases/0.9.8/
+/docs/releases/0.9.8/*
+!/docs/releases/0.9.8/notes.md
 !LICENSE.txt
 !LICENSE.md
 !NOTICE.txt

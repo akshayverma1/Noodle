@@ -76,12 +76,16 @@ In **Move** mode, a plain click between two nodes leaves the road alone. An elas
 
 Choose a road, track or path. **Draw** follows terrain by default. Click to place points and drag them to reshape the curve. Use **[** and **]** to change the next point’s elevation. Click the first point to close a ring. Press **Enter** or click the last point to review. Choose **Extend** to continue or **Build** to place it.
 
+**Shift-click** to draw a straight section from the last point. Release Shift to draw a bend, then Shift-click to go straight again. The straight sections stay straight as you drag their ends. Two straight sections can meet at a sharp corner. Hold Shift as you click the first point to close with a straight section.
+
+**Auto** continues the network you snap to. If you start on open ground, Auto skips port roads when picking a default. To draw a port road anywhere, choose it in the picker.
+
 ### Make an intersection
 
 Check **Create intersections** in Draw to join roads at the same height. This also works on bridges and in tunnels. For example, to join a tunnel 17.5 m below flat ground, set the new road’s elevation to −17.5 m. A road passing overhead stays separate.
 
 - For a **T-junction**, start or finish on the road you want to join. Aim at a node to reuse it or pick a point between nodes.
-- For a **four-way intersection**, place points on opposite sides of an existing road so your line crosses it at the same height. Look for the green circle at the crossing.
+- For a **four-way intersection**, place points on opposite sides of an existing road so your line crosses it at the same height. Look for the green circle at the crossing. With snapping on, Draw can reuse a nearby node if it lies on your line at the right height.
 - To **cross without joining**, uncheck **Create intersections**. You can still snap to open road ends. Choose an elevated section for an overpass. Raising a ground road with **Slope** keeps its ground treatment.
 
 Create intersections starts on when a city loads. Draw remembers your choice when you clear a draft or switch tools.
@@ -112,7 +116,7 @@ After building, **Undo** removes the connector and restores the approaches, incl
 
 **Connect again.** After building, look for the instruction to pick A. Once A is selected, the panel asks for B even if A is off screen. To draw inside an existing road curve, pick the incoming road at its junction and the outgoing road at the other junction. With an automatic ramp angle, a one-way connection uses the space between those approaches and the direct line.
 
-**Set the grade.** Choose **Auto** beside Entry grade or Exit grade to recalculate it from A and B. Drag either handle to fine-tune the same connection with your manual grade. Picking a new pair or going back to pick B again restores Auto. In **Height m**, **Elevation step** sets the increment for **Midpoint rise**. Loops also use this step for **Clearance**.
+**Set the grade.** Choose **Auto** beside Entry grade or Exit grade to recalculate it from A and B. Drag either handle to fine-tune the same connection with your manual grade. Picking a new pair or going back to pick B again restores Auto. In **Height m**, **Elevation step** sets the increment for **Midpoint rise**. Loops also use this step for **Clearance**. When a connector branches off a road, Noodle keeps a short section level at the junction so the rest of the connection has room to climb or descend.
 
 **Wrap a ramp around an overpass.** Pick A just after the bridge and B on the outside lane approaching the bridge below. With perpendicular roads, **Curve** can make the whole 270° turn in one connection. The ramp follows the lane directions at both ends. Choose **Loop** when the new road itself needs to cross over or under its entry.
 
@@ -232,11 +236,24 @@ Slope keeps the original road type, elevated spans, tunnels, quays and retaining
 | Crest or dip | Raise a bridge or lower a tunnel. Drag **Position** to move the high or low point and **Level run** to extend the flat section. |
 | Free end | Hold A or B and raise or lower the other end, even at a junction. Connected sections follow the moving end. A positive grade climbs away from the held end. |
 
-Use **Switch** to swap A and B. Both crest handles stay visible at zero level length. A flat section needs two interior nodes. If a grade and height limit set the position automatically, dragging **Position** switches to height control and keeps the height you reached.
+Use **Switch** to swap A and B. Both handles stay visible when **Level run** is zero. If a grade and height limit set the position automatically, dragging **Position** switches to height control and keeps the height you reached.
 
-**Interior nodes → Keep** uses existing node positions. **Slide** redistributes the same nodes along the alignment. Junctions, changes of type and sharp corners keep their positions on the map. They can still change height. Changing **Height limit** keeps your choice of **Keep** or **Slide**.
+**Ease in** and **Ease out** control how gradually the grade changes at each end. Both start at 20%. On a 200 m slope, that gives you 40 m to ease in, 120 m at a steady grade and 40 m to ease out. With **Free end**, the slope starts at the held end.
 
-In Fixed ends mode, Slide keeps nodes in place where redistributing them would distort a bend. Slide can use a junction within 8 m of an automatic level change to avoid a very short section. Drag a crest or dip or enter its position to place it exactly.
+For a crest or dip, the percentages apply to each side separately and exclude the level run. **Ease in** shapes the ends near A and B. **Ease out** shapes the top or bottom. If the distances differ, the panel shows the A side first, then the B side.
+
+The two percentages can add up to 100%. Double-click a label to reset that slider to 20% or the remaining percentage, whichever is smaller. **Reset** restores the defaults for the current shape and keeps both picks and the held end.
+
+**Nodes** starts on **Keep** if the existing nodes can follow the slope. Otherwise Noodle selects **Change**. You can choose either setting when the shape allows it.
+
+- **Keep** leaves nodes in place on the map and changes their heights. For a crest or dip, it snaps the handles to nearby nodes between A and B. With just one node between the ends, the level run shrinks to a point.
+- **Change** can move, add or remove nodes. Dragging **Position** or **Level run** between nodes selects Change. Typing a distance between nodes works too. You can even add a crest and a flat section between two adjacent nodes.
+
+**Snap** starts off. Turn it on to catch nearby nodes when you drag the crest, dip or end of the level run or type a distance. Turn it off to enter an exact distance. When both handles sit on existing nodes, Slope returns to **Keep** unless you chose **Change** yourself. The step buttons still let you move a metre at a time. Slope remembers its own Snap setting.
+
+Junctions, changes of road type and sharp corners keep their positions on the map. An automatic level change can use a junction within 8 m to avoid a very short section. A crest or dip you position yourself stays where you put it in **Change**.
+
+At a tight fork, the road you selected follows the slope you set. If the branch runs close alongside it, Noodle can adjust the start of the branch and the height of its first node to help prevent texture tearing. The highlight stops there. The next section eases back to the second node, which keeps its height and direction. Undo and Redo include these adjustments.
 
 A height relative to A only equals the clearance over a crossing when A and the crossing are level. Check the actual span, terrain and pillars. Use **Underground** to inspect tunnels.
 
@@ -244,17 +261,21 @@ A height relative to A only equals the clearance over a crossing when A and the 
 
 Pick two endpoints with at least one node between them. Select the desired branch by clicking beyond the junction. The blue outline marks the selection and the green line shows the proposed curve. Choose **Apply smoothing** to commit it.
 
+**Nodes → Change** is the default. Smooth removes extra nodes where a longer section can follow the same bend and grade. Choose **Nodes → Keep** to keep the node count while smoothing the curve.
+
 When road widths change, **Align lanes** defaults to **Keep**, which preserves the existing sideways offsets. **Left** and **Right** line up the outermost lane centers as you look from A to B. **Center** lines up the midpoint between the outer lanes.
 
 Smooth carries the ends of side roads with the junction. At a road fork, the unselected ramp keeps its angle and offset relative to the selected arm, including any overlap at the join. Its far end stays in place. At a four-track split, each double track follows its own pair of rails.
 
-**Smoothing length** removes smaller bends while keeping the larger ones. **Bend** moves the middle of the fit. Set both to 0 m to pass through every node in plan. The end positions and directions stay fixed.
+**Smoothing length** removes smaller bends while keeping the larger ones. **Bend** moves the middle of the fit. Choose **Nodes → Keep** and set both distances to 0 m to pass through every node in plan. The end positions and directions stay fixed.
 
 Try the same stretch at 0 m and 160 m. Compare the minimum radius in both previews. The curvature comb rescales as you change the smoothing length.
 
 ## Parallel
 
 Choose **Parallel** and select two nodes on a continuous road, track or path. Drag the orange handle to set the gap between the edges. Enter a negative **Edge gap** to overlap them. Cross the original centreline to switch sides and drag back to switch again. The side buttons use the view looking from A to B. **Same** and **Opposite** control traffic direction independently. At a sharp corner, Noodle trims the inside edges to their meeting point. On the outside, the copy follows a short arc around the corner, or meets at a point if there’s too little room for an arc. If the gap uses up a whole section on the inside, reduce it or switch sides.
+
+**Nodes → Keep** is the default. It lines up the copy’s nodes with the original, which helps line up bridge supports. Choose **Change** to use fewer nodes where the copy can follow the same bend and slope. This only affects the copy. At a lane drop, Parallel keeps the original alignment, even when the road narrows on just one side.
 
 Each piece follows the source section’s type and structure. A new arc around a corner takes its type from the preceding section in A-to-B order. If widths vary, the gap applies at the widest section. Narrower sections leave more space. Each bend is checked using its own width.
 

@@ -17,19 +17,18 @@ I built Noodle because I wanted to be able to draw that ramp as easily as I coul
 ## What You Can Do with Noodle
 
 - **Connect any two points.** Pick two points along a road, track or path and join them with a straight line, curve or loop. Pick an existing junction or start halfway along a section. On roads you can even choose which lanes to connect.
-- **Ramps.** Let a lane peel off the highway, choose the angle and set how far it runs before curving away. Any climb or descent starts after the second node, keeping the junction flat and helping prevent texture tearing.
+- **Ramps.** Let a lane peel off the highway, choose the angle and set how far it runs before curving away. The ramp stays level through the taper to help prevent texture tearing at the junction.
 - **Build loops that fit.** Noodle automatically finds the best fit for a loop, taking the grade and surrounding roads into account. It even does the lane maths for you at both ends.
 - **Split and merge highways.** Divide a two-way road into two parallel one-way roads, or bring the two back together. Drag the handles to turn the new section or shift it sideways.
 - **Draw smooth curves freehand.** Sketch a sweeping bend or a series of S-curves. Noodle uses clothoids to ease the road into and out of each turn.
 - **Lay train, subway and tram tracks.** All nine tools work on standalone tracks. Fill a gap with **Connect**, take a branch off the main line with **Ramp**, or split a double track into two one-way lines with **Divide**.
-- **Build walking and cycling paths.** All nine tools work on standalone paths too. Add a branch halfway along a path or draw a return bend between two parallel paths.
-- **Draw parallel networks.** Pick two nodes and drag to set the gap. The copy follows the bends and keeps the type and structure of each section, even where a quay becomes a bridge.
+- **Build pedestrian and cycling paths.** All nine tools work on paths too. Build sweeping connections in your parks and greenways.
+- **Draw parallel networks.** Pick two nodes and drag to set the gap. The copy follows the bends and keeps the type and structure of each section.
 - **Draw at a fixed grade.** Set a 4% grade and the road climbs 4 metres for every 100 metres on the map. You don’t have to keep adjusting its elevation relative to the terrain.
-- **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath or take it to a specific elevation and hold it there. Use parabolic curves to ease from one grade to the next, just as road designers do.
+- **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath create flat sections. Use parabolic curves to adjust how gradually the slope starts and ends.
 - **Move a road without losing the curve.** Drag a segment or a junction and the neighbouring curves adjust with it. A sideways move keeps the original heights.
-- **Smooth out existing roads.** Pick a stretch that runs through junctions, tram stops or a change in lane count. Noodle keeps the median aligned as the road widens.
-- **Undo an edit.** Move, Slope and Smooth share one history. Undo brings you back to the tool and the selection you were working on.
-- **Find the bit that looks off.** Use the curvature comb to see where a bend suddenly tightens, or inspect the curvature and elevation profiles along the road. Snapping helps you line things up as you draw.
+- **Smooth out existing roads.** Pick a stretch that runs through junctions, transit stops or a change in lane count, and smooth out the entire stretch. Extra lanes remain perfectly aligned too.
+- **Find the bit that looks off.** Use the curvature comb to see where a bend suddenly tightens, or inspect the grade and elevation profiles along the road. Snapping helps you line things up as you draw.
 
 ## A Little Detour into Clothoids
 

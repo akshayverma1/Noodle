@@ -92,6 +92,8 @@ If you reference `Noodle.Core.dll` directly, check for calls to the retired `Thr
 
 The [corner tests](../tests/Noodle.Tests/ConnectTurnTests.cs) check left and right turns with the extra straight on either side. They measure every Bézier control against both tangent lines, then exercise the Bend handle down to a 1 cm edit. The [profile tests](../tests/Noodle.Tests/SlopeTests.cs) cover both signs of grade, peaks between samples and a change in slope at a shared node.
 
+The [curve fitting tests](../tests/Noodle.Tests/Program.cs) check a highway S-bend on level ground and with a 1.5 m rise. Both versions must keep the level sections at the two junctions and use at most four nodes between them. A longer S-bend with a 12 m rise uses at most six intermediate nodes at the central test offset and at most eight at either neighbouring offset. These counts apply to the test layouts. The [Slope tests](../tests/Noodle.Tests/SlopeTests.cs) cover unequal easing, switching direction, height limits and off-centre crests and dips. The [Draw tests](../tests/Noodle.AdapterTests/DrawTests.cs) check when a crossing can reuse a node. The [road picker tests](../tests/Noodle.AdapterTests/SessionTests.cs) cover missing highway defaults, a port gate listed before an ordinary street and explicit port road choices.
+
 The [0.9 test data](../tests/Noodle.AdapterTests/Data/Plains-0.9.routes) contains the curves, lane pairs and test labels for 155 routes on a disposable map. The [geometry check](../tools/check-junctions.mjs) measures the direction of each branch where it joins the road. It changes copies of the curves in memory to confirm it catches both the previous 2° approach and a through section bending back to the next node.
 
 ### Audit unused code and duplicated rules
@@ -121,7 +123,7 @@ npm install --prefix artifacts/panel-lab --no-save --ignore-scripts react@18.3.1
 node tools/panel-lab.mjs --check-layout
 ```
 
-The [layout check](../tests/ui/test-layout.mjs) uses a temporary browser profile and the real panel with sample data. At 720p, 1080p and 1440p, it checks the first visible row, divider spacing, checkbox alignment, automatic values, toolbar edges and padding inside segmented controls. It checks About, the spacing and colours of Reset and Build, and the width of Draw’s three-button footer. It also checks that unchanged empty states have no action bar and that selecting a node leaves Stiffness in place. It scrolls a list of 120 roads, checks that Recommended stays visible and tries the track pickers. On a loop with unevenly spaced grade samples, it checks that a point reading replaces Min and Max on hover and that all three graphs match the distance sent to the map. Review the in-game controls separately.
+The [layout check](../tests/ui/test-layout.mjs) uses a temporary browser profile and the real panel with sample data. At 720p, 1080p and 1440p, it checks the first visible row, divider spacing, checkbox alignment, automatic values, toolbar edges and padding inside segmented controls. It checks About, the spacing and colours of Reset and Build, and the width of Draw’s three-button footer. It also checks that unchanged empty states have no action bar and that selecting a node leaves Stiffness in place. It scrolls a list of 120 roads, checks that Recommended stays visible and tries the track pickers. On a loop with unevenly spaced grade samples, it checks that a point reading replaces Min and Max on hover and that all three graphs match the distance sent to the map. Review the in-game controls separately. The layout check also verifies that **Nodes → Keep / Change** fits in Slope, Smooth and Parallel.
 
 The launcher uses the packaged `Icons/logo-animation.png` texture. To refresh it after an artwork change, place the original `Noodle-Micro-White-Once.gif` in `assets/Logo/Single-Colour` and run `.\tools\Export-LogoAnimation.ps1`. The exporter checks the 120 frames and 20 ms timing. Check the first launch and reopen in the same session. Click the bowl next to a tool name and compare the version in About to the loaded assembly. The panel test checks the three link actions without opening external sites.
 
@@ -164,6 +166,10 @@ For Draw, the suite previews a T-junction in a tunnel and builds four-way inters
 
 For Slope, Smooth and Parallel, it checks that disconnected nodes disappear from the available endpoints after A, then moves B further along the road and back without losing the tool settings. Parallel builds on both sides of a 90° corner and checks the routes along the copies.
 
+On a road split into two sections, compare **Nodes → Keep** and **Change**. Parallel starts on Keep and Smooth starts on Change. Check the copy separately from the source. In Slope, move the crest and the end of the level run between nodes, then choose Keep to snap back. Apply a crest on a single section and check that Undo removes the new nodes and Redo restores them.
+
+With Anarchy in the development playset, the [fork test](../tests/game/EditingChecks.cs) slopes the through road past a 12° fork and a 60° branch, then checks both branches after building, undoing and redoing. The [offline tests](../tests/Noodle.AdapterTests/JunctionGradeTests.cs) also cover road widths, node spacing and the direction of the slope.
+
 Connect checks the changed side of the road at existing nodes and between nodes. Add at A and Remove at B must edit the approach. Balance must edit the departure. With Road Builder loaded, the batch requests a 4+2 highway for Connect and both 8+0 and 4+4 for Merge. These are preview checks. Road Builder may retain generated networks even after the preview closes.
 
 For rail, the batch checks both ends of a U-shaped connector. Split narrows the arms next to the branch. Combine widens the opposite arms and shifts their entire curves. Merge uses two double tracks and looks for a four-line track, falling back to a shared double when none is installed.
@@ -193,6 +199,26 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Test-Noodle.ps1 
 ```
 
 Add `-Development` to exercise temporary copies of locally cached packages from **Development Playset**. Add `-Left` for left-hand traffic and eased transitions. The script stops before launching if any offline check fails.
+
+### Inspect texture tearing at forks
+
+Run one capture set at a time on a fresh practice map. For example, run the following command after building Smoke.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Development -Junctions Spacing
+```
+
+The [fork layouts](../tests/game/GalleryJunctions.cs) use a one-lane branch beside two-lane and five-lane highways. Replace `Spacing` with another set to compare the following cases.
+
+| Set | What to compare |
+| --- | --- |
+| `Grade` | Level roads, a 6% through grade and a branch that follows the grade. |
+| `Steep` | A 25% climb or descent on the branch and a 25% climb on the through road. |
+| `Deck` | The steep cases on elevated roads. |
+| `Spacing` | First nodes 40, 60 and 80 m from the fork at different angles. |
+| `Boundary` | One-degree steps near the observed transitions, with the grade on the branch, the through road or both. |
+
+Inspect the PNGs in the session’s `Junctions` folder. Look for gaps in the road surface where the branch separates. Overlapping lane markings alone are fine. A passing capture run verifies the geometry and image files. It still takes a visual check to spot tearing.
 
 ### Verify the saved roads
 

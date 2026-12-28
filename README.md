@@ -25,17 +25,17 @@ I built Noodle because I wanted to be able to draw that ramp as easily as I coul
 ## What You Can Do with Noodle
 
 - **Connect any two points.** Pick two points along a road, track or path and join them with a straight line, curve or loop. Pick an existing junction or start halfway along a section. On roads you can even choose which lanes to connect.
-- **Ramps.** Let a lane peel off the highway, choose the angle and set how far it runs before curving away. Any climb or descent starts after the second node, keeping the junction flat and helping prevent texture tearing.
+- **Ramps.** Let a lane peel off the highway, choose the angle and set how far it runs before curving away. The ramp stays level through the taper to help prevent texture tearing at the junction.
 - **Build loops that fit.** Noodle automatically finds the best fit for a loop, taking the grade and surrounding roads into account. It even does the lane maths for you at both ends.
 - **Split and merge highways.** Divide a two-way road into two parallel one-way roads, or bring the two back together. Drag the handles to turn the new section or shift it sideways.
 - **Draw smooth curves freehand.** Sketch a sweeping bend or a series of S-curves. Noodle uses clothoids to ease the road into and out of each turn.
 - **Lay train, subway and tram tracks.** All nine tools work on standalone tracks. Fill a gap with **Connect**, take a branch off the main line with **Ramp**, or split a double track into two one-way lines with **Divide**.
-- **Build walking and cycling paths.** All nine tools work on standalone paths too. Build sweeping connections in your parks and greenways.
-- **Draw parallel networks.** Pick two nodes and drag to set the gap. The copy follows the bends and keeps the type and structure of each section, even where a quay becomes a bridge.
+- **Build pedestrian and cycling paths.** All nine tools work on paths too. Build sweeping connections in your parks and greenways.
+- **Draw parallel networks.** Pick two nodes and drag to set the gap. The copy follows the bends and keeps the type and structure of each section.
 - **Draw at a fixed grade.** Set a 4% grade and the road climbs 4 metres for every 100 metres on the map. You don’t have to keep adjusting its elevation relative to the terrain.
-- **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath or take it to a specific elevation and hold it there. Use parabolic curves to ease from one grade to the next, just as road designers do.
+- **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath create flat sections. Use parabolic curves to adjust how gradually the slope starts and ends.
 - **Move a road without losing the curve.** Drag a segment or a junction and the neighbouring curves adjust with it. A sideways move keeps the original heights.
-- **Smooth out existing roads.** Pick a stretch that runs through junctions, tram stops or a change in lane count. Noodle keeps the median aligned as the road widens.
+- **Smooth out existing roads.** Pick a stretch that runs through junctions, transit stops or a change in lane count, and smooth out the entire stretch. Extra lanes remain perfectly aligned too.
 - **Find the bit that looks off.** Use the curvature comb to see where a bend suddenly tightens, or inspect the grade and elevation profiles along the road. Snapping helps you line things up as you draw.
 
 <p align="center">
@@ -66,7 +66,7 @@ You can actually see this in Noodle. Turn on the **curvature comb** and look at 
 
 Open [Noodle on Paradox Mods](https://mods.paradoxplaza.com/mods/174557/Windows) and choose **Add to playsets**. Select the playset you use to launch the game.
 
-[Noodle 0.9.7](docs/releases/0.9.7/notes.md) works with the base game. You don’t need to install Network Tools or Anarchy. If you use Anarchy, Noodle follows its global setting.
+[Noodle 0.9.8](docs/releases/0.9.8/notes.md) works with the base game. You don’t need to install Network Tools or Anarchy. If you use Anarchy, Noodle follows its global setting.
 
 Click the bowl or press **Ctrl + Shift + N** to open the toolbar. You can change the shortcut in **Options → Noodle**. The [wiki](https://github.com/akshayverma1/Noodle/wiki) walks you through each tool. There’s also an [offline guide](docs/guide.md) in the source folder.
 
@@ -80,7 +80,7 @@ Cities: Skylines II stores a road as a series of cubic Bézier curves. Noodle fi
 
 - **Fitting the bends.** [ThroughSolver](src/Noodle.Core/ThroughSolver.cs) solves for the direction at each point so neighbouring spans meet with the same direction and curvature. A clothoid changes curvature at a constant rate. The optional Bloss transition eases that rate at both ends.
 - **Rounding a corner.** [Connect](src/Noodle.Core/ConnectSolver.cs) and [Loop](src/Noodle.Core/LoopSolver.cs) use the directions of both roads to find where they would meet. For a right angle with 220 m on one side and 60 m on the other, Curve leaves 160 m straight and uses the remaining 60 m on each side to round the corner.
-- **Splitting a curve into road segments.** [NativeFit](src/Noodle.Core/NativeFit.cs) compares each proposed Bézier with the design at points along the route. It subdivides where needed. At those samples the fit must be within 3 cm in plan, 4 cm in height and 0.15° in heading. These checks happen before the game rebuilds the road and its junctions.
+- **Fitting a curve with fewer nodes.** [NativeFit](src/Noodle.Core/NativeFit.cs) tries longer sections where they follow the bend and the slope. It checks points along each Bézier before the game rebuilds the road. The usual limits are 5 cm horizontally, 10 cm vertically and 0.5° in heading. Loops keep tighter limits of 3 cm, 4 cm and 0.15° respectively.
 - **Connecting the lanes.** With **Create intersections** checked, [Draw](src/Noodle.Mod/DrawIntersections.cs) joins roads that meet at the same height, including on bridges. Clear the checkbox to keep crossings separate. You can still snap to an open end. Cities II checks whether you can build the drawing. You can fix lane directions later.
 - **Keeping the highway straight.** On a five-lane highway the median sits off centre. When a ramp adds or removes a lane, Noodle [uses the lane positions](src/Noodle.Mod/HighwayCatalog.cs) to line up the median and [shifts the whole section](src/Noodle.Mod/RoadPlan.Courses.cs) while keeping its direction at both ends. On a one-way road it lines up the edge opposite the ramp.
 - **Moving several nodes.** [Elastic Move](src/Noodle.Core/ElasticMove.cs) measures distance along the road. On a hairpin, the opposite side can be close to the pointer but a long way along the road. Each selected node gets the full drag. A neighbour follows the strongest pull it receives, so the pulls from two nearby nodes never add up. [Move history](src/Noodle.Mod/MoveHistory.cs) stores the previous and applied curves for each edit. A stiffness adjustment starts from the original drag and has its own undo step.
