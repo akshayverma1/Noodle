@@ -36,7 +36,7 @@ I built Noodle because I wanted to be able to draw that ramp as easily as I coul
 - **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath or take it to a specific elevation and hold it there. Use parabolic curves to ease from one grade to the next, just as road designers do.
 - **Move a road without losing the curve.** Drag a segment or a junction and the neighbouring curves adjust with it. A sideways move keeps the original heights.
 - **Smooth out existing roads.** Pick a stretch that runs through junctions, tram stops or a change in lane count. Noodle keeps the median aligned as the road widens.
-- **Find the bit that looks off.** Use the curvature comb to see where a bend suddenly tightens, or inspect the curvature and elevation profiles along the road. Snapping helps you line things up as you draw.
+- **Find the bit that looks off.** Use the curvature comb to see where a bend suddenly tightens, or inspect the grade and elevation profiles along the road. Snapping helps you line things up as you draw.
 
 <p align="center">
   <a href="assets/Paradox-Mods/Screenshots/08-Move.jpg"><img src="assets/Paradox-Mods/Screenshots/08-Move.jpg" width="49%" alt="Move — reshape the adjoining curves with a single drag"></a>

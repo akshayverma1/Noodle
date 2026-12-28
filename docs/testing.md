@@ -27,7 +27,7 @@ If you prefer a [practice session](practice.md), run it before installing. Its l
 
 ### Check the animated bowl
 
-After a Smoke build, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Logo` with the game closed and the local Mods folder empty. This opens a fresh Plains map. Compare the eight screenshots in the session’s `Logo` folder. The launcher should animate in shots 1–3 and the tool header in shots 4–6. Both should show the still logo in shots 7–8 after reopening.
+After a Smoke build, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Start-Smoke.ps1 -Logo` with the game closed and the local Mods folder empty. This opens a fresh Plains map. Compare the eight screenshots in the session’s `Logo` folder. The launcher should animate in shots 1–3. The tool header should always show the static SVG. Both should show the still logo in shots 7–8 after reopening.
 
 ## Stage a Paradox Mods release
 
@@ -148,6 +148,14 @@ To check Move, Connect, Ramp, Parallel, Smooth, Slope and Draw in a single load,
 
 The interaction suite queues short left and right Shift and Alt clicks with Unity input devices. It supplies known map picks, moves nodes on two roads, undoes and redoes a separate stiffness edit, moves an offset join, checks a ramp with a fixed far junction and builds a loop from a specific lane. It also tests the shortcut, road selection across highways and streets, and dragging a Parallel handle across the original in both directions. It rebinds the toolbar in memory, checks that the old shortcut no longer fires and restores the original binding. The batch also covers junction and lane-change moves, mixed-width routes, branch selection, rotated ramps, path and track connections, and shared history under a stricter grade limit.
 
+The highway cases pick the destination first, preview the left pair of four lanes and build into the right pair. The lane graph must contain A1 → B3 and A2 → B4. Divide previews a 2 + 2 split at the upstream end, then builds 1 + 3 at the downstream end. Smooth checks the unselected arm’s offset and angle. Merge previews an asymmetric street for the two arms, then combines them into a four-lane highway. A separate asymmetric street exercises both directions. The route checks use the game’s pathfinder.
+
+In Connect, Merge, Smooth, Slope and Parallel, click a selected A or B in the panel and replace it on the map. Check that the other point stays put, that the route still runs from A to B and that cancelling with Esc restores the original preview. In Connect, also try the rounded node left after bulldozing the main road beyond a return ramp.
+
+Undo the highway connection after those forks have been built. The fork must remain connected and Redo must restore the same two highway lane links. A second case restores both original through roads after a U-turn cut them, then redoes the connection. Smooth checks Keep, Left, Center and Right on a mixed-width route selected in reverse.
+
+On the rail fixture, Ramp previews a split from double track to two single lines. Connect swaps the picks twice, then splits off a two-way single track and combines it with another single track. Check both directions on the connection and both through lines before undoing the changes.
+
 Connect builds a U-turn between path interiors and checks that picking B again restores automatic grade. For a double-track crossover and a U-turn, it checks both directions across the new link and each through line. It also builds a road U-turn with Keep, reselects both junctions and compares Curve with Straight. Divide and Merge exercise the Turn and Side offset map handles. The [adapter tests](../tests/Noodle.AdapterTests/SessionTests.cs) exercise Flip A and Flip B independently on streets, paths and rail.
 
 Smooth checks both branches of a highway fork against the live lane positions and directions. With the development playset it also builds, undoes and redoes the edit on a zero-degree split. The [offline alignment tests](../tests/Noodle.AdapterTests/TransitionTests.cs) model four tracks splitting into two pairs, including the reverse merge. These are controlled input and geometry tests. Use [the practice launcher](practice.md) to review pointer targeting, scale and tooltips by hand.
@@ -155,6 +163,12 @@ Smooth checks both branches of a highway fork against the live lane positions an
 For Draw, the suite previews a T-junction in a tunnel and builds four-way intersections at street, bridge and tunnel level. It queries the game’s pathfinding graph for through traffic and turns. It also checks that disabling intersection creation leaves crossing roads independent. Ramp checks include a curved two-lane highway with lighting, removing the exit, restoring the road and building the exit again. Slope checks include picking in either direction across an existing grade change. Move checks include an elastic drag on a loop that crosses itself and an undo.
 
 For Slope, Smooth and Parallel, it checks that disconnected nodes disappear from the available endpoints after A, then moves B further along the road and back without losing the tool settings. Parallel builds on both sides of a 90° corner and checks the routes along the copies.
+
+Connect checks the changed side of the road at existing nodes and between nodes. Add at A and Remove at B must edit the approach. Balance must edit the departure. With Road Builder loaded, the batch requests a 4+2 highway for Connect and both 8+0 and 4+4 for Merge. These are preview checks. Road Builder may retain generated networks even after the preview closes.
+
+For rail, the batch checks both ends of a U-shaped connector. Split narrows the arms next to the branch. Combine widens the opposite arms and shifts their entire curves. Merge uses two double tracks and looks for a four-line track, falling back to a shared double when none is installed.
+
+To include an installed track asset pack in the same run, pass `-TrackPack "path\to\pack.cok"` to `Start-Smoke.ps1 -Interactions -Development`. The script stages a temporary copy with the development mods. The log names the track used for each Combine preview.
 
 The same **Interactions** run includes the shared undo history. It raises a ground road, drags the crest sideways, smooths the road, then undoes and redoes all three edits. It compares the original and applied curves and checks that the tool and selection return. Inserting and undoing a grip exercises the older history entries after the game assigns new section IDs.
 
