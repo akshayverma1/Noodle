@@ -33,7 +33,7 @@ I built Noodle because I wanted to be able to draw that ramp as easily as I coul
 - **Build pedestrian and cycling paths.** All nine tools work on paths too. Build sweeping connections in your parks and greenways.
 - **Draw parallel networks.** Pick two nodes and drag to set the gap. The copy follows the bends and keeps the type and structure of each section.
 - **Draw at a fixed grade.** Set a 4% grade and the road climbs 4 metres for every 100 metres on the map. You don’t have to keep adjusting its elevation relative to the terrain.
-- **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath create flat sections. Use parabolic curves to adjust how gradually the slope starts and ends.
+- **Shape a flyover or an underpass.** Arch a road over a junction, dip it underneath or create flat sections. Use parabolic curves to adjust how gradually the slope starts and ends.
 - **Move a road without losing the curve.** Drag a segment or a junction and the neighbouring curves adjust with it. A sideways move keeps the original heights.
 - **Smooth out existing roads.** Pick a stretch that runs through junctions, transit stops or a change in lane count, and smooth out the entire stretch. Extra lanes remain perfectly aligned too.
 - **Find the bit that looks off.** Use the curvature comb to see where a bend suddenly tightens, or inspect the grade and elevation profiles along the road. Snapping helps you line things up as you draw.
@@ -58,21 +58,19 @@ One way road designers get around this is to put a **clothoid** between the stra
 
 Say you’re going from a straight into a bend with a radius of 100 metres. Halfway along the clothoid, the curvature is half that of the bend, so the radius at that point is _200 metres_.
 
-You can actually see this in Noodle. Turn on the **curvature comb** and look at the teeth. The tighter the bend, the longer the teeth. On a straight, they disappear. On a circular arc, they’re all the same length. On the clothoid joining the two, they grow steadily from zero to the length of the teeth on the arc.
-
-[Two 90° bends with a 100 m minimum radius. The yellow curvature comb shows how clothoids ease the road into and out of the turn.](assets/Paradox-Mods/Screenshots/10-Clothoids.png)
+You can actually see this in Noodle. Turn on the **curvature comb** and look at the teeth. The tighter the bend, the longer the teeth. On a straight, they disappear. On a circular arc, they’re all the same length. On the [clothoid joining the two](https://github.com/akshayverma1/Noodle/blob/main/assets/Paradox-Mods/Screenshots/10-Clothoids.png), they grow steadily from zero to the length of the teeth on the arc.
 
 ## Trying the Beta
 
 Open [Noodle on Paradox Mods](https://mods.paradoxplaza.com/mods/174557/Windows) and choose **Add to playsets**. Select the playset you use to launch the game.
 
-[Noodle 0.9.8](docs/releases/0.9.8/notes.md) works with the base game. You don’t need to install Network Tools or Anarchy. If you use Anarchy, Noodle follows its global setting.
+Noodle works with the base game. You don’t need to install Anarchy or Road Builder, but they unlock additional functionality if you have them installed.
 
-Click the bowl or press **Ctrl + Shift + N** to open the toolbar. You can change the shortcut in **Options → Noodle**. The [wiki](https://github.com/akshayverma1/Noodle/wiki) walks you through each tool. There’s also an [offline guide](docs/guide.md) in the source folder.
+Click the bowl icon in the top left corner or press **Ctrl + Shift + N** to open the toolbar. The [tool guide](https://github.com/akshayverma1/Noodle/wiki) walks you through each tool. There’s also help built right into the mod.
 
-Start with the [practice map](docs/practice.md) for examples, or try Noodle in your own city. Save a copy of your city before trying a large edit.
+Save a copy of your city before trying a large edit.
 
-I’d love to see the interchanges you build with Noodle. I’d be just as interested in seeing the ones you _couldn’t_ quite get right. If something still feels fiddly, [file a bug report or share an idea on GitHub Issues](https://github.com/akshayverma1/Noodle/issues). A screenshot and a few steps to reproduce the problem are especially helpful. For bugs, please include your game and Noodle versions and whether Anarchy was on. [How to contribute](CONTRIBUTING.md) includes a sample report and instructions for testing a change.
+I’d love to see the interchanges you build and the ones you _couldn’t_ quite get right. If something still feels fiddly, [share an idea or report a bug](https://github.com/akshayverma1/Noodle/issues). A screenshot and a few steps to reproduce the problem help me see what went wrong. For bugs, please include your game and Noodle versions and whether Anarchy was on. [How to contribute](CONTRIBUTING.md) includes a sample report and instructions for testing a change.
 
 ## How It Works
 
@@ -102,13 +100,11 @@ The ZIP in `artifacts` contains the mod, its geometry library, the Windows nativ
 
 ## A Note on AI
 
-I used AI to code Noodle. I’ve built it with care, paying attention to how a curve feels when you drag it and testing whether cars can actually take the ramps you build.
+I used AI to code Noodle. I’ve built it with care, with a lot of intentional design, attention to detail, and many hours of testing.
 
 ## Thanks
 
-A big thank you to **Luca Rager (LucaDevDesign)** for making [Network Tools](https://github.com/lucarager/CS2-NetworkTools) open source. Noodle’s **Slope** tool adapts Luca’s work on showing nodes, finding a route between them and adjusting the adjoining roads. Thanks also to **macsergey** for [Network Multitool](https://steamcommunity.com/sharedfiles/filedetails/?id=2560782729) for the original _Cities: Skylines_.
-
-Some icons come from [Heroicons](src/Noodle.Mod/Icons/heroicons-LICENSE.txt). The [bowl and wordmark](assets/Logo/Colour), [toolbar icons](assets/Toolbar) and [cover art](assets/Paradox-Mods) are included here.
+A big thank you to **Luca Rager (LucaDevDesign)** for making [Network Tools](https://github.com/lucarager/CS2-NetworkTools) open source, of which Noodle is a spiritual successor. Thanks also to **macsergey** for making [Network Multitool](https://steamcommunity.com/sharedfiles/filedetails/?id=2560782729) for the original _Cities: Skylines_.
 
 ## License
 
