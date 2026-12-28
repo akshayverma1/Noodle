@@ -15,7 +15,7 @@ namespace Noodle.Mod
     public sealed partial class ConnectTool
     {
         private CameraUpdateSystem cameras;
-        private enum Grip { None, A, B, Bend, Radius, Centre, Gap, Taper, Run, Move, Peak, Deck, CentreA, CentreB, Rotate, Across }
+        private enum Grip { None, A, B, Bend, Radius, Centre, Gap, Taper, Run, Move, Peak, Deck, CentreA, CentreB, Rotate, Across, AddNode, RemoveNode, SlideNode }
         private struct Handle
         {
             internal Grip Kind;
@@ -43,18 +43,26 @@ namespace Noodle.Mod
             public int[] x = new int[MaxHandles], y = new int[MaxHandles];
             public bool[] hot = new bool[MaxHandles];
             public int count;
+            public float angle;
             public int gradeCount;
             public int[] gradeX = Array.Empty<int>(), gradeY = Array.Empty<int>();
             public float[] before = Array.Empty<float>(), after = Array.Empty<float>();
         }
         private readonly MarkerSet shown = new MarkerSet();
-        private static readonly string[] Symbols = { "", "a", "b", "bend", "radius", "center", "gap", "taper", "run", "move", "slope", "run", "center-a", "center-b", "rotate", "offset" };
+        private float centrelineAngle;
+        private static readonly string[] Symbols = { "", "a", "b", "bend", "radius", "center", "gap", "taper", "run", "move", "slope", "level", "center-a", "center-b", "rotate", "offset", "plus", "minus", "slide" };
+
+        private string HandleIcon(Grip kind) => kind == Grip.Move && Design.Sharp ? "corner" :
+            kind == Grip.Taper && Design.Mode == WorkMode.Merge ? "mergeLength" : Symbols[(int)kind];
 
         internal string ChangedMarkers()
         {
             int count = 0;
-            bool changed = false;
-            if (Active && !Drawing && (Design.Active ? Design.Pick != null : Session.A != null))
+            float angle = Design.Mode == WorkMode.Divide || Design.Mode == WorkMode.Merge ||
+                Design.Mode == WorkMode.Split || Design.CopyBeside ? centrelineAngle : 0;
+            bool changed = shown.angle != angle;
+            shown.angle = angle;
+            if (Active && !Drawing && (Design.Active ? Design.Pick != null || nodeHover != null : Session.A != null))
             {
                 for (int i = 0; i < handleCount; ++i)
                 {
@@ -63,7 +71,7 @@ namespace Noodle.Mod
                     if (p.z <= 0 || p.x < 0 || p.y < 0 || p.x > 1 || p.y > 1) continue;
                     int x = (int)math.round(10000 * p.x);
                     int y = (int)math.round(10000 * (1 - p.y));
-                    string icon = grip.Kind == Grip.Move && Design.Sharp ? "corner" : Symbols[(int)grip.Kind];
+                    string icon = HandleIcon(grip.Kind);
                     bool hot = over == grip.Kind || dragging.Kind == grip.Kind;
                     changed |= shown.x[count] != x || shown.y[count] != y ||
                         shown.icons[count] != icon || shown.hot[count] != hot;
@@ -142,11 +150,11 @@ namespace Noodle.Mod
         private Vector3? pressEvent, releaseEvent;
         private InputAction modifiedClick;
         private Vector3? modifiedEvent;
-        private bool cornerEvent, altPress, shiftedPress;
+        private bool cornerEvent, controlEvent, altPress, shiftedPress, controlPress;
         private Vector3 pressScreen, cursorScreen;
         private bool pressed, released, doublePressEvent, doublePressed;
         private HighwayPick hoverMove;
-        internal bool Dragging => dragging.Kind != Grip.None || drawGrip >= 0;
+        internal bool Dragging => dragging.Kind != Grip.None || drawGrip >= 0 || nodePress != null;
         private bool OverMap => (m_ToolRaycastSystem.raycastFlags &
             (RaycastFlags.DebugDisable | RaycastFlags.UIDisable | RaycastFlags.ToolDisable)) == 0;
         private static float3 At(LanePose p) => new float3((float)p.X, (float)p.Z + .45f, -(float)p.Y);
@@ -170,8 +178,16 @@ namespace Noodle.Mod
                 releaseEvent = Game.Input.InputManager.instance.mousePosition;
         }
 
+        // Unity can report the physical Windows key for a remapped Ctrl.
+        // Ask Windows for the logical modifier while this tool has focus.
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int key);
+        private bool ControlDown => Application.platform == RuntimePlatform.WindowsPlayer
+            ? m_HasFocus && GetAsyncKeyState(0x11) < 0 // VK_CONTROL, either side
+            : Keyboard.current?.ctrlKey.isPressed == true;
+
         // The game's Apply binding may exclude modified clicks. Capture
-        // Shift and Alt at button-down, including taps between two simulation frames.
+        // Shift, Alt and Ctrl at button-down, including taps between two simulation frames.
         // Merge this with Apply, then use the usual focus and map hit tests.
         private void CreateModifiedClick()
         {
@@ -181,9 +197,17 @@ namespace Noodle.Mod
             modifiedClick.performed += context =>
             {
                 var keys = Keyboard.current;
-                if (!context.ReadValueAsButton() || Design.Mode != WorkMode.Move || Editing ||
-                    keys == null || !(keys.shiftKey.isPressed || keys.altKey.isPressed)) return;
+                if (Design.Mode != WorkMode.Move || Editing || keys == null) return;
+                if (!context.ReadValueAsButton())
+                {
+                    if (nodePress != null || modifiedEvent.HasValue)
+                        releaseEvent = Game.Input.InputManager.instance.mousePosition;
+                    return;
+                }
+                bool ctrl = ControlDown;
+                if (!(keys.shiftKey.isPressed || keys.altKey.isPressed || ctrl)) return;
                 cornerEvent = keys.altKey.isPressed;
+                controlEvent = ctrl && !keys.shiftKey.isPressed;
                 modifiedEvent = Game.Input.InputManager.instance.mousePosition;
             };
         }
@@ -193,7 +217,8 @@ namespace Noodle.Mod
             var now = Game.Input.InputManager.instance.mousePosition;
             pressed = applyAction.WasPressedThisFrame() || pressEvent.HasValue || modifiedEvent.HasValue;
             altPress = modifiedEvent.HasValue ? cornerEvent : Keyboard.current?.altKey.isPressed == true;
-            shiftedPress = !altPress && (modifiedEvent.HasValue || Keyboard.current?.shiftKey.isPressed == true);
+            shiftedPress = !altPress && (modifiedEvent.HasValue ? !controlEvent : Keyboard.current?.shiftKey.isPressed == true);
+            controlPress = Design.Mode == WorkMode.Move && !altPress && !shiftedPress && (modifiedEvent.HasValue ? controlEvent : ControlDown);
             released = applyAction.WasReleasedThisFrame() || releaseEvent.HasValue || !applyAction.IsPressed();
             pressScreen = modifiedEvent ?? pressEvent ?? now;
             modifiedEvent = null;
@@ -219,6 +244,7 @@ namespace Noodle.Mod
         private void CollectHandles()
         {
             handleCount = 0;
+            centrelineAngle = 0;
             if (!cameras.TryGetViewer(out var viewer)) return;
             // Project with the tool's active viewer. It need not be
             // available later when the UI system publishes the positions.
@@ -230,8 +256,42 @@ namespace Noodle.Mod
                     CopyWidth = copyWidth, Guide = guide, Size = math.clamp(math.distance(eye, p) * .016f, 2.8f, 24) };
             }
             float Clearance(float3 p) => math.max(12, math.distance(eye, p) * .045f);
-            void Align(float3 end, float2 heading, float2 pivot, float3 centre, float width, int side)
+            // Offset only the clickable markers. Dragging still starts at
+            // the original station, including when the flat length is zero.
+            void SpaceLastPair(float3 forward)
             {
+                ref var a = ref handles[handleCount - 2].Viewport;
+                ref var b = ref handles[handleCount - 1].Viewport;
+                var size = new float2(camera.pixelWidth, camera.pixelHeight);
+                float2 delta = new float2(b.x - a.x, b.y - a.y) * size;
+                float spacing = math.max(30, size.y * .035f);
+                if (math.lengthsq(delta) >= spacing * spacing) return;
+                var axis = delta;
+                if (math.lengthsq(axis) < .01f)
+                {
+                    var origin = handles[handleCount - 2].Point;
+                    var screen = camera.WorldToScreenPoint(origin + forward) - camera.WorldToScreenPoint(origin);
+                    axis = new float2(screen.x, screen.y);
+                }
+                var offset = (math.normalizesafe(axis, new float2(1, 0)) * spacing - delta) / (2 * size);
+                a.x -= offset.x;
+                a.y -= offset.y;
+                b.x += offset.x;
+                b.y += offset.y;
+            }
+            void Orient(float3 start, float3 end, float2 heading, bool reverse = false)
+            {
+                // Every glyph is drawn for a road pointing right. Project
+                // the common axis once, with screen Y increasing down in CSS.
+                var axis = end - start;
+                if (math.lengthsq(axis.xz) < .0001f) axis = new float3(heading.x, 0, heading.y);
+                var screen = camera.WorldToScreenPoint(start + axis) - camera.WorldToScreenPoint(start);
+                if (reverse) screen = -screen;
+                centrelineAngle = math.round(math.degrees(math.atan2(-screen.y, screen.x)) * 10) * .1f;
+            }
+            void Align(float3 start, float3 end, float2 heading, float2 pivot, float3 centre, float width, int side)
+            {
+                Orient(start, end, heading);
                 var right = MathUtils.Right(heading);
                 float clear = math.max(width * .5f + 6, Clearance(centre));
                 var shift = centre + new float3(right.x, 0, right.y) * (clear * side);
@@ -241,6 +301,14 @@ namespace Noodle.Mod
                 Add(Grip.Rotate, marker, marker.xz - pivot, Design.Bearing, guide: end);
             }
             var path = DisplayPath;
+            if (Replacing != Repick.None)
+            {
+                if (Design.Active && Anchor != null)
+                    Add(ReplacingStart ? Grip.B : Grip.A, Anchor.Position + new float3(0, .45f, 0));
+                else if (!Design.Active && Session.B != null)
+                    Add(ReplacingStart ? Grip.B : Grip.A, At(ReplacingStart ? Session.B.Pose(Session.LaneB) : Session.A.Pose(Session.LaneA)));
+                return;
+            }
             if (Design.Active)
             {
                 if (Design.Pick == null) return;
@@ -255,25 +323,39 @@ namespace Noodle.Mod
                     Add(Grip.A, path == null ? Design.Pick.Position + lift : At(path.At(0)));
                     if (Design.EndPick != null) Add(Grip.B, path == null ? Design.EndPick.Position + lift : At(path.At(path.Length)));
                 }
-                if (path == null) return;
                 if (Design.Mode == WorkMode.Slope)
                 {
                     var slope = Design.Slope;
                     if (slope?.Shape == SlopeShape.Crest && Design.Chain?.Count > 1)
                     {
-                        if (!Design.LimitActive && (Design.SlideNodes || Design.Chain.Count > 2))
-                            Add(Grip.Peak, At(path.At(slope.LevelStart)));
-                        if (slope.LevelEnd > slope.LevelStart)
-                            Add(Grip.Deck, At(path.At(slope.LevelEnd)));
+                        float3 Station(double at)
+                        {
+                            if (path != null) return At(path.At(at));
+                            // A failed fit still has a survey. Keep both
+                            // grips usable so the player can adjust it.
+                            var p = StationCurve.Position(Design.Chain, Design.Stations, at);
+                            p.y = (float)slope.Height(at) + .45f;
+                            return p;
+                        }
+                        var peak = Station(slope.LevelStart);
+                        var deck = Station(slope.LevelEnd);
+                        Add(Grip.Peak, peak);
+                        Add(Grip.Deck, deck);
+                        SpaceLastPair(slope.LevelStart == slope.LevelEnd
+                            ? Station(Math.Min(slope.Length, slope.LevelEnd + 1)) - peak : deck - peak);
                     }
                     return;
                 }
+                if (path == null) return;
                 if (Design.Mode == WorkMode.Smooth || Design.CopyBeside)
                 {
                     var middle = path.At(path.Length * .5);
                     var normal = new float2(-(float)middle.Ty, -(float)middle.Tx);
                     if (Design.CopyBeside)
                     {
+                        var tangent = new float2((float)middle.Tx, -(float)middle.Ty);
+                        Orient(At(path.At(Math.Max(0, path.Length * .5 - 1))),
+                            At(path.At(Math.Min(path.Length, path.Length * .5 + 1))), tangent);
                         // Freeze the orientation and offset at mouse-down. Rebuilding the
                         // preview on the other side must not reverse the drag axis.
                         double width = -Design.GapFloor;
@@ -290,7 +372,8 @@ namespace Noodle.Mod
                     Add(Grip.Taper, At(junction), heading, Design.Taper);
                     var finish = At(Design.Stem.At(Design.Stem.Length));
                     Add(Grip.Run, finish, heading, Design.Run);
-                    Align(finish, heading, (Design.Inlet.Position.xz + Design.Outlet.Position.xz) * .5f,
+                    SpaceLastPair(new float3(heading.x, 0, heading.y));
+                    Align(At(junction), finish, heading, (Design.Inlet.Position.xz + Design.Outlet.Position.xz) * .5f,
                         At(Design.Stem.At(Design.Stem.Length * .5)), Design.First.Width, 1);
                     return;
                 }
@@ -302,23 +385,29 @@ namespace Noodle.Mod
                 var tip = path.At(path.Length);
                 var end = At(tip);
                 var direction = new float2((float)tip.Tx, -(float)tip.Ty);
-                Add(Grip.Run, end, direction, Design.Run);
+                var branchNormal = MathUtils.Right(direction) * sign;
+                var outward = new float3(branchNormal.x, 0, branchNormal.y);
+                // The inner pavement edges straddle the gap equally even
+                // when the two carriageways have different widths.
+                var inset = divide ? outward * (.5f * (Design.First.Width + (float)Design.Gap)) : default;
+                Add(Grip.Run, end - inset, direction, Design.Run);
                 // Changing the taper moves its end along both headings.
                 var step = math.lerp(forward, direction, (float)ParallelFork.TurnFraction);
-                Add(Grip.Taper, taper, step / math.lengthsq(step), Design.Taper);
+                Add(Grip.Taper, taper - inset, step / math.lengthsq(step), Design.Taper);
+                if (divide) SpaceLastPair(new float3(-direction.x, 0, -direction.y));
                 float clear = (divide ? Design.First : Design.Second).Width * .5f + 6;
                 if (divide) clear = math.max(clear, Clearance(taper));
-                var branchNormal = MathUtils.Right(direction) * sign;
-                var gap = math.lerp(taper, end, .5f) + new float3(branchNormal.x, 0, branchNormal.y) * clear;
+                var gap = math.lerp(taper, end, .5f) + outward * clear;
                 Add(Grip.Gap, gap, divide ? branchNormal * 2 : side, Design.Gap);
                 if (divide)
                 {
                     var pivot = Design.Pick.Position.xz + forward * (float)(Design.Taper * (1 - ParallelFork.TurnFraction));
                     var opposite = At(Design.Other.At(Design.Other.Length - Design.Run * .5));
-                    Align(end, direction, pivot, opposite, Design.Second.Width, -sign);
+                    Align(taper - inset, end - inset, direction, pivot, opposite, Design.Second.Width, -sign);
                 }
                 else
                 {
+                    Orient(taper, end, direction, Design.Entry);
                     float beyond = Clearance(end);
                     var marker = end + new float3(direction.x, 0, direction.y) * beyond;
                     // Keep the radius from the original pivot for the entire drag.
@@ -331,7 +420,7 @@ namespace Noodle.Mod
             // The previous preview can survive until the tool update after
             // a reset, lane change or fresh click. Never drag its old contact.
             var current = revision == Session.Revision ? plan : null;
-            Add(Grip.A, current?.Start?.Contact + new float3(0, .45f, 0) ?? At(Session.A.Pose(Session.LaneA)));
+            Add(Session.PickingSource ? Grip.B : Grip.A, current?.Start?.Contact + new float3(0, .45f, 0) ?? At(Session.A.Pose(Session.LaneA)));
             if (Session.B == null) return;
             Add(Grip.B, current?.End?.Contact + new float3(0, .45f, 0) ?? At(Session.B.Pose(Session.LaneB)));
             if (path == null || Session.Straight) return;
@@ -394,10 +483,10 @@ namespace Noodle.Mod
                     "Drag B along the road to move the end, or across it to change lanes.";
                 case Grip.Taper: return "Drag away from the junction for a gentler split or merge.";
                 case Grip.Run: return "Drag to make the straight section longer or shorter.";
-                case Grip.Rotate: return Design.Mode == WorkMode.Merge ? "Drag to turn the two-way section." :
+                case Grip.Rotate: return Design.Mode == WorkMode.Merge ? "Drag to turn the merged section." :
                     Design.Mode == WorkMode.Divide ? "Drag to turn both arms together without changing their gap." :
                     "Drag to turn the ramp outwards. At 0° it runs parallel to the main road.";
-                case Grip.Across: return Design.Mode == WorkMode.Merge ? "Drag sideways to shift the junction and the two-way section." :
+                case Grip.Across: return Design.Mode == WorkMode.Merge ? "Drag sideways to shift the junction and the merged section." :
                     "Drag sideways to shift both arms without changing their gap.";
                 case Grip.Gap: return Design.CopyBeside ? "Drag across the original to switch sides." :
                     Design.Pick?.First.Path == true ? "Drag sideways to set the gap between path edges." :
@@ -410,9 +499,11 @@ namespace Noodle.Mod
                 case Grip.Radius: return "Drag outwards for a wider loop or inwards for a tighter one.";
                 case Grip.Move: return Design.Placing && !Design.Pick.Interior ?
                     "Drag the selection. Shift-click to remove this node." : "Drag this point to reshape the curve.";
-                case Grip.Peak: return Design.SlideNodes ? "Drag along the route to place the crest or dip." :
+                case Grip.Peak: return Design.LimitActive ? "Drag to set the position manually, keeping the current height." :
+                    Design.SlideNodes ? "Drag along the route to place the crest or dip." :
                     "Drag to another node. Choose Slide for precise positioning.";
-                case Grip.Deck: return "Drag to make the flat section longer or shorter.";
+                case Grip.Deck: return Design.Chain?.Count < 3 ? "Include a second interior node for a flat section." :
+                    "Drag to make the flat section longer or shorter.";
                 default: return "";
             }
         }
@@ -421,6 +512,7 @@ namespace Noodle.Mod
         {
             CollectHandles();
             over = Grip.None;
+            if (Replacing != Repick.None) return false;
             if (!Dragging && OverMap && cameras.TryGetViewer(out var viewer))
             {
                 // Match the circular screen-space icons even at a shallow
@@ -577,10 +669,10 @@ namespace Noodle.Mod
 
         private void DragContact(Handle drag, float2 delta)
         {
-            bool first = drag.Kind == Grip.A;
+            bool first = drag.Kind == Grip.A || Session.PickingSource;
             var road = first ? Session.A : Session.B;
             var target = drag.Point + new float3(delta.x, 0, delta.y);
-            if (road != null && road.TrySlide(EntityManager, target, first, config.leftHandTraffic, Snap, out var moved))
+            if (road != null && road.TrySlide(EntityManager, target, drag.Kind == Grip.A, config.leftHandTraffic, Snap, out var moved))
                 Session.Reposition(moved, first);
         }
 

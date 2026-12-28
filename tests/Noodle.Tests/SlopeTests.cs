@@ -123,6 +123,22 @@ namespace Noodle.Tests
             Near(movedNodes[6], 262);
             var keepAll = SlopeStations.Fit(marked, redistribute, fixedNodes: new[] { 1, 2, 3, 4, 5, 6 });
             for (int i = 0; i < marked.Length; ++i) Near(keepAll[i], marked[i]);
+            // An automatic rise or fall can level at the junction. An
+            // explicitly positioned crest still gets its own node.
+            double[] road = { 0, 45, 100, 160, 200 };
+            foreach (bool reverse in new[] { false, true })
+            {
+                var automatic = new SlopeProfile(road, 0, 0, 0, 0, SlopeShape.End, 0, false,
+                    reverse ? -5 : 5, reverse, limit: 4.9, junctions: new[] { 100d });
+                Near(automatic.LevelStart, 100);
+                Near(automatic.Rise, reverse ? -4.9 : 4.9);
+                var adjusted = SlopeStations.Fit(road, automatic, fixedNodes: new[] { 2 });
+                Near(adjusted[1], 45);
+                Near(adjusted[3], 160);
+            }
+            var manual = new SlopeProfile(new[] { 0d, 98, 100, 160, 200 }, 0, 0, 0, 0,
+                SlopeShape.Crest, 0, true, 4.9, peak: 1);
+            Near(SlopeStations.Fit(road, manual, fixedNodes: new[] { 2 })[1], 98);
             Console.WriteLine("PASS offset mouths, grade stations and sliding on either side of fixed junctions");
             double[] x = { 0, 35, 80, 150, 225, 320, 430 };
             foreach (double e in new[] { 0d, 13, 40, 1000 })

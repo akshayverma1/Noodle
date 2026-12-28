@@ -8,6 +8,14 @@ namespace Noodle.Mod
     // both horizontal controls. A crossing or a nearby road is not a match.
     internal static class CourseSlice
     {
+        // At a balanced fork the physical mouth follows the outside lane.
+        // Cities can recenter it on the logical node and refit the tangent.
+        // The adjoining course still has to meet the same interior endpoint.
+        internal static bool Fork(Bezier4x3 path, Bezier4x3 piece, float startWidth, float endWidth) =>
+            (startWidth > 0 || endWidth > 0) &&
+            math.distance(path.a.xz, piece.a.xz) <= math.max(.025f, startWidth * .5f) &&
+            math.distance(path.d.xz, piece.d.xz) <= math.max(.025f, endWidth * .5f);
+
         private static float Parameter(Bezier4x2 path, float2 p)
         {
             if (math.distancesq(p, path.a) < 1e-5f) return 0;

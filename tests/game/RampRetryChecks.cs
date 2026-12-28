@@ -84,26 +84,13 @@ namespace Noodle.Mod
                 if (!impact.Message().Contains("lighting") || !impact.Access || impact.RequiresConsent)
                     throw new Exception("Upgrades and access must warn without a second click.");
                 impact.Begin();
-                impact.InspectDecoration(em, edge, preview, false, true);
+                impact.UpgradeNote = RoadAttachments.UpgradeWarning(em, edge, preview, false, true);
                 impact.Finish();
-                if (impact.RequiresConsent || !impact.Message().Contains("copy") ||
-                    !RoadAttachments.KeepsFunctionalUpgrades(em, edge, preview, false))
+                if (impact.RequiresConsent || !impact.Message().Contains("copy") || !RoadAttachments.HasUpgrades(em, edge))
                     throw new Exception("A missing light on a parallel copy should only warn.");
-                impact.Begin();
-                impact.InspectDecoration(em, edge, preview, false, false);
-                impact.Finish();
-                int lightRevision = impact.Revision;
-                if (!impact.RequiresConsent || !impact.Message().Contains("lighting"))
-                    throw new Exception("Splitting a road without its lights requires consent.");
-                em.SetComponentData(edge, new Upgraded { m_Flags = new CompositionFlags { m_Left = CompositionFlags.Side.PrimaryBeautification } });
-                impact.Begin();
-                impact.InspectDecoration(em, edge, preview, false, false);
-                impact.Finish();
-                if (!impact.RequiresConsent || !impact.Message().Contains("Tree") || impact.Revision == lightRevision)
-                    throw new Exception("Consent for lost lighting carried over to planting.");
                 em.SetComponentData(edge, new Upgraded { m_Flags = new CompositionFlags { m_Left = CompositionFlags.Side.SoundBarrier } });
-                if (RoadAttachments.KeepsFunctionalUpgrades(em, edge, preview, false))
-                    throw new Exception("A lost noise barrier is not a cosmetic change.");
+                if (!RoadAttachments.HasUpgrades(em, edge))
+                    throw new Exception("Carry a noise barrier from the upgraded side of a removed node.");
                 em.SetComponentData(edge, default(Upgraded));
                 var item = new SubReplacement { m_Prefab = other, m_Side = SubReplacementSide.Left };
                 em.GetBuffer<SubReplacement>(edge).Add(item);

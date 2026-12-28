@@ -53,11 +53,12 @@ namespace Noodle.Mod
             Handle Find(Grip kind, string icon)
             {
                 int index = Array.FindIndex(handles, 0, handleCount, h => h.Kind == kind);
-                if (index < 0 || Symbols[(int)kind] != icon) throw new Exception("Missing " + icon + " grip");
+                if (index < 0 || HandleIcon(kind) != icon) throw new Exception("Missing " + icon + " grip");
                 return handles[index];
             }
             var rotate = Find(Grip.Rotate, "rotate");
             var shift = Find(Grip.Across, "offset");
+            Find(Grip.Taper, Design.Mode == WorkMode.Merge ? "mergeLength" : "taper");
             var original = rotate.Direction;
             float angle = math.radians(degrees);
             var target = math.cos(angle) * original + math.sin(angle) * MathUtils.Right(original);
@@ -88,6 +89,13 @@ namespace Noodle.Mod
                 if (Math.Abs(Design.Gap - 18) > .01) throw new Exception("Turning the pair changed its gap");
                 CheckEnd(Design.Path, offset + side * (18 + Design.First.Width) * .5f);
                 CheckEnd(Design.Other, offset - side * (18 + Design.Second.Width) * .5f);
+                CollectHandles();
+                foreach (var kind in new[] { Grip.Taper, Grip.Run, Grip.Rotate })
+                {
+                    int i = Array.FindIndex(handles, 0, handleCount, h => h.Kind == kind);
+                    if (i < 0 || math.abs(math.dot(handles[i].Point.xz - pivot, normal) - offset) > .01f)
+                        throw new Exception(kind + " is off the centreline between the two arms");
+                }
             }
             else CheckEnd(Design.Stem, offset);
             Mod.Log.Info("PASS " + Design.Mode + " map rotation and side offset");
@@ -265,6 +273,11 @@ namespace Noodle.Mod
                 Straight(P(-285, 0), P(-100, 0), 3);
                 Straight(P(265, -310), P(315, -310), 1);
                 Straight(P(385, -270), P(572, -270), 1);
+                // The two-lane approach lines up with lanes 3 and 4.
+                Straight(P(-170, -760), P(-80, -760), 2);
+                Straight(P(80, -756), P(170, -756), 4);
+                Straight(P(-160, 413), P(-80, 413), 4);
+                Straight(P(-210, -710), P(-130, -710), 2, street: true, back: 1);
                 Straight(cornerA - new float3(80, 0, 0), cornerA, 1);
                 Straight(cornerB, cornerB + 80 * exit, 1);
                 Straight(P(-525, -405), P(-400, -405), 3, street: true);

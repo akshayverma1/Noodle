@@ -96,8 +96,18 @@ namespace Noodle.Mod
                 var c = plan.Courses[i];
                 bool invert = c.m_EndPosition.m_Entity == node;
                 var arm = invert ? MathUtils.Invert(c.m_Curve) : c.m_Curve;
-                if (math.dot(f, math.normalize(arm.b.xz - arm.a.xz)) < .99999f) throw new Exception("Kink at Smooth fork");
                 var section = i == 1 ? design.Chain.Sections[1] : design.Chain.Branches[0];
+                var expected = f;
+                if (i == 2 && !section.Rail)
+                {
+                    var prior = design.Chain.Axis(1);
+                    var oldDir = math.normalize(prior.b.xz - prior.a.xz);
+                    var original = invert ? MathUtils.Invert(section.Axis) : section.Axis;
+                    var tangent = math.normalize(original.b.xz - original.a.xz);
+                    expected = f * math.dot(tangent, oldDir) + normal * math.dot(tangent, MathUtils.Right(oldDir));
+                }
+                if (math.dot(expected, math.normalize(arm.b.xz - arm.a.xz)) < .99999f)
+                    throw new Exception("Smooth changed the fork angle");
                 foreach (var x in RoadRun.LaneOffsets(em, section, invert, tool.Highways))
                 {
                     int slot = slots.FindIndex(y => math.distance(arm.a.xz + normal * x, axis.d.xz + normal * y) < .05f);

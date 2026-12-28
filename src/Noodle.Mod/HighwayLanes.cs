@@ -39,6 +39,7 @@ namespace Noodle.Mod
 
         internal Entity Edge { get; }
         private HighwaySection section;
+        internal Entity SectionType => section?.Type ?? Entity.Null;
         internal TrackTypes Track => section?.Track ?? TrackTypes.None;
         internal bool Rail => section?.Rail == true;
         internal bool Path => section?.Path == true;
@@ -52,6 +53,19 @@ namespace Noodle.Mod
         internal bool Reversed => pieces[order[0]].Delta.x > pieces[order[0]].Delta.y;
         internal int Opposite { get; private set; }
         internal bool Along => Station > 0 && Station < 1;
+        private HighwaySection trackDeparture;
+        internal HighwaySection TrackApproach { get; private set; }
+        internal bool CanChangeLanes => Along || Transition?.Continuous == true || trackDeparture != null;
+        // At an ordinary node A is picked on the approach, B on the departure.
+        internal HighwaySection Departure => trackDeparture ?? (Transition?.Exit == true ? Transition.Narrow : Transition?.Wide);
+
+        // Keep the main road on the connector side unchanged. Either widen
+        // the approach to a split or narrow the departure, and vice versa
+        // at a merge. This is independent of the curve and prefab directions.
+        internal static bool ChangeApproach(bool atA, int change) => atA ? change > 0 : change < 0;
+        internal HighwaySection RoadArm(bool approach) =>
+            !approach ? Departure : Transition?.Exit == true ? Transition.Wide : Transition?.Narrow;
+        internal bool CurveBranch => TwoWayBranch || !Rail && !Path && (Along || AtJunction || Transition != null);
         internal bool TwoWayBranch => Opposite > 0 && (Along || AtJunction || Transition?.Continuous == true);
         internal Entity FreeNode(EntityManager em, bool outgoing)
         {
@@ -63,11 +77,29 @@ namespace Noodle.Mod
         }
         internal Bezier4x3 Curve(int laneNumber) => pieces[order[laneNumber - 1]].Curve;
 
+        // A pick on either edge selects the whole outer group. Interior
+        // picks use the same proportional lane mapping as loop attachments.
+        private int ConnectorLane(int lane, int lanes) =>
+            Count == 1 ? 0 : (int)math.round((lane - 1f) * (lanes - 1) / (Count - 1));
+
+        internal bool OpenOneWay => !Along && Transition == null && !AtJunction && Opposite == 0;
+        internal bool DestinationEnd => OpenOneWay && (Station == 1) == Reversed;
+
+        internal int? OpenGroup(int lane, HighwayCatalog.Entry connector, HighwayLanes other)
+        {
+            if (!OpenOneWay || Rail || Path || !connector.Road || connector.Back != 0 ||
+                connector.Lanes < 2 || connector.Lanes > Count) return null;
+            // At a width change both lanes of a two-lane approach are
+            // part of the connection, whichever one the player clicked.
+            if (Count == connector.Lanes && !(other.OpenOneWay && other.Count > Count)) return null;
+            return lane - 1 - ConnectorLane(lane, connector.Lanes);
+        }
+
         // Lane curves stop before the logical node. Carry the chosen lane's
         // lateral offset to the physical mouth, without shortening the road
         // by the length of that trim. A wider connector uses its matching
         // driving lane, which can be offset from its own geometric centre.
-        internal float3 LoopMouth(Bezier4x3 axis, int lane, float[] connector, out float3 contact)
+        internal float3 OpenMouth(Bezier4x3 axis, int lane, float[] connector, out float3 contact)
         {
             float end = Station;
             var mouth = end == 0 ? axis.a : axis.d;
@@ -80,17 +112,35 @@ namespace Noodle.Mod
             float offset = math.dot(point - MathUtils.Position(axis.xz, t), right);
             contact = mouth;
             contact.xz += offset * normal;
-            int index = Count == 1 ? 0 : (int)math.round((lane - 1f) * (connector.Length - 1) / (Count - 1));
+            int index = ConnectorLane(lane, connector.Length);
             mouth.xz += (offset - connector[index]) * normal;
             return mouth;
+        }
+
+        private static float JunctionDistance(HighwaySection arm, Entity node, float3 centre, float3 hit)
+        {
+            if (math.abs(hit.y - centre.y) > 6) return float.PositiveInfinity;
+            float distance = math.distance(hit.xz, centre.xz);
+            var axis = arm.Axis;
+            float range = .3f * math.distance(axis.a.xz, axis.d.xz);
+            if (arm.Rail || arm.Path) return distance > range ? float.PositiveInfinity : distance;
+            // At a tight return the rounded pavement can extend well
+            // beyond the node marker. Measure from its rim on that side,
+            // but leave the middle of each short arm free to pick.
+            bool end = arm.Ends.m_End == node;
+            var delta = hit.xz - (end ? axis.d : axis.a).xz;
+            var inward = math.normalizesafe(end ? axis.c.xz - axis.d.xz : axis.b.xz - axis.a.xz);
+            float along = math.dot(delta, inward);
+            if (along > range) return float.PositiveInfinity;
+            float rim = math.max(along, math.length(delta) - arm.Width * .5f);
+            return math.min(distance, math.max(0, rim));
         }
 
         // Measure to the end of the chosen lane. The game cuts the lane
         // curve back from a taper, so include the gap to the road mouth.
         internal float SnapDistance(float3 hit, bool outgoing)
         {
-            if (AtJunction) return math.abs(hit.y - JunctionPosition.y) > 6 ? float.PositiveInfinity :
-                math.distance(hit.xz, JunctionPosition.xz);
+            if (AtJunction) return JunctionDistance(section, JunctionNode, JunctionPosition, hit);
             var curve = Curve(NearestLane);
             var point = outgoing ? curve.d : curve.a;
             if (Transition != null)
@@ -267,12 +317,7 @@ namespace Noodle.Mod
             error = PickHighway;
             if (!Live(em, edge) || !math.all(math.isfinite(hit))) return false;
             bool node = em.HasComponent<Node>(edge);
-            if ((snap || node) && outgoing.HasValue && TrySnapTransition(em, edge, hit, outgoing.Value, leftHand, out road))
-            {
-                error = "";
-                return true;
-            }
-            if ((snap || node) && outgoing.HasValue && TryJunction(em, edge, hit, outgoing.Value, out road))
+            if ((snap || node) && outgoing.HasValue && TryConnectNode(em, edge, hit, outgoing.Value, leftHand, out road))
             {
                 error = "";
                 return true;
@@ -306,7 +351,7 @@ namespace Noodle.Mod
             float radius = snap ? math.max(SnapMetres, section.Width * .5f) : 1;
             radius = math.min(radius, math.distance(axis.a.xz, axis.d.xz) * .3f);
             if (HighwaySection.Degree(em, node) == 1 && math.distance(mouth.xz, hit.xz) <= radius)
-                return TryEnd(section, end, outgoing, out result, out error);
+                return TryOpenEnd(section, end, outgoing, out result, out error);
             error = section.Path ? "Pick a point on the path." : "Pick a point on the track.";
             if (MathUtils.Distance(axis.xz, hit.xz, out float t) > math.max(3, section.Width * .5f) || t <= 0 || t >= 1)
                 return false;
@@ -322,37 +367,88 @@ namespace Noodle.Mod
         {
             bool end = section.Ends.m_End == node;
             result = null;
-            if (degree < 2 || !end && section.Ends.m_Start != node ||
-                !TryEnd(section, end, outgoing, out result, out _)) return false;
+            if (degree < 2 || !end && section.Ends.m_Start != node) return false;
+            // A one-way road can face away from a new connection. Its real
+            // lane end is still a valid anchor, just as at an open end.
+            if (section.Rail || section.Path)
+            {
+                if (!TryEnd(section, end, outgoing, out result, out _)) return false;
+            }
+            else if (!TryOpenEnd(section, end, outgoing, out result, out _)) return false;
             result.JunctionNode = node;
             result.JunctionPosition = position;
             result.junctionDegree = degree;
             return true;
         }
 
-        internal static bool TryJunction(EntityManager em, Entity target, float3 hit, bool outgoing, out HighwayLanes result)
+        internal static bool TryConnectNode(EntityManager em, Entity target, float3 hit, bool outgoing, bool leftHand,
+            out HighwayLanes result)
         {
-            result = null;
+            // Preserve lane maths at a normal taper. Removing one arm of a
+            // junction can leave two roads that aren't a through pair, e.g.
+            // a one-way ramp turning back alongside a two-way highway.
+            if (TrySnapTransition(em, target, hit, outgoing, leftHand, out result)) return true;
             bool direct = em.HasComponent<Node>(target);
             var node = target;
-            if (!direct && (!HighwaySection.TryNearestEnd(em, target, hit, out node, out var near, out var far) ||
-                math.distance(hit.xz, near.xz) > math.min(SnapMetres, .3f * math.distance(near.xz, far.xz)))) return false;
+            if (!direct && !HighwaySection.TryNearestEnd(em, target, hit, out node, out _, out _)) return false;
             int degree = HighwaySection.Degree(em, node);
             if (degree < 2) return false;
             var position = em.GetComponentData<Node>(node).m_Position;
+            if (!direct)
+            {
+                // Test the surface under the pointer before reading every
+                // lane in the junction, including the other side of a bend.
+                var surface = HighwaySection.ReadHeight(em, target);
+                if (surface == null || JunctionDistance(surface, node, position, hit) > SnapMetres) return false;
+            }
             float best = float.PositiveInfinity;
+            bool bestFacing = false;
+            HighwaySection first = null, second = null;
             foreach (var link in em.GetBuffer<ConnectedEdge>(node, true))
             {
                 var section = HighwaySection.Read(em, link.m_Edge, true);
-                // Ordinary two-arm roads use the lane transition picker.
-                if (section == null || degree == 2 && !section.Rail && !section.Path ||
-                    !AtNode(section, node, position, degree, outgoing, out var candidate)) continue;
+                if (degree == 2 && section?.Rail == true)
+                {
+                    if (first == null) first = section;
+                    else second = section;
+                }
+                if (section == null || !AtNode(section, node, position, degree, outgoing, out var candidate)) continue;
                 float distance = link.m_Edge == target ? -1 : MathUtils.Distance(section.Axis.xz, hit.xz, out _);
-                if (distance >= best) continue;
+                // At the exact centre several arms may tie. Prefer a lane
+                // facing the requested way without ruling the others out.
+                bool facing = (candidate.Station == 1) == (outgoing != candidate.Reversed);
+                if (distance > best || distance == best && (bestFacing || !facing)) continue;
                 result = candidate;
                 best = distance;
+                bestFacing = facing;
             }
+            if (second != null) result?.SetTrackDeparture(outgoing, result.section == first ? second : first);
             return result != null;
+        }
+
+        internal void SetTrackDeparture(bool outgoing, HighwaySection other)
+        {
+            if (Rail && junctionDegree == 2 && other.Track == Track)
+            {
+                trackDeparture = outgoing ? other : section;
+                TrackApproach = outgoing ? section : other;
+            }
+        }
+
+        // On a two-way track, Split narrows the arm beside the new branch.
+        // Combine widens the common stem opposite it. The connector heading
+        // points into B, so its branch projects backwards there.
+        internal bool ChangeTrackApproach(LanePose host, LanePose heading, bool outgoing, int change)
+        {
+            if (Opposite == 0 || change == 0) return false;
+            double along = (outgoing ? 1 : -1) * (host.Tx * heading.Tx + host.Ty * heading.Ty);
+            return change > 0 ? along > 0 : along < 0;
+        }
+
+        internal static bool TryOpenEnd(HighwaySection section, bool end, bool outgoing, out HighwayLanes result, out string error)
+        {
+            if (section.Forward == 0 || section.Backward == 0) outgoing = end == (section.Forward > 0);
+            return TryEnd(section, end, outgoing, out result, out error);
         }
 
         internal static bool TryEnd(HighwaySection section, bool end, bool outgoing, out HighwayLanes result, out string error)
@@ -389,7 +485,8 @@ namespace Noodle.Mod
         }
 
         internal bool IsCurrent(EntityManager em) => Transition != null ? Transition.Current(em) :
-            section != null ? section.Current(em) && (!AtJunction ||
+            section != null ? section.Current(em) && (trackDeparture == null ||
+                (trackDeparture == section ? TrackApproach : trackDeparture).Current(em)) && (!AtJunction ||
                 HighwaySection.Degree(em, JunctionNode) == junctionDegree &&
                 em.GetComponentData<Node>(JunctionNode).m_Position.Equals(JunctionPosition)) :
             ReadLanes(em, Edge, null, pieces);

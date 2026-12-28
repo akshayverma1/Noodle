@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 const audit = process.argv.includes("--audit") ? await import("./audit-panel.mjs") : null;
+
+// Chrome accepts these declarations but Cohtml drops the entire shorthand.
+const panelCss = readFileSync(new URL("../../src/Noodle.Mod/Noodle.css", import.meta.url), "utf8");
+assert.doesNotMatch(panelCss, /(?:^|[;{])\s*(?:padding|margin|border|border-radius|background|flex|font|inset|gap)\s*:[^;{}]*var\s*\(/i,
+    "Use CSS longhands for custom properties in Cohtml");
 
 // Exercise the shipped React components against simulated game bindings. The
 // interactive Plains check covers Cohtml sizing, hit tests and native meshes.
@@ -15,13 +21,14 @@ const roadData = {
     ramp: 1, names: ["Auto", "One-Lane Highway", "Two-Lane Highway", "Three-Lane Highway", "Four-Lane Highway",
         "Oak Avenue", "Custom interchange", "Bus stop street", "Asymmetric Street",
         "Double Train Track", "Two-Way Train Track", "One-Way Train Track", "Double Tram Track", "One-Way Subway Track",
-        "Paved Path", "Gravel Path"],
+        "Wide Pavement Path", "Gravel Path"],
     counts: [0, 1, 2, 3, 4, 2, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1],
     back: [0, 0, 0, 0, 0, 2, 0, 0, 1, 1, 1, 0, 1, 0, 1, 1], groups: [0, 1, 1, 1, 1, 2, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4],
     trackKinds: [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 4],
     trackCounts: [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 1, 2, 1],
     custom: [false, false, false, false, false, false, true, true, false],
-    widths: [0, 8, 12, 16, 20, 24, 7.5, 13, 18, 12, 8, 8, 8, 8, 4, 3]
+    favourites: Array.from({ length: 16 }, (_, i) => [1, 10, 14].includes(i)),
+    widths: [0, 8, 12, 16, 20, 24, 7.5, 13, 18, 12, 8, 8, 8, 8, 8, 3]
 };
 const slot = () => context.key + ":" + context.index++;
 const events = {
@@ -93,6 +100,8 @@ function render() {
 }
 function all(node) { return node?.children ? [node, ...node.children.flatMap(all)] : []; }
 const cls = (tree, name) => all(tree).filter(n => n.props.className?.split(" ").includes(name));
+const networkOptions = (tree, group = "all") => cls(cls(tree, "noodle-" + group)[0], "noodle-list-item");
+const networkIds = (tree, group) => networkOptions(tree, group).map(n => n.props.key);
 const text = node => node?.children ? node.children.map(text).filter(x => x !== "").join(" ") : node ?? "";
 const button = (tree, label) => all(tree).find(n => n.type === "button" && (text(n) === label || n.props["aria-label"] === label));
 function click(tree, label) {
@@ -285,23 +294,55 @@ click(palette, "Move");
 expect("move");
 state = { active: true, mode: 0, a: 0, b: 0, road: 0, status: "", right: true };
 const prompts = () => cls(cls(render(), "noodle-editor")[0], "noodle-prompt").map(text);
-assert.deepEqual(prompts(), ["Pick point A on a road, track or path."]);
+const points = () => text(cls(render(), "noodle-points")[0]);
+const pendingPoints = () => cls(cls(render(), "noodle-points")[0], "noodle-pending").map(text);
+function checkReselect(expected) {
+    const row = cls(render(), "noodle-points")[0];
+    assert.deepEqual(cls(row, "noodle-repick").map(text), expected);
+    for (const id of expected) {
+        click(row, "Reselect " + id);
+        expect("repick" + id);
+    }
+}
+assert.equal(points(), "Pick point A on a road, track or path.");
+checkReselect([]);
+assert.equal(cls(render(), "noodle-sheet").length, 0, "The panel uses the static SVG");
+assert.deepEqual(pendingPoints(), ["A"]);
 state.canReset = true;
 assert.equal(cls(render(), "noodle-actions").length, 0, "Do not show Reset for hidden controls");
 state.canReset = false;
 {
     const original = state;
     state = { ...state, a: 1, countA: 1, sourceA: 1 };
-    assert.deepEqual(prompts(), ["Point A selected. Pick the destination lane at B."]);
+    assert.equal(points(), "A Pick point B");
+    assert.deepEqual(pendingPoints(), ["B"]);
+    checkReselect(["A"]);
+    state.pickingSource = true;
+    assert.equal(points(), "B Pick point A");
+    assert.deepEqual(pendingPoints(), ["A"]);
+    checkReselect(["B"]);
+    state.repick = 2;
+    assert.equal(points(), "B Pick a new point");
+    assert.deepEqual(pendingPoints(), ["B"]);
+    state.repick = 0;
+    state.pickingSource = false;
     assert.equal(cls(render(), "noodle-actions").length, 0);
     Object.assign(state, { rail: true, sourceA: 9 });
-    assert.match(prompts()[0], /Point A selected.*B.*one-way track/);
+    assert.equal(points(), "A Pick point B");
     state.backA = 1;
-    assert.match(prompts()[0], /Point A selected.*B.*two-way track/);
+    assert.equal(points(), "A Pick point B");
     Object.assign(state, { rail: false, path: true, sourceA: 14 });
-    assert.match(prompts()[0], /Point A selected.*B.*path/);
-    Object.assign(state, { b: 1, countB: 1, sourceB: 15, grade: 0, bend: 0 });
-    assert.deepEqual(prompts(), []);
+    assert.equal(points(), "A Pick point B");
+    Object.assign(state, { b: 1, countB: 1, sourceB: 15, grade: 0, bend: 0, length: 148.5 });
+    assert.equal(points(), "A Flip B");
+    assert.deepEqual(pendingPoints(), []);
+    checkReselect(["A", "B"]);
+    state.repick = 1;
+    assert.equal(points(), "A Pick a new point for A B");
+    assert.deepEqual(pendingPoints(), ["A"]);
+    listeners.get("keydown")({ key: "Escape", preventDefault() {} });
+    expect(); // Unity cancels the replacement. Cohtml must not close the panel too.
+    checkReselect(["A", "B"]);
     state = original;
 }
 const empty = render();
@@ -345,14 +386,25 @@ assert.equal(button(menu, "Auto").props["aria-pressed"], true);
 assert.equal(button(menu, "Auto").props["data-noodle-tip"], "Match the roads you pick. If they differ, use the one with fewer lanes.");
 state.savedRoadChoices = true;
 assert.match(button(render(), "Auto").props["data-noodle-tip"], /resets your saved highway and street choices/);
-assert.match(text(menu), /Recommended One-Lane Highway .*Other roads Two-Lane Highway/);
+assert.match(text(menu), /Favourites One-Lane Highway .*All One-Lane Highway .*Two-Lane Highway/);
 assert.match(text(menu), /Custom interchange.*7.5 m wide/);
 assert.equal(button(menu, "Next"), undefined);
 assert.equal(button(menu, "Previous"), undefined);
 const list = cls(menu, "noodle-road-list")[0];
 assert.equal(list.props.onWheel, undefined);
-assert.equal(cls(list, "noodle-list-item").length, 7);
-assert.equal(cls(cls(menu, "noodle-recommended")[0], "noodle-list-item").length, 1);
+assert.deepEqual(networkIds(list), [1,2,3,4,5,6,7,8]);
+assert.deepEqual(networkIds(menu, "recommended"), []);
+assert.deepEqual(networkIds(menu, "favourites"), [1]);
+assert.equal(button(menu, "Remove One-Lane Highway from favourites").props["aria-pressed"], true);
+assert.ok(cls(button(menu, "Remove One-Lane Highway from favourites"), "noodle-icon-starFilled").length);
+assert.ok(cls(button(menu, "Add Oak Avenue to favourites"), "noodle-icon-star").length);
+click(menu, "Add Oak Avenue to favourites");
+expect("favourite-5");
+roadData.favourites[5] = true;
+assert.deepEqual(networkIds(render(), "favourites"), [1,5]);
+click(render(), "Remove Oak Avenue from favourites");
+expect("favourite-5");
+roadData.favourites[5] = false;
 list.props.onScroll();
 menu = cls(render(), "noodle-picker")[0];
 assert.equal(button(menu, "Custom"), undefined);
@@ -362,16 +414,16 @@ click(render(), "Highways");
 assert.match(text(cls(render(), "noodle-picker")[0]), /One-Lane Highway.*Custom interchange/);
 input("Search roads").props.onInput({ currentTarget: { value: "builder 7.5m" } });
 menu = cls(render(), "noodle-picker")[0];
-assert.equal(cls(menu, "noodle-list-item").length, 1);
+assert.equal(networkOptions(menu).length, 1);
 click(menu, "Clear");
-cls(menu, "noodle-list-item")[0].props.onClick();
+networkOptions(menu)[0].props.onClick();
 expect("road-6");
 click(render(), "Change Connector road");
 click(render(), "All");
 click(render(), "Two-way");
-assert.equal(cls(render(), "noodle-list-item").length, 2);
+assert.equal(networkOptions(render()).length, 2);
 input("Search roads").props.onInput({ currentTarget: { value: "oak" } });
-assert.equal(cls(render(), "noodle-list-item").length, 1);
+assert.equal(networkOptions(render()).length, 1);
 assert.match(text(render()), /Oak Avenue/);
 click(render(), "Auto");
 expect("road-0");
@@ -381,10 +433,11 @@ click(render(), "Change Connector road");
 click(render(), "Clear");
 click(render(), "Any direction");
 menu = cls(render(), "noodle-picker")[0];
-assert.deepEqual(cls(menu, "noodle-list-item").map(x => x.props.key), [1,5,3,2,4,6,7,8]);
-assert.deepEqual(cls(menu, "noodle-road-end").map(text), ["A", "B"]);
-assert.match(text(menu), /Recommended One-Lane Highway .*Oak Avenue .*Three-Lane Highway .*Other roads/);
-cls(menu, "noodle-list-item")[1].props.onClick();
+assert.deepEqual(networkIds(menu), [1,2,3,4,5,6,7,8]);
+assert.deepEqual(networkIds(menu, "recommended"), [5,3]);
+assert.deepEqual(cls(cls(menu, "noodle-recommended")[0], "noodle-road-end").map(text), ["A", "B"]);
+assert.match(text(menu), /Recommended Oak Avenue .*Three-Lane Highway .*Favourites One-Lane Highway .*All /);
+networkOptions(menu, "recommended")[0].props.onClick();
 expect("road-5");
 Object.assign(state, {sourceA: 1, sourceB: 1, road: 1});
 assert.doesNotMatch(text(button(render(), "Change Connector road")), /Connector · Auto/);
@@ -392,8 +445,10 @@ click(render(), "Change Connector road");
 menu = cls(render(), "noodle-picker")[0];
 assert.equal(button(menu, "Auto").props["aria-pressed"], false);
 assert.match(button(menu, "Auto").props["data-noodle-tip"], /both A and B/);
-assert.deepEqual(cls(menu, "noodle-road-end").map(text), ["A + B"]);
-assert.equal(cls(menu, "noodle-list-item").filter(x => x.props.key === 1).length, 1);
+assert.deepEqual(cls(cls(menu, "noodle-recommended")[0], "noodle-road-end").map(text), ["A + B"]);
+assert.deepEqual(networkIds(menu, "recommended"), [1]);
+assert.deepEqual(networkIds(menu, "favourites"), [1]);
+assert.equal(networkIds(menu).filter(i => i === 1).length, 1);
 click(menu, "Auto");
 expect("road-0");
 Object.assign(state, { sourceA: 5, sourceB: 8, countA: 2, countB: 1, road: 0, suggestedRoad: 8, connectorLanes: 1 });
@@ -423,21 +478,66 @@ expect("road-0");
 Object.assign(state, { rail: true, sourceA: 9, sourceB: 10, countA: 1, countB: 1, suggestedRoad: 9 });
 assert.match(text(button(render(), "Change Connector track")), /Double Train Track/);
 click(render(), "Change Connector track");
+assert.deepEqual(networkIds(render(), "recommended"), [9, 10]);
+state.sourceB = 9;
+assert.deepEqual(networkIds(render(), "recommended"), [9]);
+assert.deepEqual(networkIds(render(), "favourites"), [10]);
+input("Search tracks").props.onInput({ currentTarget: { value: "single two-way" } });
+assert.deepEqual(networkIds(render()), [10]);
+click(render(), "Clear");
+state.sourceB = 10;
 menu = cls(render(), "noodle-picker")[0];
-assert.match(text(menu), /Recommended.*Double Train Track.*Two-Way Train Track/);
-assert.doesNotMatch(text(menu), /Streets|One-Way|Highway|Tram|Subway|Other roads/);
+assert.match(text(menu), /One-Way Train Track/);
+assert.doesNotMatch(text(menu), /Streets|Highway|Tram|Subway/);
 assert.match(button(menu, "Auto").props["data-noodle-tip"], /track at A/);
 assert.equal(button(menu, "Auto").props["data-noodle-title"], "Auto · Double Train Track");
+// The same result appears under Recommended, Favourites and All.
+// Enter still chooses a single track and closes its picker.
+gameKey("Search tracks", "single two-way", true);
+expect("road-10");
+assert.equal(cls(render(), "noodle-picker").length, 0);
+click(render(), "Change Connector track");
+if (button(render(), "Clear")) click(render(), "Clear");
+menu = cls(render(), "noodle-picker")[0];
 click(menu, "Auto");
 expect("road-0");
+{
+    const previous = state;
+    state = { ...state, a: 1, b: 1, alongA: true, alongB: true, road: 10, splitTrackA: 10, combineTrackB: 9, changeA: 0, changeB: 0 };
+    assert.match(text(render()), /Tracks at A Split Keep.*Tracks at B Keep Combine/);
+    click(render(), "Split");
+    click(render(), "Combine");
+    expect("set-changeA:-1", "set-changeB:1");
+    Object.assign(state, { changeA: -1, changeB: 1, junctionA: true, alongA: false });
+    assert.match(text(render()), /Tracks at A Split Keep Two-Way Train Track.*Tracks at B Keep Combine Double Train Track/);
+    assert.equal(button(render(), "Split").props["aria-pressed"], true);
+    Object.assign(state, { junctionA: false, alongA: true, junctionB: true, alongB: false });
+    assert.match(text(render()), /Tracks at A Split Keep Two-Way Train Track.*Tracks at B Keep Combine Double Train Track/);
+    state = previous;
+}
 state.rail = false;
 Object.assign(state, { path: true, sourceA: 14, sourceB: 15, backA: 1, suggestedRoad: 14 });
+for (const atNode of [true, false]) {
+    const previous = state;
+    state = { ...state, a: 1, b: 1, alongA: !atNode, alongB: atNode, junctionA: atNode, junctionB: !atNode,
+        canReverseA: true, canReverseB: true, loop: false, straight: false };
+    assert.ok(button(render(), "Change Connector path") && button(render(), "Flip A") && button(render(), "Flip B"));
+    assert.doesNotMatch(text(render()), /Tracks at|Lane maths/);
+    state = previous;
+}
 click(render(), "Change Connector path");
+assert.deepEqual(networkIds(render(), "recommended"), [14, 15]);
+state.sourceA = 15;
+assert.deepEqual(networkIds(render(), "recommended"), [15]);
+assert.deepEqual(networkIds(render(), "favourites"), [14]);
+input("Search paths").props.onInput({ currentTarget: { value: "two-way 8m" } });
+assert.deepEqual(networkIds(render()), [14]);
+click(render(), "Clear");
 menu = cls(render(), "noodle-picker")[0];
-assert.match(text(menu), /Paved Path.*Gravel Path/);
+assert.match(text(menu), /Recommended Gravel Path.*Favourites Wide Pavement Path.*All Wide Pavement Path.*Gravel Path/);
 assert.doesNotMatch(text(menu), /Highway|Track|Oak Avenue|lane/);
-assert.equal(cls(menu, "noodle-list-item").length, 2);
-cls(menu, "noodle-list-item")[1].props.onClick();
+assert.equal(networkOptions(menu).length, 2);
+networkOptions(menu)[1].props.onClick();
 expect("road-15");
 state.path = false;
 Object.assign(state, {
@@ -463,6 +563,24 @@ click(render(), "Increase Default step");
 click(render(), "Decrease Default step");
 expect("set-defaultStep:3.125", "defaultStep+", "defaultStep-");
 assert.match(text(render()), /A 6° · B 0°/);
+{
+    const label = "Automatically create roads with Road Builder";
+    const check = () => button(render(), label).props;
+    assert.equal(check()["aria-disabled"], true);
+    assert.match(text(render()), /Install Road Builder from Paradox Mods/);
+    check().onClick();
+    expect();
+    state.roadBuilderAvailable = true;
+    assert.equal(check()["aria-checked"], false);
+    assert.equal(check()["aria-disabled"], false);
+    assert.doesNotMatch(text(render()), /Install Road Builder/);
+    check().onClick();
+    expect("autoCreateRoads");
+    state.autoCreateRoads = true;
+    assert.equal(check()["aria-checked"], true);
+    assert.match(text(render()), /Keep Road Builder enabled/);
+    state.autoCreateRoads = false;
+}
 state.angleB = 6;
 assert.doesNotMatch(text(render()), /A 6° · B/);
 {
@@ -540,10 +658,32 @@ assert.equal(cls(pending, "noodle-profiles").length, 0);
 assert.doesNotMatch(text(pending), /Invalid shape|Right-click|Ready/);
 assert.equal(button(pending, "Build").props["data-noodle-tip"], "Invalid shape");
 click(pending, "Build");
+assert.ok(button(pending, "Change Road after A"));
+assert.ok(button(pending, "Change Road after B"));
+assert.match(text(pending), /Lane maths/);
 click(pending, "Balance");
 click(cls(pending, "noodle-lane-change")[0], "Remove");
 click(cls(pending, "noodle-lane-change")[1], "Add");
 expect("balance", "set-changeA:-1", "set-changeB:1");
+{
+    const saved = state;
+    state = { ...state, connectorLanes: 2, countA: 2, countB: 3, changeA: 2, changeB: -2, autoCreateRoads: true };
+    const [a, b] = cls(render(), "noodle-lane-change");
+    assert.ok(button(a, "Change Road before A") && button(b, "Change Road before B"));
+    assert.match(button(a, "Add").props["data-noodle-tip"], /Add 2 lanes before A/);
+    assert.match(button(b, "Remove").props["data-noodle-tip"], /Remove 2 lanes before B/);
+    assert.match(button(a, "Remove").props["data-noodle-tip"], /Remove 1 lane after A/);
+    click(a, "Add");
+    click(b, "Remove");
+    click(a, "Remove");
+    Object.assign(state, { countA: 4, countB: 2, changeA: -2, changeB: 2 });
+    const [exit, merge] = cls(render(), "noodle-lane-change");
+    assert.ok(button(exit, "Change Road after A") && button(merge, "Change Road after B"));
+    click(exit, "Remove");
+    click(merge, "Add");
+    expect("set-changeA:2", "set-changeB:-2", "set-changeA:-1", "set-changeA:-2", "set-changeB:2");
+    state = saved;
+}
 state.canBalance = false;
 assert.equal(button(render(), "Balance").props["aria-disabled"], true);
 state.canBalance = true;
@@ -578,7 +718,7 @@ state.afterA = 2;
 state.afterB = 4;
 click(render(), "Change Road after B");
 menu = cls(render(), "noodle-picker")[0];
-assert.deepEqual(cls(menu, "noodle-list-item").map(item => item.props.key), [4]);
+assert.deepEqual(networkIds(menu), [4]);
 click(menu, "Close");
 state.mergeLane = 1;
 assert.match(connectorTip(render()), /Merge into lane 1 of 4/);
@@ -594,6 +734,11 @@ click(render(), "Balance");
 expect("keep");
 Object.assign(state, { a: 4, b: 1, mergeLane: 1 });
 assert.match(connectorTip(render()), /Exit lanes 3–4 of 4.*Merge lanes 1–2 of 5/);
+Object.assign(state, { a: 1, countA: 2, b: 4, countB: 4, alongA: false, alongB: false,
+    changeA: 0, changeB: 0, firstLaneA: 1, firstLaneB: 3 });
+assert.match(connectorTip(render()), /A uses lanes 1–2 of 2.*B uses lanes 3–4 of 4/);
+Object.assign(state, { pickingSource: true, a: 4, countA: 4, b: 0, firstLaneA: 0 });
+assert.match(connectorTip(render()), /^B uses lane 4 of 4/);
 state = single;
 state.mergeLane = 0;
 assert.match(text(render()), /3 → 2.*Two-Lane Highway.*3 → 4.*Four-Lane Highway/);
@@ -825,6 +970,9 @@ const limited = render();
 assert.equal(button(limited, "Reset"), undefined);
 state.canReset = true;
 assert.equal(text(cls(render(), "noodle-footer")[0]), "Reset Build");
+click(render(), "Flip");
+expect("swapEnds");
+assert.ok(button(render(), "Undo") && button(render(), "Redo"));
 click(render(), "Reset");
 expect("resetValues");
 state.dragging = true;
@@ -907,7 +1055,7 @@ expect("ramp-auto", "ramp-add", "ramp-keep", "ramp-remove");
     for (const [role, expected] of [["Main road", [4]], ["Ramp road", [1, 6, 7]]]) {
         click(render(), "Change " + role);
         const picker = cls(render(), "noodle-picker")[0];
-        assert.deepEqual(cls(picker, "noodle-list-item").map(item => item.props.key).sort(), expected);
+        assert.deepEqual(networkIds(picker).sort(), expected);
         click(picker, "Close");
     }
     Object.assign(state, { laneAction: 0, commonLanes: 3, firstRoad: 3 });
@@ -918,7 +1066,7 @@ state.splitLanes = 2;
 assert.ok(button(render(), "Add 2"));
 assert.ok(button(render(), "Remove 2"));
 state.splitLanes = 1;
-state.markers = { count: 3, icons: ["taper", "gap", "run", "stale"], hot: [true, false, false, false],
+state.markers = { count: 3, angle: -37.5, icons: ["taper", "gap", "run", "stale"], hot: [true, false, false, false],
     x: [2111, 2500, 4200, 0], y: [4100, 6000, 6100, 0] };
 const pins = cls(render(), "noodle-pin");
 assert.equal(pins.length, 3);
@@ -926,10 +1074,12 @@ assert.equal(pins[0].props.style.left, "21.11vw");
 assert.equal(pins[0].props.style.top, "41vh");
 assert.ok(pins[0].props.className.includes("noodle-hot"));
 assert.equal(cls(pins[1], "noodle-icon-gap").length, 1);
-for (const glyph of ["a", "b", "center", "center-a", "center-b", "corner", "radius"]) {
+for (const pin of pins) assert.equal(cls(pin, "noodle-icon")[0].props.style.transform, "rotate(-37.5deg)");
+for (const glyph of ["a", "b", "center", "center-a", "center-b", "corner", "radius", "level", "mergeLength"]) {
     state.markers = { count: 1, icons: [glyph], hot: [false], x: [5000], y: [5000] };
     const pin = cls(render(), "noodle-pin-" + glyph)[0];
     assert.equal(cls(pin, "noodle-icon-" + glyph).length, 1, glyph);
+    assert.equal(cls(pin, "noodle-icon")[0].props.style.transform, undefined);
 }
 delete state.markers;
 assert.equal(button(split, "Decrease Road gap").props["aria-disabled"], true);
@@ -972,65 +1122,68 @@ for (const kind of ["road", "rail", "path"]) {
     assert.equal(button(render(), "Flip B"), undefined);
 }
 state = savedRamp;
-for (const [mode, first, next] of [
-    [1, /point.*road, track or path.*branch/],
-    [2, /open end.*two-way road, track or path/],
-    [5, /two nodes.*road, track or path.*smooth/, /at least one node between A and B/],
-    [6, /open end.*one-way road or track.*path/, /one-way road.*other way/],
-    [7, /two nodes.*road, track or path.*slope/, /connected node.*other end/],
-    [8, /two nodes.*road, track or path.*copy/, /other end.*copy/]
-]) {
-    state = { ...savedRamp, mode, picked: false, placing: false, smoothing: 160, bend: 0, bearing: 0, across: 0 };
-    const initial = prompts();
-    assert.equal(initial.length, 1, "One starting instruction in mode " + mode);
+for (const mode of [1, 2, 5, 6, 7, 8]) {
+    state = { ...savedRamp, mode, picked: false, placing: false, smoothing: 160, bend: 0, bearing: 0, across: 0,
+        length: 175, outbound: 3, inbound: 1, path: false, rail: false };
     assert.equal(cls(render(), "noodle-actions").length, 0, "No empty footer in mode " + mode);
-    assert.match(initial[0], first);
-    state.picked = true;
-    if (next) {
-        state.placing = true;
-        assert.equal(cls(render(), "noodle-actions").length, 0, "No empty footer while choosing B");
-        assert.match(prompts()[0], next);
-        if (mode === 6) {
-            state.rail = true;
-            assert.match(prompts()[0], /matching one-way track.*other way/);
-            state.rail = false;
-            state.path = true;
-            assert.match(prompts()[0], /open end on another path/);
-            state.path = false;
-        }
-        state.placing = false;
+    if (mode <= 2) {
+        assert.match(prompts()[0], mode === 1 ? /point.*branch/ : /open end.*split/);
+        continue;
     }
-    assert.deepEqual(prompts(), [], "The instruction clears after the last pick in mode " + mode);
+    assert.deepEqual(prompts(), []);
+    assert.deepEqual(pendingPoints(), ["A"]);
+    state.picked = state.placing = true;
+    assert.deepEqual(pendingPoints(), ["B"]);
+    checkReselect(["A"]);
+    assert.equal(cls(render(), "noodle-actions").length, 0);
+    state.placing = false;
+    assert.deepEqual(pendingPoints(), []);
+    assert.equal(points(), mode === 6 ? "A 4 lanes across B" : mode === 7 ? "A Flip B" : "A 175 m B");
+    if (mode === 7) { click(render(), "Flip"); expect("flipSlope"); }
+    checkReselect(["A", "B"]);
+    state.repick = 2;
+    assert.deepEqual(pendingPoints(), ["B"]);
+    assert.match(points(), mode === 6 ? /new open end for B/ : /new node for B/);
+    checkReselect(["A", "B"]);
 }
 for (const [mode, label] of [[1, "Branch path"], [2, "First path"], [2, "Second path"], [6, "Merged path"]]) {
     state = { ...savedRamp, mode, path: true, firstRoad: 14, secondRoad: 15, placing: false, bearing: 0, across: 0 };
     assert.doesNotMatch(text(render()), /Main road lanes|Ramp lanes|Tangent|outbound|inbound/);
     click(render(), "Change " + label);
     menu = cls(render(), "noodle-picker")[0];
-    assert.equal(cls(menu, "noodle-list-item").length, 2);
-    assert.match(text(menu), /Paved Path.*Gravel Path/);
+    assert.equal(networkOptions(menu).length, 2);
+    assert.match(text(menu), /Pavement Path.*Gravel Path/);
     click(menu, "Close");
 }
-state = { ...savedRamp, rail: true, trackKind: 1, firstRoad: 9, secondRoad: 11, outbound: 1, inbound: 1 };
+state = { ...savedRamp, rail: true, trackKind: 1, splitMainTrack: 10, firstRoad: 9, secondRoad: 11, outbound: 1, inbound: 1 };
+click(render(), "Split");
+expect("ramp-remove");
 assert.match(text(render()), /Branch off.*Join.*One-Way Train Track.*Track gap/);
 assert.doesNotMatch(text(render()), /Main road lanes|Ramp lanes|Main road|Add 1|Remove 1|Tangent/);
 click(render(), "Change Branch track");
 menu = cls(render(), "noodle-picker")[0];
-assert.equal(cls(menu, "noodle-list-item").length, 1);
+assert.equal(networkOptions(menu).length, 3);
 assert.match(text(menu), /One-Way Train Track/);
 assert.doesNotMatch(text(menu), /Highway|Subway|Tram/);
 click(menu, "Close");
 Object.assign(state, { mode: 2, firstRoad: 11 });
 click(render(), "Change Outbound track");
-assert.equal(cls(render(), "noodle-list-item").length, 1);
+assert.equal(networkOptions(render()).length, 1);
 click(cls(render(), "noodle-picker")[0], "Close");
 Object.assign(state, { mode: 6, firstRoad: 9, bearing: 0, across: 0, placing: false });
 click(render(), "Change Two-way track");
 menu = cls(render(), "noodle-picker")[0];
-assert.equal(cls(menu, "noodle-list-item").length, 2);
+assert.equal(networkOptions(menu).length, 2);
 assert.match(text(menu), /Double Train Track.*Two-Way Train Track/);
-assert.match(button(menu, "Auto").props["data-noodle-tip"], /double track/);
-cls(menu, "noodle-list-item")[1].props.onClick();
+assert.match(button(menu, "Auto").props["data-noodle-tip"], /combined running lines/);
+roadData.counts[9] = roadData.back[9] = 2;
+roadData.trackCounts[9] = 4;
+assert.deepEqual(networkIds(render()), [9, 10]);
+assert.match(text(cls(render(), "noodle-points")[0]), /4 tracks/);
+assert.match(text(cls(render(), "noodle-picker")[0]), /4 tracks · Two-way/);
+roadData.trackCounts[9] = 2;
+roadData.counts[9] = roadData.back[9] = 1;
+networkOptions(menu)[1].props.onClick();
 expect("set-firstRoad:10");
 state = savedRamp;
 state.mode = 2;
@@ -1057,6 +1210,24 @@ assert.match(text(render()), /Outbound.*Inbound.*Median gap.*End rise/);
 drag("Median gap", 50, 0);
 enter("End rise", "-4");
 expect("set-gap:30", "set-gap:0", "set-rise:-4");
+{
+    const original = state;
+    state = { ...original, oneWayDivide: true, commonLanes: 4, splitLanes: 2, rampLimit: 3 };
+    assert.match(text(render()), /Left lanes.*Left.*Right.*2 left.*2 right.*Road gap/);
+    enter("Left lanes", "3");
+    expect("set-lanes:3");
+    Object.assign(state, { splitLanes: 3, outbound: 3, inbound: 1, firstRoad: 3, secondRoad: 1 });
+    click(render(), "Change Right road");
+    assert.ok(networkOptions(render()).every(item => roadData.counts[item.props.key] === 1));
+    click(cls(render(), "noodle-picker")[0], "Close");
+    state = { ...original, mode: 6, placing: false, oneWayMerge: true, outbound: 4, inbound: 0, firstRoad: 4 };
+    assert.match(text(render()), /4 lanes.*Merged road.*Merged length/);
+    click(render(), "Change Merged road");
+    assert.match(button(cls(render(), "noodle-picker")[0], "Auto").props["data-noodle-tip"], /Add the lane counts/);
+    assert.ok(networkOptions(render()).some(item => item.props.key === 8));
+    click(cls(render(), "noodle-picker")[0], "Close");
+    state = original;
+}
 state.mode = 6;
 state.firstRoad = 5;
 state.bearing = state.across = 0;
@@ -1067,16 +1238,24 @@ state.placing = false;
 assert.match(text(render()), /Two-way road.*Oak Avenue/);
 checkForkControls();
 enter("Turn", "-7.5");
+assert.equal(cls(render(), "noodle-icon-mergeLength").length, 1);
 enter("Merge length", "168");
 enter("Two-way length", "90");
 expect("set-bearing:-7.5", "set-taper:168", "set-run:90");
 click(render(), "Change Two-way road");
-assert.equal(cls(render(), "noodle-list-item").length, 1);
+assert.match(button(cls(render(), "noodle-picker")[0], "Auto").props["data-noodle-tip"], /in each direction/);
+assert.equal(networkOptions(render()).length, 1);
 click(cls(render(), "noodle-picker")[0], "Close");
 state.mode = 5;
 state.smoothing = 160;
 state.bend = 0;
 state.affectedNodes = 6;
+assert.doesNotMatch(text(render()), /Align lanes/);
+state.mixedWidths = true;
+assert.match(text(render()), /Align lanes Keep Left Center Right/);
+click(cls(render(), "noodle-network")[0], "Right");
+expect("set-alignment:3");
+state.mixedWidths = false;
 assert.doesNotMatch(text(render()), /Start node|End node|interior nodes/);
 click(cls(render(), "noodle-network")[0], "Smooth");
 state.advanced = true;
@@ -1095,7 +1274,7 @@ assert.equal(button(cls(render(), "noodle-editor")[0], "Parallel"), undefined);
 click(cls(render(), "noodle-tools")[0], "Parallel");
 state.mode = 8;
 assert.doesNotMatch(text(render()), /Smoothing length/);
-assert.match(text(render()), /Pick two nodes/);
+assert.match(points(), /Pick node A/);
 assert.equal(button(render(), "Build"), undefined);
 assert.equal(button(render(), "Draw").props["aria-pressed"], false);
 assert.equal(button(render(), "Parallel").props["aria-pressed"], true);
@@ -1171,6 +1350,10 @@ expect();
 click(render(), "Apply move");
 expect("build");
 Object.assign(state, {selectedNodes:3, placing:true, canRetune:true, spread:true});
+for (const label of ["Move", "Add", "Remove", "Slide"]) {
+    click(cls(render(), "noodle-node-tools")[0], label);
+    expect("node-" + label.toLowerCase());
+}
 assert.match(text(render()), /3 nodes selected/);
 click(render(), "Undo");
 click(render(), "Redo");
@@ -1229,25 +1412,25 @@ assert.equal(button(render(), "Finish"), undefined);
 click(render(), "Change Road, track or path");
 click(render(), "Paths");
 menu = cls(render(), "noodle-picker")[0];
-assert.equal(cls(menu, "noodle-list-item").length, 2);
-assert.match(text(menu), /Paved Path Path · 4 m wide/);
-cls(menu, "noodle-list-item")[0].props.onClick();
+assert.equal(networkOptions(menu).length, 2);
+assert.match(text(menu), /Pavement Path Path · 8 m wide/);
+networkOptions(menu)[0].props.onClick();
 expect("set-drawRoad:14");
 click(render(), "Change Road, track or path");
 click(render(), "Tracks");
 menu = cls(render(), "noodle-picker")[0];
-assert.equal(cls(menu, "noodle-list-item").length, 5);
+assert.equal(networkOptions(menu).length, 5);
 assert.match(text(menu), /Double Train Track Double · Two-way · 12 m wide/);
 assert.match(text(menu), /Two-Way Train Track Single · Two-way · 8 m wide/);
 assert.doesNotMatch(text(menu), /Oak Avenue|One-Lane Highway/);
 input("Search roads, tracks and paths").props.onInput({ currentTarget: { value: "metro" } });
-assert.equal(cls(render(), "noodle-list-item").length, 1);
-cls(render(), "noodle-list-item")[0].props.onClick();
+assert.equal(networkOptions(render()).length, 1);
+networkOptions(render())[0].props.onClick();
 expect("set-drawRoad:13");
 click(render(), "Change Road, track or path");
 click(render(), "Highways");
 input("Search roads, tracks and paths").props.onInput({ currentTarget: { value: "builder" } });
-cls(render(), "noodle-list-item")[0].props.onClick();
+networkOptions(render())[0].props.onClick();
 expect("set-drawRoad:6");
 assert.equal(button(render(), "Follow terrain").props["aria-pressed"], true);
 assert.equal(input("Grade"), undefined);
@@ -1330,22 +1513,23 @@ for (const title of ["One-lane ramp", "Balanced ramp", "Lane ends", "Lane begins
     click(examples, title);
 expect("visit-ramp", "visit-balance", "visit-ends", "visit-begins", "visit-loop", "visit-under", "visit-curve", "visit-bridge",
     "visit-split", "visit-five", "visit-divide", "visit-move", "visit-draw", "visit-types", "visit-centre", "visit-entry", "visit-merge", "visit-angled", "visit-tangent", "visit-entry-mid", "visit-together", "visit-smooth", "visit-crest", "visit-dip", "visit-bend-exit", "visit-offset", "visit-group", "visit-slide");
-state = { active: true, mode: 7, picked: true, placing: false, grade: 2, freeA: false, freeB: false,
+state = { active: true, mode: 7, picked: true, placing: false, grade: 2,
     slopeMode: 0, ease: 50, easeLimit: 100, autoEase: true, affectedNodes: 0, canBuild: true,
     elevation: [10,11,12,13,14], length: 200, rail: true, snap: true, elevationStep: 1.25 };
-assert.equal(button(render(), "Free end").props["aria-disabled"], true);
+assert.equal(button(render(), "Free end").props["aria-disabled"], false);
 assert.equal(button(render(), "Crest or dip").props["aria-disabled"], true);
 assert.match(text(render()), /Track profile.*2%/);
 assert.equal(cls(render(), "noodle-grid").length, 1);
 click(render(), "Auto");
 enter("Ease length", "0");
 expect("easeAuto", "set-ease:0");
-Object.assign(state, {freeA: true, affectedNodes: 3, byHeight:true, rise: 8.75, peak:100, peakMin: 50, peakMax:150, deck:0, deckLimit:50});
+Object.assign(state, {affectedNodes: 3, byHeight:true, rise: 8.75, peak:100, peakMin: 50, peakMax:150, deck:0, deckLimit:50});
 click(render(), "Crest or dip");
 state.slopeMode = 1;
 Object.assign(state, { outboundGrade: 4.6, returnGrade: -14.32 });
 assert.match(text(render()), /\+4\.6% → -14\.32%/);
 enter("Position", "50");
+assert.equal(cls(render(), "noodle-icon-level").length, 1);
 enter("Level run", "50");
 enter("Rise from A", "-10");
 click(render(), "Grade %");
@@ -1367,11 +1551,13 @@ click(render(), "Free end");
 Object.assign(state, {slopeMode:2, fromEnd:true, byHeight:true, rise:0, outboundGrade:-2.5});
 assert.match(text(render()), /Track profile.*-2\.5%/);
 assert.equal(button(render(), "Increase Rise from B").props["data-noodle-title"], "Rise from B");
-assert.match(button(render(), "Increase Rise from B").props["data-noodle-tip"], /open end/);
-assert.equal(button(render(), "A").props["aria-disabled"], true);
+assert.match(button(render(), "Increase Rise from B").props["data-noodle-tip"], /Raise A/);
+const slopeControls = () => cls(render(), "noodle-slope")[0];
+assert.equal(button(slopeControls(), "A").props["aria-disabled"], false);
 enter("Rise from B", "8.75");
-click(render(), "B");
+click(slopeControls(), "A");
+click(slopeControls(), "B");
 click(render(), "Fixed ends");
-expect("slope-end", "set-rise:8.75", "hold-b", "slope-between");
+expect("slope-end", "set-rise:8.75", "hold-a", "hold-b", "slope-between");
 audit?.report();
 console.log("PASS panel: road filters, balanced groups, live edits, cancellation, held and duplicate keys, text to slider transitions, grade steps, profiles, tooltips, all modes and examples.");

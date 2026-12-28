@@ -23,6 +23,9 @@ namespace Noodle.Mod
 
         public NoodleSettings(IMod mod) : base(mod) => SetDefaults();
 
+        [SettingsUIHidden]
+        public string FavouriteOverrides { get; set; } = "";
+
         [SettingsUISection(General, Shortcuts)]
         [SettingsUIKeyboardBinding(BindingKeyboard.N, ToggleAction, ctrl: true, shift: true)]
         public ProxyBinding ToggleToolbar { get; set; }
@@ -69,6 +72,12 @@ namespace Noodle.Mod
         private bool DisableManualAngle() => AutoAngle;
 
         [SettingsUISection(General, Geometry)]
+        [SettingsUIDisableByCondition(typeof(NoodleSettings), nameof(DisableRoadBuilder))]
+        public bool AutoCreateRoads { get; set; }
+
+        private bool DisableRoadBuilder() => !RoadBuilderBridge.Loaded;
+
+        [SettingsUISection(General, Geometry)]
         [SettingsUISlider(min = DesignValue.MinTransition, max = DesignValue.MaxTransition, step = 1, unit = Unit.kInteger, updateOnDragEnd = true)]
         public int EndTransitions { get; set; }
 
@@ -101,6 +110,7 @@ namespace Noodle.Mod
 
         internal void ResetGeometry()
         {
+            AutoCreateRoads = false;
             Bloss = false;
             DefaultStep = 10;
             manualReach = DesignValue.DefaultReach;
@@ -153,6 +163,9 @@ namespace Noodle.Mod
                 "Choose how far nearby nodes follow your drag in Elastic mode.");
             Add(nameof(settings.DefaultStep), "Default elevation step (m)",
                 "Set the starting step for height and clearance. Type a precise value in Noodle’s settings panel.");
+            Add(nameof(settings.AutoCreateRoads), "Automatically create roads with Road Builder",
+                RoadBuilderBridge.Loaded ? "Create missing roads in Connect and Merge after picking A and B. Keep Road Builder enabled when loading cities that use them." :
+                "Install Road Builder from Paradox Mods and enable it in your playset.");
             Add(nameof(settings.AutoAngle), "Automatic ramp angle",
                 $"In Connect, let shared lanes fork at {DesignValue.DefaultAngle}° or more. With Anarchy on, a dedicated lane can continue straight into the ramp.");
             Add(nameof(settings.RampAngle), "Manual ramp angle (°)",

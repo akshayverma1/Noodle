@@ -24,6 +24,10 @@ namespace Noodle.Mod
         internal DrawPlan Drawing;
         // Only an individual, between-node pick can insert or remove a node.
         internal MoveEdit[] Moves;
+        internal System.Collections.Generic.List<ConnectRecord.Section> Restore, Remove;
+        internal bool Deletes(Entity id) => Remove != null && id != Entity.Null &&
+            Remove.Exists(part => part.Id == id || (part.Start == id || part.End == id) &&
+                !Restore.Exists(kept => kept.Start == id || kept.End == id));
         internal MoveEdit Move => Moves?[0];
         internal HighwaySection Replaced;
         internal Entity ParentPreview, OtherParentPreview;
@@ -52,7 +56,7 @@ namespace Noodle.Mod
         {
             if (Replaced != null && index < Design.SecondPart) return Replaced.Id;
             if (Move != null && index >= Move.Cut && index < Move.Cut + Move.Added)
-                return Move.Run.Sections[Move.Cut].Id;
+                return Move.ReplacementSource;
             return Entity.Null;
         }
 
@@ -61,24 +65,22 @@ namespace Noodle.Mod
             var mode = Design?.Mode;
             if (mode != WorkMode.Move && mode != WorkMode.Slope && mode != WorkMode.Smooth &&
                 mode != WorkMode.Parallel) return true;
+            // Removing a node intentionally replaces two potentially
+            // different structures with a single continuous section.
+            if (Move?.Removed == 2 && index == Move.Cut) return true;
             var source = CopySources?[index] ?? OriginalAt(index);
             if (source == Entity.Null) source = SplitSource(index);
-            if (!em.HasComponent<PrefabRef>(source) ||
-                em.GetComponentData<PrefabRef>(source).m_Prefab != TypeAt(index) ||
-                !ElevationProfile.SameStructure(em, source, preview, CopyFlipped)) return false;
-            if (!RoadAttachments.KeepsFunctionalUpgrades(em, source, preview, CopyFlipped)) return false;
-            // Undoing an inserted grip rejoins two pieces. An unrelated
-            // upgrade to the second piece must not disappear in the join.
-            if (Move?.Removed != 2 || index != Move.Cut) return true;
-            var other = Move.Run.Sections[index + 1].Id;
-            return ElevationProfile.SameStructure(em, other, preview) &&
-                RoadAttachments.UpgradeWarning(em, source, preview, false) == null &&
-                RoadAttachments.UpgradeWarning(em, other, preview, false) == null;
+            return em.HasComponent<PrefabRef>(source) &&
+                em.GetComponentData<PrefabRef>(source).m_Prefab == TypeAt(index) &&
+                ElevationProfile.SameStructure(em, source, preview, CopyFlipped);
         }
 
         internal void Submit(EntityManager em, EntityCommandBuffer output)
         {
             Move?.Submit(output);
+            if (Remove != null)
+                foreach (var part in Remove)
+                    Define(output, part.Course, Entity.Null, part.Id, CreationFlags.Delete);
             Start?.SubmitTrim(em, output);
             End?.SubmitTrim(em, output);
             // An interior lane drop replaces one straight edge atomically.
@@ -90,14 +92,8 @@ namespace Noodle.Mod
             {
                 Entity original = OriginalAt(i);
                 var course = Courses[i];
-                if (Start != null || Drawing != null || Design != null)
-                {
-                    // Noodle specifies every junction explicitly. An incidental
-                    // overlap must never cut another road or move the chosen join
-                    // to the next subdivision of a shallow ramp.
-                    course.m_StartPosition.m_Flags |= CoursePosFlags.DisableMerge;
-                    course.m_EndPosition.m_Flags |= CoursePosFlags.DisableMerge;
-                }
+                if (Start != null || Drawing != null || Design != null || Restore != null)
+                    PreserveJunctions(ref course);
                 var flags = original == Entity.Null ? 0 : CreationFlags.Relocate;
                 if (original != Entity.Null && Design?.Mode == WorkMode.Split)
                 {
@@ -106,7 +102,8 @@ namespace Noodle.Mod
                         flags |= CreationFlags.Invert;
                 }
                 var definition = Define(output, course, TypeAt(i), original, flags, i);
-                if (CopySources != null)
+                if (Restore != null && original == Entity.Null) Restore[i].Restore(output, definition);
+                else if (CopySources != null)
                     RoadAttachments.Copy(em, output, definition, CopySources[i], TypeAt(i), course, CopyFlipped);
                 else
                 {
@@ -161,41 +158,45 @@ namespace Noodle.Mod
                 if (sourceA == null || sourceB == null || build == null || !s.A.Rail ||
                     s.A.Track != s.B.Track || s.A.Track != build.Track)
                     return "Choose two points and a connector on the same kind of track.";
-                if (s.A.Opposite != build.Back || s.B.Opposite != build.Back ||
-                    s.A.Count != build.Lanes || s.B.Count != build.Lanes)
-                    return "Match one-way tracks with one-way tracks and two-way tracks with two-way tracks.";
             }
             if (build == null || !HighwayCatalog.Available(em, build.Prefab, build.Rail))
                 return s.A.Rail ? "Choose an unlocked track to build." : "Choose an unlocked road to build.";
             // Resolve each actual lane change before reading the fork angles.
             // If a variant is unavailable, that end falls back to Keep.
-            if (s.AutomaticBalance)
+            if (s.AutomaticBalance || s.BalanceCount > 0)
             {
-                bool CanChange(HighwayLanes source, int lanes)
+                bool CanChange(HighwayLanes source, int lanes, int choice)
                 {
-                    if (!source.Along || source.Transition != null || lanes < 1)
+                    if (!source.CanChangeLanes || lanes < 1)
                         return false;
-                    var prefab = em.GetComponentData<PrefabRef>(source.Edge).m_Prefab;
-                    var variant = highways.Variant(prefab, lanes, source.Opposite);
+                    var prefab = source.Departure?.Type ?? em.GetComponentData<PrefabRef>(source.Edge).m_Prefab;
+                    var variant = highways.Variant(prefab, lanes, source.Opposite, choice);
                     return variant != null && HighwayCatalog.Available(em, variant.Prefab);
                 }
-                s.SuggestBalance(build.Road && build.Back == 0 ? build.Lanes : 0,
-                    CanChange(s.A, s.A.Count - build.Lanes), CanChange(s.B, s.B.Count + build.Lanes));
+                int lanes = build.Road && (build.Back == 0 || !s.AutomaticBalance) ? build.Lanes : 0;
+                s.SuggestBalance(lanes,
+                    CanChange(s.A, s.A.Count - lanes, s.ChangeA == -lanes ? s.AfterA : 0),
+                    CanChange(s.B, s.B.Count + lanes, s.ChangeB == lanes ? s.AfterB : 0));
             }
             var error = JoinPoint.Read(em, s, true, build, out from);
             if (error != null) return error;
             error = JoinPoint.Read(em, s, false, build, out to);
             if (error != null) return error;
-            if (build.Back > 0 && (!from.Interior && s.A.Opposite == 0 || !to.Interior && s.B.Opposite == 0))
+            if (!build.Road && build.Back > 0 && (!from.Interior && s.A.Opposite == 0 || !to.Interior && s.B.Opposite == 0))
                 return "One end only carries traffic one way. Choose a one-way connector.";
+            // On two-way tracks the branch bearing determines which arm
+            // changes. Road bearings instead depend on the aligned contacts.
+            void Aim(JoinPoint a, JoinPoint b)
+            {
+                var approach = a.Pose;
+                a.AimBranch(s, b.Pose);
+                b.AimBranch(s, approach);
+            }
+            if (build.Rail) Aim(from, to);
             error = from.AlignLanes(em, highways, s.ChangeA, s.AfterA, build, s.AlignA) ??
                 to.AlignLanes(em, highways, s.ChangeB, s.AfterB, build, s.AlignB);
             if (error != null) return error;
-            // Both branches choose their direction from the original host
-            // tangents, before either heading has turned into the connector.
-            var approach = from.Pose;
-            from.AimBranch(s, to.Pose);
-            to.AimBranch(s, approach);
+            if (!build.Rail) Aim(from, to);
             var start = from.Pose;
             var end = to.Pose;
             if (s.Loop)

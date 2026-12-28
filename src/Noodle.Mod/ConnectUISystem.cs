@@ -17,6 +17,7 @@ namespace Noodle.Mod
         private int editor, requestedKey, sentKey;
         private int EscapeTarget => editor != 0 ? editor : tool.AboutToken;
         private string[] lastNames;
+        private string lastFavourites;
         private const int Intervals = 64;
         private ConnectPath sampledPath;
         private double[] curvature, elevation, grades, distances, corners;
@@ -32,7 +33,7 @@ namespace Noodle.Mod
             public int ramp;
             public string[] names;
             public int[] counts, back, groups, trackKinds, trackCounts;
-            public bool[] custom;
+            public bool[] custom, favourites;
             public float[] widths;
             // Static limits travel with the catalog, outside the live preview.
             public int maxLanes, minTransition, maxTransition, minSpiral, maxSpiral;
@@ -45,18 +46,24 @@ namespace Noodle.Mod
             public bool active, toolbarOnly, straight, loop, right, comb, canBuild, canReset, snap, snapAxis, intersections;
             public bool slide, holdingPicks, centreMoved, eased, advanced, autoAngle;
             public double angle, angleA, angleB, reach, bearing, smoothing;
+            public bool mixedWidths;
+            public int alignment;
             public bool flipCopy, spread, evenGrade, whole, corner, canMark, adjusting, canRetune, interiorMove;
             public double stiffness;
-            public int affectedNodes, selectedNodes, slopeMode;
+            public int affectedNodes, selectedNodes, slopeMode, nodeMode;
             public bool canUndo, canRedo, moveBusy;
             public bool junctionA, junctionB;
             public bool canReverseA, canReverseB, reversedA, reversedB;
-            public int historyReview;
+            public int historyReview, repick;
             public bool gradeLimits, limitRoads, limitRail, exceedsGrade;
+            public bool roadBuilderAvailable, autoCreateRoads;
+            public string roadBuilderNote;
             public double maxRoad, maxRail, steepest, gradeStation;
             public string moveNote;
-            public bool underground, freeA, freeB, fromEnd, autoEase, rail, path;
+            public bool underground, fromEnd, autoEase, rail, path;
             public int trackKind;
+            public int splitMainTrack, combineMainTrack;
+            public int splitTrackA, splitTrackB, combineTrackA, combineTrackB;
             public bool slideNodes, limitHeight, limited, tangentRamp, sharedRamp;
             public double gapFloor, tangentGap, rampAngle;
             public double heightLimit, levelStart;
@@ -77,7 +84,8 @@ namespace Noodle.Mod
             public bool over;
             public double clearance, minimumClearance, firstPass, secondPass;
             public double shiftA, shiftB, roomA, roomB, slideSpan, slideTarget;
-            public int a, b, countA, countB, road, mergeLane, connectorLanes;
+            public int a, b, countA, countB, road, mergeLane, connectorLanes, firstLaneA, firstLaneB;
+            public bool pickingSource, oneWayDivide, oneWayMerge;
             public int existingA, existingB, suggestedRoad;
             public bool savedRoadChoices;
             public bool alignA, alignB;
@@ -290,14 +298,17 @@ namespace Noodle.Mod
             var draft = tool.Draft;
             bool drawing = tool.Drawing;
             var types = tool.Highways;
-            if (lastNames != types.Names)
+            var favourites = Mod.Settings?.FavouriteOverrides;
+            if (lastNames != types.Names || lastFavourites != favourites)
             {
                 lastNames = types.Names;
+                lastFavourites = favourites;
                 catalog.Update(UnityEngine.JsonUtility.ToJson(new PanelCatalog
                 {
                     ramp = types.RampRecommendation?.Index ?? 0,
                     names = types.Names, counts = types.Counts, back = types.BackCounts,
                     widths = types.Widths, groups = types.Groups, custom = types.Custom,
+                    favourites = types.Favourites(favourites),
                     trackKinds = types.TrackKinds, trackCounts = types.TrackCounts,
                     maxLanes = DesignValue.MaxLanes, maxAngle = DesignValue.MaxAngle, angleStep = DesignValue.AngleStep,
                     minTransition = DesignValue.MinTransition, maxTransition = DesignValue.MaxTransition,
@@ -309,10 +320,13 @@ namespace Noodle.Mod
             var a = tool.SourceType(s.A);
             var b = tool.SourceType(s.B);
             var connector = types.Connector(s, a, b);
+            var mainTrack = d.Mode == WorkMode.Split && d.Pick?.First.Rail == true && d.Second?.Rail == true ?
+                types.Find(d.Pick.First.Type) : null;
             int choice = s.ConnectorChoice(a, b);
-            int After(HighwayCatalog.Entry type, HighwayLanes road, int change, int choice) =>
-                change == 0 || type == null || road == null ? 0 :
-                types.Variant(type.Prefab, road.Count + change, road.Opposite, choice)?.Index ?? 0;
+            int After(HighwayCatalog.Entry type, HighwayLanes road, int change, int choice, bool atA) =>
+                type == null || road == null || !road.CanChangeLanes || !type.Road ? 0 :
+                types.Variant(road.RoadArm(HighwayLanes.ChangeApproach(atA, change))?.Type ?? type.Prefab,
+                    road.Count + change, road.Opposite, choice)?.Index ?? 0;
             SampleProfile(tool.DisplayPath);
             var slope = d.Mode == WorkMode.Slope && d.Chain != null ? d.Slope : null;
             var points = slope?.Shape == SlopeShape.Crest ? d.Stations : null;
@@ -326,27 +340,38 @@ namespace Noodle.Mod
                 placing = drawing ? !draft.Review : d.Placing || d.AwaitingEnd,
                 flipCopy = d.FlipCopy,
                 spread = d.Spread, reach = d.Reach, smoothing = d.Smoothing, evenGrade = d.EvenGrade, bearing = d.Bearing,
+                mixedWidths = d.Chain?.MixedWidths == true, alignment = (int)d.Alignment,
                 whole = d.Whole, corner = d.Sharp, canMark = d.CanMark, adjusting = d.Adjusting,
                 interiorMove = d.Pick?.Interior == true,
                 canRetune = tool.CanRetune, stiffness = d.Stiffness,
                 selectedNodes = d.Selection.Length,
+                nodeMode = d.Mode == WorkMode.Move ? (int)tool.NodeMode : 0,
                 affectedNodes = d.Chain == null ? d.Mode == WorkMode.Move && d.Placed ? 1 : 0 : d.Chain.Count - 1,
                 underground = tool.Underground,
                 canUndo = tool.CanUndo, canRedo = tool.CanRedo, moveBusy = tool.MoveBusy, moveNote = tool.MoveNote,
-                historyReview = tool.HistoryReview,
+                historyReview = tool.HistoryReview, repick = (int)tool.Replacing,
                 junctionA = s.A?.AtJunction == true, junctionB = s.B?.AtJunction == true,
-                canReverseA = connector?.Back > 0 && s.CanReverseA, canReverseB = connector?.Back > 0 && s.CanReverseB,
+                canReverseA = s.CanFlipCurve(true, connector), canReverseB = s.CanFlipCurve(false, connector),
                 reversedA = s.ReversedA, reversedB = s.ReversedB,
                 gradeLimits = Mod.Settings.UseGradeLimits,
+                roadBuilderAvailable = tool.Builder.Available,
+                autoCreateRoads = tool.Builder.Available && Mod.Settings.AutoCreateRoads,
+                roadBuilderNote = tool.RoadBuilderNote,
                 limitRoads = Mod.Settings.LimitRoads, maxRoad = Mod.Settings.RoadGrade,
                 limitRail = Mod.Settings.LimitRail, maxRail = Mod.Settings.RailGrade,
                 exceedsGrade = tool.ExceedsGrade, steepest = tool.Steepest, gradeStation = tool.GradeStation,
-                freeA = d.StartFree, freeB = d.EndFree, fromEnd = d.FromEnd,
+                fromEnd = d.FromEnd,
                 slopeMode = (int)d.SlopeMode, autoEase = !d.Ease.HasValue,
                 outboundGrade = slope?.OutboundGrade ?? 0, returnGrade = slope?.ReturnGrade ?? 0,
                 rail = drawing ? tool.DrawRoad?.Rail == true : d.Active ? d.Pick?.First.Rail == true : s.A?.Rail == true,
                 path = drawing ? tool.DrawRoad?.Path == true : d.Active ? d.Pick?.First.Path == true : s.A?.Path == true,
                 trackKind = (int)(d.Pick?.First.Track ?? Game.Net.TrackTypes.None),
+                splitMainTrack = mainTrack == null ? 0 : types.TrackLayout(mainTrack, -d.Second.Offsets.Length)?.Index ?? 0,
+                combineMainTrack = mainTrack == null ? 0 : types.TrackLayout(mainTrack, d.Second.Offsets.Length)?.Index ?? 0,
+                splitTrackA = types.TrackChange(s, true, connector, -1)?.Index ?? 0,
+                splitTrackB = types.TrackChange(s, false, connector, -1)?.Index ?? 0,
+                combineTrackA = types.TrackChange(s, true, connector, 1)?.Index ?? 0,
+                combineTrackB = types.TrackChange(s, false, connector, 1)?.Index ?? 0,
                 ease = slope?.Ease ?? 0, easeLimit = slope?.MaxEase ?? 0,
                 slideNodes = d.SlideNodes, limitHeight = d.LimitActive, limited = slope?.Limited == true,
                 heightLimit = d.HeightLimit, levelStart = slope?.LevelStart ?? 0,
@@ -363,19 +388,21 @@ namespace Noodle.Mod
                 commonLanes = d.CommonCount, throughLanes = d.ThroughCount,
                 onRamp = d.Entry, splitLanes = d.SplitLanes, firstRoad = (d.Wider ?? d.First)?.Index ?? 0, secondRoad = d.Second?.Index ?? 0,
                 firstChoice = d.FirstChoice, secondChoice = d.SecondChoice,
-                inbound = d.Mode == WorkMode.Merge ? d.Outlet?.In ?? 0 : d.Pick?.In ?? 0,
-                outbound = d.Mode == WorkMode.Merge ? d.Inlet?.Out ?? 0 : d.Pick?.Out ?? 0,
+                oneWayDivide = d.OneWayDivide, oneWayMerge = d.OneWayMerge,
+                inbound = d.Mode == WorkMode.Merge ? d.MergeBack : d.SecondLanes,
+                outbound = d.Mode == WorkMode.Merge ? d.MergeForward : d.FirstLanes,
                 gapFloor = d.GapFloor, tangentGap = d.TangentGap, tangentRamp = d.TangentRamp, rampAngle = d.RampAngle,
                 run = d.Run, gap = d.Gap, taper = d.Taper, rise = drawing ? draft.Rise : d.Active ? d.Rise : s.Rise,
                 byHeight = drawing ? draft.ByHeight : d.Active ? d.ByHeight : s.ByHeight, autoRadius = s.AutoRadius,
                 along = d.Along, across = d.Across, height = drawing ? draft.Height : d.Height,
                 road = choice, sourceA = a?.Index ?? 0, sourceB = b?.Index ?? 0,
-                alongA = s.A?.Along ?? false, alongB = s.B?.Along ?? false,
+                alongA = s.A?.CanChangeLanes ?? false, alongB = s.B?.CanChangeLanes ?? false,
                 backA = s.A?.Opposite ?? 0, backB = s.B?.Opposite ?? 0,
                 changeA = s.ChangeA, changeB = s.ChangeB, choiceA = s.AfterA, choiceB = s.AfterB,
-                afterA = After(a, s.A, s.ChangeA, s.AfterA), afterB = After(b, s.B, s.ChangeB, s.AfterB),
+                afterA = After(a, s.A, s.ChangeA, s.AfterA, true), afterB = After(b, s.B, s.ChangeB, s.AfterB, false),
                 a = s.LaneA, b = s.LaneB, countA = s.A?.Count ?? 0, countB = s.B?.Count ?? 0,
-                mergeLane = tool.MergeLane,
+                pickingSource = s.PickingSource,
+                mergeLane = tool.MergeLane, firstLaneA = tool.FirstLaneA, firstLaneB = tool.FirstLaneB,
                 existingA = s.A?.ChangedLanes ?? 0, existingB = s.B?.ChangedLanes ?? 0,
                 alignA = s.AlignA, alignB = s.AlignB,
                 correctionA = s.A?.Transition?.Correction(s.LaneA == s.A.Count) ?? 0,

@@ -346,6 +346,7 @@ namespace Noodle.Mod
                             if (dip)
                             {
                                 tool.Command("set-grade:-3");
+                                tool.Command("nodes-slide");
                                 tool.Command("limit-on");
                                 tool.Command("set-limit:3");
                                 tool.Command("set-deck:33.75");

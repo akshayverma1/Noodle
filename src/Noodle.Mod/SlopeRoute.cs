@@ -4,8 +4,8 @@ using Unity.Entities;
 
 namespace Noodle.Mod
 {
-    // Once A is chosen, visit every eligible arm. B determines which branch
-    // to follow. The same route tree is shared by hover and the committed pick.
+    // Survey from the held end. The point under the pointer decides which
+    // branch to follow. Hover and click share the same route tree.
     internal sealed class SlopeRoute
     {
         private readonly Entity start;
@@ -82,7 +82,7 @@ namespace Noodle.Mod
             return left.Distance == right.Distance ? nearest : left.Distance < right.Distance ? b : a;
         }
 
-        internal RoadRun Between(EntityManager em, HighwayPick end)
+        internal RoadRun Between(EntityManager em, HighwayPick end, bool fromB = false)
         {
             Survey(em);
             var at = end.Node;
@@ -102,11 +102,15 @@ namespace Noodle.Mod
                 if (!follow && previous != step.Parent) return null;
                 follow = false;
                 run.Sections.Add(road);
-                run.Reverse.Add(reverse);
+                // Backtracking from A already gives us A-to-B order.
+                run.Reverse.Add(reverse != fromB);
                 at = previous;
             }
-            run.Sections.Reverse();
-            run.Reverse.Reverse();
+            if (!fromB)
+            {
+                run.Sections.Reverse();
+                run.Reverse.Reverse();
+            }
             run.Degrees = new int[run.Count + 1];
             for (int i = 0; i <= run.Count; ++i)
             {

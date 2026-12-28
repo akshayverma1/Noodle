@@ -28,7 +28,14 @@ namespace Noodle.Mod
             return (lo + hi) * .5f;
         }
 
-        internal static bool TryFit(RoadRun chain, double[] x, double from, double to, out Bezier4x3 c)
+        internal static float3 Position(RoadRun chain, double[] x, double at)
+        {
+            int i = Locate(x, at, true);
+            var axis = chain.Axis(i);
+            return MathUtils.Position(axis, Parameter(axis, at - x[i], x[i + 1] - x[i]));
+        }
+
+        internal static bool TryFit(RoadRun chain, double[] x, double from, double to, out Bezier4x3 c, bool bestFit = false)
         {
             int first = Locate(x, from, true), last = Locate(x, to, false);
             var a = chain.Axis(first);
@@ -81,15 +88,27 @@ namespace Noodle.Mod
                 float det = xx * yy - xy * xy;
                 float left = det > 1e-6f ? (ax * yy - ay * xy) / det : chord / 3;
                 float right = det > 1e-6f ? (ay * xx - ax * xy) / det : chord / 3;
-                if (!(left > 0 && right > 0 && left < length && right < length)) return false;
+                if (!(left > 0 && right > 0 && left < length && right < length))
+                {
+                    if (!bestFit) return false;
+                    left = right = chord / 3;
+                }
                 c.b.xz = start.xz + d1 * left;
                 c.c.xz = end.xz - d2 * right;
+                if (bestFit)
+                {
+                    // Carry the grade of the original road into the fitted span.
+                    var t1 = MathUtils.Tangent(a, u);
+                    var t2 = MathUtils.Tangent(b, v);
+                    c.b.y = start.y + left * t1.y / math.max(.0001f, math.length(t1.xz));
+                    c.c.y = end.y - right * t2.y / math.max(.0001f, math.length(t2.xz));
+                }
                 float error = 0;
                 for (int i = 1; i < samples; i++)
                     error = math.max(error, MathUtils.Distance(c.xz, points[i], out ts[i]));
                 if (error < .012f || pass == 3 && error < .12f) return true;
             }
-            return false;
+            return bestFit;
         }
     }
 }

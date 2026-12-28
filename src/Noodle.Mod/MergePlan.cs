@@ -14,8 +14,13 @@ namespace Noodle.Mod
     {
         internal ConnectPath Stem;
         internal HighwayCatalog.Entry Incoming, Returning;
-        internal HighwayPick Inlet => Pick?.Out > 0 ? Pick : EndPick;
-        internal HighwayPick Outlet => Pick?.Out > 0 ? EndPick : Pick;
+        internal bool OneWayMerge => Mode == WorkMode.Merge && Pick != null && EndPick != null &&
+            !Pick.First.Rail && !Pick.First.Path && (Pick.Out > 0) == (EndPick.Out > 0);
+        internal bool ReverseMerge => OneWayMerge && Pick.Out == 0;
+        internal HighwayPick Inlet => OneWayMerge || Pick?.Out > 0 ? Pick : EndPick;
+        internal HighwayPick Outlet => Inlet == Pick ? EndPick : Pick;
+        internal int MergeForward => OneWayMerge ? Pick.Out + Pick.In + EndPick.Out + EndPick.In : Inlet?.Out ?? 0;
+        internal int MergeBack => OneWayMerge ? 0 : Outlet?.In ?? 0;
         internal int StemPart;
         internal double Bearing;
 
@@ -28,22 +33,24 @@ namespace Noodle.Mod
             if (!Pick.First.SameNetwork(EndPick.First)) return Pick.First.NextHint;
             if (Pick.First.Id == EndPick.First.Id) return "Choose open ends on two different sections.";
             bool sharedPaths = path && Pick.Out > 0 && Pick.In > 0 && EndPick.Out > 0 && EndPick.In > 0;
-            if (!sharedPaths && ((Pick.Out > 0) == (EndPick.Out > 0) || Inlet.In != 0 || Outlet.Out != 0))
+            if (!track && !sharedPaths && !OneWayMerge && ((Pick.Out > 0) == (EndPick.Out > 0) || Inlet.In != 0 || Outlet.Out != 0))
                 return "Choose one end that leads into the merge and another that leads away.";
-            int f = Inlet.Out, b = Outlet.In;
-            First = path ? catalog.PathVariant(Inlet.First.Type, FirstChoice, merge: true) :
-                track ? catalog.TrackVariant(Inlet.First.Track, true, FirstChoice) :
-                catalog.Variant(Inlet.First.Type, f, b, FirstChoice);
+            int f = MergeForward, b = MergeBack;
             Incoming = catalog.Find(Inlet.First.Type);
             Returning = catalog.Find(Outlet.First.Type);
+            First = path ? catalog.PathVariant(Inlet.First.Type, FirstChoice, merge: true) :
+                track ? catalog.MergeTrack(Incoming, Returning, FirstChoice) :
+                OneWayMerge && FirstChoice != 0 ? catalog.At(FirstChoice) :
+                catalog.Variant(Inlet.First.Type, f, b, FirstChoice);
             if (path && (First == null || Incoming == null || Returning == null || !HighwayCatalog.Available(em, First.Prefab)))
                 return "Choose unlocked paths for both sides and a two-way path for the merge.";
             if (First == null || !HighwayCatalog.Available(em, First.Prefab, track))
                 return track ? "Choose an unlocked two-way track of the same kind." :
+                    OneWayMerge ? $"Choose an unlocked one-way road with {f} lanes." :
                     $"Choose an unlocked two-way road with {f} lanes one way and {b} the other.";
-            if (Incoming == null || Returning == null || Incoming.Lanes != f || Returning.Lanes != b)
-                return track ? "Choose two available one-way tracks." : "Choose two available one-way roads.";
-            if (Run <= 0) return "Increase the length of the new two-way section.";
+            if (Incoming == null || Returning == null || !track && !OneWayMerge && (Incoming.Lanes != f || Returning.Lanes != b))
+                return track ? "Choose two available tracks." : "Choose two available one-way roads.";
+            if (Run <= 0) return "Increase the length of the merged section.";
             LanePose End(HighwayPick p) => new LanePose(p.Position.x, -p.Position.z, p.Position.y,
                 p.Direction.x, -p.Direction.y, HighwayLanes.Straight(p.First.Axis) ? 0 :
                     (p.FromEnd ? -1 : 1) * MathUtils.Curvature(p.First.Axis.xz, p.T));
@@ -55,12 +62,37 @@ namespace Noodle.Mod
             }
             // Match actual lane centres, including reverse-built roads and
             // shoulders or medians that are not symmetric in a custom asset.
-            FirstOffset = Mean(First.DrivingOffsets) - Mean(Incoming.DrivingOffsets);
-            SecondOffset = Mean(Returning.DrivingOffsets) -
-                Mean(First.Reverse ? First.ForwardOffsets : First.BackwardOffsets);
+            bool pairedTracks = track && (Incoming.Back > 0 || Returning.Back > 0);
+            bool sharedBed = pairedTracks && First.Offsets.Length < Incoming.Offsets.Length + Returning.Offsets.Length;
+            if (sharedBed)
+            {
+                // Fewer lines than the two arms together. Let the game
+                // form switches where the two centrelines meet.
+                FirstOffset = SecondOffset = 0;
+            }
+            else if (OneWayMerge || pairedTracks)
+            {
+                // Assign the approaches to the two outside lane groups by
+                // their physical order, independent of the click order.
+                var right = MathUtils.Right(Inlet.Direction + Outlet.Direction);
+                bool firstRight = math.dot(Inlet.Position.xz - Outlet.Position.xz, right) > 0;
+                double Shift(HighwayCatalog.Entry arm, bool side, bool returning) => track ?
+                    First.OuterTrack(side, First.Reverse) - arm.OuterTrack(side, arm.Reverse != returning) :
+                    (ReverseMerge ? -1 : 1) *
+                    (ParallelFork.OutsideLane(First.DrivingOffsets, side != ReverseMerge) -
+                     ParallelFork.OutsideLane(arm.DrivingOffsets, side != ReverseMerge));
+                FirstOffset = Shift(Incoming, firstRight, false);
+                SecondOffset = Shift(Returning, !firstRight, true);
+            }
+            else
+            {
+                FirstOffset = Mean(First.DrivingOffsets) - Mean(Incoming.DrivingOffsets);
+                SecondOffset = Mean(Returning.DrivingOffsets) -
+                    Mean(First.Reverse ? First.ForwardOffsets : First.BackwardOffsets);
+            }
             if (!MergeSolver.TryCreate(End(Inlet), End(Outlet), FirstOffset, SecondOffset, Taper, Run, Across,
                 Bearing, Grade, ByHeight ? Rise : (double?)null, out var merge, Eased, clearJunction: !Anarchy || track || path,
-                sharedTrack: path || track && First.Offsets.Length == 1))
+                sharedTrack: path || sharedBed || track && First.Offsets.Length == 1))
                 return "The bend is too tight. Lengthen the merge or change the direction.";
             Path = merge.Approach;
             Other = merge.Return;
@@ -93,18 +125,18 @@ namespace Noodle.Mod
                 return null;
             }
             FirstPart = 0;
-            string problem = Add(Path, Incoming, Inlet, false);
+            string problem = Add(Path, Incoming, Inlet, ReverseMerge);
             if (problem != null) return problem;
             SecondPart = courses.Count;
-            problem = Add(Other, Returning, Outlet, true);
+            problem = Add(Other, Returning, Outlet, !OneWayMerge || ReverseMerge);
             if (problem != null) return problem;
             StemPart = courses.Count;
-            problem = Add(Stem, First, null, false);
+            problem = Add(Stem, First, null, ReverseMerge);
             if (problem != null) return problem;
             if (courses.Count > NativeFit.MaxSegments) return "Choose a shorter merge.";
             plan = new RoadPlan(First.Prefab, courses.ToArray(), types: types.ToArray())
                 { Design = this, BuildType = First };
-            return "Checking both directions…";
+            return OneWayMerge ? "Checking both approaches…" : "Checking both directions…";
         }
     }
 }

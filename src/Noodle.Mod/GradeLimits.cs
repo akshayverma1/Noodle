@@ -56,6 +56,7 @@ namespace Noodle.Mod
             Design.Reach = math.max(0, s.MoveReach);
         }
 
+        private bool autoCreateRoads;
         private void CheckSettings()
         {
             if (saveSettingsAt > 0 && UnityEngine.Time.realtimeSinceStartup >= saveSettingsAt) FlushSettings();
@@ -65,6 +66,11 @@ namespace Noodle.Mod
             var s = Mod.Settings;
             if (s == null) return;
             var now = (s.UseGradeLimits, s.LimitRoads, s.RoadGrade, s.LimitRail, s.RailGrade);
+            if (autoCreateRoads != s.AutoCreateRoads)
+            {
+                autoCreateRoads = s.AutoCreateRoads;
+                roadChanged = true;
+            }
             if (now.Equals(lastLimits) && lastGeometry.Equals(Geometry(s)) && lastDefaultStep == s.DefaultStep) return;
             lastLimits = now;
             if (Design.Mode == WorkMode.Move && Design.Reach != s.MoveReach)
@@ -86,6 +92,10 @@ namespace Noodle.Mod
             var s = Mod.Settings;
             if (s == null) return false;
             if (command == "settingsDefaults") { s.ResetGeometry(); lastDefaultStep = 0; }
+            else if (command.StartsWith("favourite-", StringComparison.Ordinal) &&
+                int.TryParse(command.Substring("favourite-".Length), out int index))
+                s.FavouriteOverrides = Highways.ToggleFavourite(s.FavouriteOverrides, index);
+            else if (command == "autoCreateRoads" && Builder.Available) s.AutoCreateRoads = !s.AutoCreateRoads;
             else if (DesignValue.EditStep(command, "defaultStep", s.DefaultStep, out double step))
                 s.DefaultStep = (float)step;
             else if (command == "g2" || command == "g3") s.Bloss = command == "g3";

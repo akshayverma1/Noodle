@@ -8,6 +8,29 @@ namespace Noodle.Core
     /// Keep storage order, both endpoints and the number of nodes unchanged.</summary>
     public static class SlopeStations
     {
+        // One zoning cell is a preference for automatic placement only.
+        internal const double JunctionReach = 8;
+
+        internal static double AlignLevel(double start, double deck, double length, bool reverse,
+            IReadOnlyList<double> junctions)
+        {
+            double best = start, nearest = JunctionReach;
+            void Consider(double candidate)
+            {
+                double delta = Abs(candidate - start);
+                if (delta > nearest || candidate <= 0 || candidate + deck >= length) return;
+                nearest = delta;
+                best = candidate;
+            }
+            foreach (double station in junctions)
+            {
+                double at = reverse ? length - station : station;
+                Consider(at);
+                if (deck > 0) Consider(at - deck);
+            }
+            return best;
+        }
+
         public static double[] Place(IReadOnlyList<double> source, IEnumerable<double> required,
             IEnumerable<double> suggested = null)
         {
@@ -85,7 +108,12 @@ namespace Noodle.Core
                 double offset = source[first];
                 var local = new double[last - first + 1];
                 for (int j = first; j <= last; ++j) local[j - first] = source[j] - offset;
-                var fitted = Place(local, required.ConvertAll(x => x - offset), optional.ConvertAll(x => x - offset));
+                // Easing samples are suggestions. A fixed junction can
+                // already carry the grade without another node alongside.
+                var suggestions = optional.ConvertAll(x => x - offset);
+                suggestions.RemoveAll(x => first > 0 && x <= JunctionReach ||
+                    last < source.Count - 1 && local[last - first] - x <= JunctionReach);
+                var fitted = Place(local, required.ConvertAll(x => x - offset), suggestions);
                 if (fitted == null) return null;
                 for (int j = first + 1; j < last; ++j) result[j] = offset + fitted[j - first];
                 result[last] = source[last];

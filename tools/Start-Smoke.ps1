@@ -6,8 +6,11 @@ param([switch]$Interactive, [switch]$Interactions, [switch]$Loop, [switch]$Round
     [switch]$Slide, [switch]$LoopUnder, [switch]$ReturnLoop, [switch]$Eased, [switch]$Flat, [switch]$Scan, [switch]$Mirror,
     [switch]$Flyover, [switch]$Underpass, [switch]$Examples, [switch]$Works, [switch]$Tour, [switch]$Pictures, [switch]$Inspect, [switch]$ReviewRoads, [switch]$ReviewGrades,
     [double]$Radius = 0, [ValidateRange(10,125)][int]$Spiral, [ValidateRange(0,89.99)][double]$Angle,
-    [ValidateRange(0,1800)][int]$Seconds = 0, [switch]$Gallery, [switch]$Logo)
+    [ValidateRange(0,1800)][int]$Seconds = 0, [switch]$Gallery, [switch]$Logo, [string]$TrackPack)
 $ErrorActionPreference = 'Stop'
+if ($TrackPack -and (!$Development -or !$Interactions -or [IO.Path]::GetExtension($TrackPack) -ne '.cok')) {
+    throw 'Use a .cok asset pack with -Development -Interactions.'
+}
 if ($Logo -and $PSBoundParameters.Count -ne 1) { throw 'Run Logo alone on a fresh Plains map.' }
 if ($Gallery -and @($PSBoundParameters.Keys | Where-Object { $_ -notin 'Gallery','Development' }).Count) {
     throw 'Use Gallery on a fresh Plains map, optionally with Development for zero-gap ramps.'
@@ -126,6 +129,10 @@ try {
         $null = New-Item -ItemType Directory -Path $devRoot
         foreach ($item in $loadout) {
             Copy-NoodleDevelopmentFolder $item.Path (Join-Path $devRoot $item.Folder)
+        }
+        if ($TrackPack) {
+            # Exercise multi-track junctions without editing the active playset.
+            Copy-Item -LiteralPath $TrackPack -Destination $devRoot
         }
     }
     Write-Output "Staged $id"

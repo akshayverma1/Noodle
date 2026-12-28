@@ -357,9 +357,9 @@ namespace Noodle.Mod
             else drawAim = null;
             deps = HoverPreview(deps, drawAim?.Path != null);
             var visible = drawAim ?? Draft;
-            if (visible.Count == 0 && !cursor.HasValue) return deps;
             var buffer = overlay.GetBuffer(out var writers);
             writers.Complete();
+            if (visible.Count == 0 && !cursor.HasValue) return ShowSlopeNodes(buffer, deps, null);
             DrawWarnings(buffer);
             PreviewOverlay.DrawSketch(buffer, visible, DrawType(visible), CombHeight(visible.Path), CursorFraction,
                 drawAim == null ? plan != null && frames >= 2 : hoverSubmitted && stillFrames >= 4);
@@ -376,7 +376,7 @@ namespace Noodle.Mod
             }
             if (cursor.HasValue && drawAim == null)
                 DrawGrip(buffer, cursor.Value.At, GripSize(cursor.Value.At), true, cursor.Value.Attached, false, true);
-            return deps;
+            return ShowSlopeNodes(buffer, deps, null);
         }
 
         private static void DrawGrip(Buffer buffer, float3 p, float size, bool first, bool snapped, bool hot, bool ghost)

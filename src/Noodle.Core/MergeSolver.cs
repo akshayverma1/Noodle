@@ -3,11 +3,11 @@ using static System.Math;
 
 namespace Noodle.Core
 {
-    /// <summary>Two open carriageways feeding a single two-way road.</summary>
+    /// <summary>Two open carriageways meeting a shared stem.</summary>
     public sealed class MergeSolver
     {
-        // Both arms are measured towards the shared junction. Traffic on
-        // Return runs in the opposite direction to its construction axis.
+        // Both arms are measured towards the shared junction. The caller
+        // chooses the direction of traffic on each arm and the stem.
         public ConnectPath Approach { get; private set; }
         public ConnectPath Return { get; private set; }
         public ConnectPath Stem { get; private set; }
@@ -51,9 +51,11 @@ namespace Noodle.Core
                 // centreline. Bring them together later than a pair of
                 // offset lanes so the switch has room to clear both arms.
                 double angle = sharedTrack ? Sign(aim) * Min(10 * PI / 180, 1.4 * Abs(aim)) :
-                    clearJunction ? Sign(aim) * Min(5 * PI / 180, .65 * Abs(aim)) : .18 * aim;
+                    clearJunction ? Sign(aim) * Min(7 * PI / 180, Abs(aim)) : .18 * aim;
                 var end = At(reach, offset, angle);
-                if (!ConnectSolver.TryBlend(start, end, out arm, eased)) return false;
+                // The last spiral ends at the junction. A longer spiral keeps
+                // its other node clear of the opposite arm's sidewalk.
+                if (!ConnectSolver.TryBlend(start, end, out arm, eased, clearJunction && !sharedTrack ? .4 : .26)) return false;
                 arm = arm.WithVertical(VerticalCurve.Between(start.Z, end.Z, arm.Length));
                 return true;
             }

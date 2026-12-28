@@ -128,6 +128,16 @@ namespace Noodle.Tests
                     "Merge did not fit cubic arms");
                 merges++;
             }
+            {
+                var a = new LanePose(0, -17, 0, 1, 0);
+                var b = new LanePose(0, 17, 0, 1, 0);
+                Require(MergeSolver.TryCreate(a, b, -1.5, 3, 128, 62, 0, 0, 0, null, out var p,
+                    clearJunction: true), "Asymmetric street merge failed");
+                Require(NativeFit.TryFit(p.Approach, out var first, 3) && NativeFit.TryFit(p.Return, out var second, 3) &&
+                    p.Approach.At(first.Segments[first.Segments.Count - 1].Start).DistanceTo(
+                        p.Return.At(second.Segments[second.Segments.Count - 1].Start)) > 16,
+                    "Street approach nodes should clear both sidewalks");
+            }
             foreach (double side in new[] { 1d, -1d })
             foreach (bool eased in new[] { true, false })
             {

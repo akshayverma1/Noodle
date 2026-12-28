@@ -15,6 +15,8 @@ namespace Noodle.Mod
     public sealed partial class ConnectTool
     {
         internal void TestAim(HighwayLanes hover) => Aim(hover);
+        // The disposable test map ignores saved preferences.
+        internal bool TestCreateRoads { set => autoCreateRoads = value; }
     }
 
     public sealed partial class MapSmokeTest
@@ -132,7 +134,7 @@ namespace Noodle.Mod
             foreach (var mode in new[] { "slope", "parallel", "smooth" })
             {
                 HighwayPick first = null, initial = null, further = null, elsewhere = null;
-                editorChecks.Enqueue((mode + " hides disconnected ends, extends B and shortens without losing settings", 33, step =>
+                editorChecks.Enqueue((mode + " replaces either endpoint without losing settings", 48, step =>
                 {
                     if (step == 0)
                     {
@@ -169,7 +171,7 @@ namespace Noodle.Mod
                         Need(d.EndPick == initial, "Bad click cleared B");
                         tool.PickNetwork(further);
                     }
-                    if (step == 20 || step == 33)
+                    if (step == 20 || step == 33 || step == 48)
                     {
                         Need(d.Pick == first && d.EndPick == (step == 20 ? further : initial) &&
                             d.Chain?.Count == (step == 20 ? 4 : 2) && d.Path != null, "Wrong range after moving B");
@@ -181,6 +183,28 @@ namespace Noodle.Mod
                             tool.PickNetwork(initial);
                         }
                         else if (mode == "slope") Need(d.PeakMetres <= d.MaxPeak, "Peak outside the shorter route");
+                    }
+                    if (step == 33)
+                    {
+                        tool.Command("repickA");
+                        Need(tool.Replacing == Repick.A && !tool.CanBuild && !tool.CanEndRun(initial) &&
+                            tool.CanEndRun(further) && !tool.CanEndRun(elsewhere), "A did not target nodes from B");
+                        tool.PickNetwork(further);
+                    }
+                    if (step == 40)
+                    {
+                        Need(tool.Replacing == Repick.None && d.Pick == further && d.EndPick == initial &&
+                            d.Chain?.Start == further.Node && d.Chain.End == initial.Node, "Repicking A reversed the run");
+                        tool.Command("repickB");
+                        tool.Command("back");
+                        Need(tool.Replacing == Repick.None && d.EndPick == initial, "Cancelling lost the held pair");
+                        tool.Command("repickA");
+                        tool.PickNetwork(first);
+                        tool.Command("repickB");
+                        tool.PickNetwork(further);
+                        Need(d.Pick == first && d.EndPick == further, "Repicking B changed A");
+                        tool.Command("repickB");
+                        tool.PickNetwork(initial);
                     }
                 }));
             }
@@ -253,6 +277,167 @@ namespace Noodle.Mod
                     }
                 }));
             }
+
+            // Face both selected carriageways east. Each first section has
+            // room to pick its midpoint or snap to the existing through node.
+            int zA = left ? -306 : -462, zB = left ? -462 : -306;
+            editorChecks.Enqueue(("Seed parallel four-lane highways for Connect", 30, step =>
+            {
+                if (step == 0)
+                {
+                    connect();
+                    anarchy(true);
+                    var a = tool.Highways.Stock(4).Prefab;
+                    var b = GalleryFourLaneHighway().Prefab;
+                    NetCourse Line(int x, int to, int z) => RoadPlan.Course(NetUtils.StraightCurve(P(x,z), P(to,z)),
+                        Entity.Null, Entity.Null, 0, 1);
+                    tool.TestPlan = new RoadPlan(a, new[] { Line(425,565,zA), Line(565,615,zA),
+                        Line(425,565,zB), Line(565,615,zB) }, types: new[] { a, a, b, b });
+                }
+                if (step == 16) Apply("Seed Connect highways");
+            }));
+            void BalancedPair(bool nodes, bool automatic = false)
+            {
+                connect();
+                tool.Command("curve");
+                if (automatic) tool.Command("road-0");
+                foreach (int z in new[] { zA, zB })
+                {
+                    var edge = GradeEdge(P(425, z), true);
+                    var hit = P(nodes ? 565 : 495, z + (z == -462 ? 6 : -6));
+                    Need(HighwayLanes.TryPick(EntityManager, edge, hit, out var pick, out var why, z == zA, left) &&
+                        (nodes ? pick.Transition?.Continuous == true : pick.Along), "Connect pick " + why);
+                    tool.Session.Pick(pick);
+                }
+                tool.Command("balance");
+            }
+            if (RoadBuilderBridge.Loaded)
+            {
+                float deadline = 0;
+                editorChecks.Enqueue(("Connect Auto and Balance supply a 4+2 highway with Road Builder", 16, step =>
+                {
+                    if (step == 0)
+                    {
+                        Need(tool.Builder.Available, "Road Builder bridge unavailable");
+                        BalancedPair(false, true);
+                        Need(tool.Connector == tool.Highways.Stock(2), "Wrong Auto connector");
+                        deadline = UnityEngine.Time.realtimeSinceStartup + 8;
+                        tool.TestCreateRoads = true;
+                    }
+                    if (step != 16) return;
+                    if (!tool.CanBuild && UnityEngine.Time.realtimeSinceStartup < deadline) { --editorTick; return; }
+                    tool.TestCreateRoads = false;
+                    var plan = tool.Pending;
+                    Need(tool.CanBuild && plan?.Start.After?.Lanes == 2 && plan.End.After?.Lanes == 4 &&
+                        plan.End.After.Back == 2, "Missing 4+2 preview. " + tool.RoadBuilderNote);
+                    tool.Command("reset");
+                }));
+                // Keep these three open ends separate from the parallel and
+                // intersection fixtures and from the two Connect main roads.
+                int sameWay = left ? -120 : -208, otherWay = left ? -208 : -120;
+                editorChecks.Enqueue(("Seed two pairs of four-lane approaches for Merge", 30, step =>
+                {
+                    if (step == 0)
+                    {
+                        connect();
+                        NetCourse Arm(int from, int to, int z) => RoadPlan.Course(NetUtils.StraightCurve(P(from,z), P(to,z)),
+                            Entity.Null, Entity.Null, 0, 1);
+                        tool.TestPlan = new RoadPlan(tool.Highways.Stock(4).Prefab,
+                            new[] { Arm(420,515,sameWay), Arm(420,515,-164), Arm(515,420,otherWay) });
+                    }
+                    if (step == 16) Apply("Seed Merge approaches");
+                }));
+                foreach (bool opposing in new[] { false, true })
+                {
+                    int forward = opposing ? 4 : 8, back = opposing ? 4 : 0;
+                    editorChecks.Enqueue(($"Merge Auto supplies {forward}+{back} highway lanes with Road Builder", 18, step =>
+                    {
+                        if (step == 0)
+                        {
+                            tool.Command("merge");
+                            tool.Command("reset");
+                            tool.Command("defaults");
+                            tool.TestCreateRoads = true;
+                            var a = At(P(515, -164));
+                            var b = At(P(515, opposing ? otherWay : sameWay), opposing);
+                            tool.PickNetwork(a);
+                            tool.PickNetwork(At(P(515, opposing ? sameWay : otherWay), !opposing));
+                            tool.Command("repickB");
+                            tool.PickNetwork(b);
+                            Need(d.Pick == a && d.EndPick == b && tool.Replacing == Repick.None, "Merge lost A");
+                            tool.Command("repickA");
+                            tool.Command("repickA");
+                            Need(d.Pick == a && d.EndPick == b && tool.Replacing == Repick.None, "Merge lost the pair on cancel");
+                            tool.Command("set-taper:180");
+                            deadline = UnityEngine.Time.realtimeSinceStartup + 8;
+                        }
+                        if (step != 18) return;
+                        if (!tool.CanBuild && UnityEngine.Time.realtimeSinceStartup < deadline) { --editorTick; return; }
+                        tool.TestCreateRoads = false;
+                        Need(tool.CanBuild && tool.Pending?.BuildType?.Fits(forward, back) == true,
+                            "Missing merged highway. " + tool.RoadBuilderNote);
+                        tool.Command("reset");
+                    }));
+                }
+            }
+            foreach (bool nodes in new[] { true, false })
+                editorChecks.Enqueue(("Connect Add before A and Remove before B " + (nodes ? "at nodes" : "between nodes"), 16, step =>
+                {
+                    if (step == 0)
+                    {
+                        BalancedPair(nodes);
+                        tool.Command("repickA");
+                        tool.Command("repickB");
+                        Need(tool.Replacing == Repick.B && !tool.CanBuild, "Connect did not switch to replacing B");
+                        tool.Command("back");
+                        Need(tool.Replacing == Repick.None && tool.Session.B != null, "Connect lost B on cancel");
+                        tool.Command("set-changeA:1");
+                        tool.Command("set-changeB:-1");
+                    }
+                    if (step != 16) return;
+                    var plan = tool.Pending;
+                    Need(tool.CanBuild && plan?.Start.EntryCount == 5 && plan.Start.ExitCount == 4 &&
+                        plan.End.EntryCount == 1 && plan.End.ExitCount == 2, "Incorrect upstream counts");
+                    foreach (var join in new[] { plan.Start, plan.End })
+                    {
+                        var incoming = EntityManager.GetComponentData<Curve>(join.ApproachRoad).m_Bezier;
+                        Need((incoming.a.x + incoming.d.x) * .5f < join.Position.x &&
+                            EntityManager.GetComponentData<PrefabRef>(join.ApproachRoad).m_Prefab == join.After.Prefab,
+                            "Wrong side at " + (join.Outgoing ? "A" : "B"));
+                    }
+                }));
+            foreach (bool nodes in new[] { true, false })
+            foreach (bool first in new[] { true, false })
+                editorChecks.Enqueue(("Connect Flip " + (first ? "A" : "B") + (nodes ? " at nodes" : " between nodes"), 16, step =>
+                {
+                    if (step == 0)
+                    {
+                        BalancedPair(nodes);
+                        tool.Command(first ? "reverseA" : "reverseB");
+                    }
+                    if (step != 16) return;
+                    var plan = tool.Pending;
+                    Need(tool.CanBuild && plan?.Start.After?.Lanes == 3 && plan.End.After?.Lanes == 3 &&
+                        (plan.Start.Pose.Tx < 0) == first && (plan.End.Pose.Tx < 0) != first,
+                        "Flip should change only the selected curve heading and still allow Build");
+                    Need(!tool.RoutingNote.Contains("unsafe"), "Flip flagged an unrelated turn");
+                }));
+            editorChecks.Enqueue(("Connect balanced S-curve between nodes, undo and redo", 76, step =>
+            {
+                if (step == 0) BalancedPair(false);
+                if (step == 16) Apply("Balanced 4 to 3 and 2 to 3");
+                if (step != 36 && step != 56 && step != 76) return;
+                bool undone = step == 56;
+                Need(!tool.MoveBusy && tool.CanRedo == undone, "Wrong Connect history position");
+                foreach (int z in new[] { zA, zB })
+                {
+                    var edge = GradeEdge(P(425, z), true);
+                    var node = EntityManager.GetComponentData<Edge>(edge).m_End;
+                    Need(undone ? edge == GradeEdge(P(565, z), false) : HighwaySection.Degree(EntityManager, node) == 3,
+                        "Wrong through road after Connect at " + z);
+                }
+                if (step != 76) tool.Command(undone ? "redoMove" : "undoMove");
+            }));
 
             double exitAngle = 0, entryAngle = 0;
             foreach (bool unrestricted in new[] { true, false })
@@ -374,7 +559,7 @@ namespace Noodle.Mod
             // Preview only. The Slope checks below use these same streets.
             foreach (bool crossing in new[] { false, true })
             {
-                editorChecks.Enqueue((crossing ? "Smooth through a four-way" : "Smooth a lane gain in reverse", 20, step =>
+                editorChecks.Enqueue((crossing ? "Smooth through a four-way" : "Smooth a lane gain in reverse with all alignments", crossing ? 20 : 65, step =>
                 {
                     void Need(bool ok, string why)
                     {
@@ -394,14 +579,32 @@ namespace Noodle.Mod
                         tool.PickNetwork(target);
                         tool.Command("set-bend:2");
                     }
-                    if (step != 20) return;
+                    if (step < 20 || (step - 20) % 15 != 0) return;
                     var chain = tool.Design.Chain;
                     var plan = tool.Pending;
                     int count = crossing ? 2 : 6;
                     int branches = crossing ? 2 : 0;
                     Need(tool.CanBuild && chain?.Count == count && plan?.Courses.Length == count + branches &&
                         (chain.Branches?.Count ?? 0) == branches, "Wrong Smooth preview or missing side arms");
-                    if (!crossing) Need(plan.TypeAt(0) != plan.TypeAt(count - 1), "Smooth replaced a lane layout");
+                    if (!crossing)
+                    {
+                        int index = (step - 20) / 15;
+                        Need(chain.MixedWidths && (int)tool.Design.Alignment == index &&
+                            plan.TypeAt(0) != plan.TypeAt(count - 1), "Wrong Smooth alignment");
+                        var alignment = tool.Design.Alignment;
+                        for (int j = 1; j < count; ++j)
+                        {
+                            var before = plan.Courses[j-1].m_Curve;
+                            var after = plan.Courses[j].m_Curve;
+                            if (chain.Reverse[j-1]) before = MathUtils.Invert(before);
+                            if (chain.Reverse[j]) after = MathUtils.Invert(after);
+                            float Guide(int i) => RoadRun.GuideOffset(RoadRun.LaneOffsets(EntityManager, chain.Sections[i],
+                                chain.Reverse[i], tool.Highways), alignment);
+                            float expected = index == 0 ? RoadRun.Stagger(chain.Axis(j-1), chain.Axis(j)) : Guide(j) - Guide(j-1);
+                            Need(math.abs(RoadRun.Stagger(before, after) - expected) < .02f, "Lost " + alignment + " alignment");
+                        }
+                        if (index < 3) { tool.Command("set-alignment:" + (index + 1)); return; }
+                    }
                     for (int i = 0; i < plan.Courses.Length; ++i)
                     {
                         var old = i < count ? chain.Sections[i] : chain.Branches[i - count];

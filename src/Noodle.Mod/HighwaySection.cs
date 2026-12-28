@@ -417,9 +417,9 @@ namespace Noodle.Mod
             bool stretch = mode == WorkMode.Smooth || mode == WorkMode.Slope || mode == WorkMode.Parallel;
             message = mode == WorkMode.Slope ? "Choose two connected nodes." :
                 stretch ? "Choose two nodes on one road, track or path." :
-                mode == WorkMode.Merge ? "Choose an open path end or a one-way road or track end." :
+                mode == WorkMode.Merge ? "Choose an open end on a track, path or one-way road." :
                 mode == WorkMode.Move ? "Drag a node, an open end or a point between nodes." :
-                mode == WorkMode.Divide ? "Choose an open path end or a two-way road or track end." :
+                mode == WorkMode.Divide ? "Choose an open road, two-way track or path end." :
                 "Pick a point along a road, track or path, or an open end.";
             Entity node = Entity.Null;
             Entity edge = hitObject;
@@ -492,8 +492,9 @@ namespace Noodle.Mod
                     interior = true;
                 }
             }
-            if (mode == WorkMode.Divide && (road.Forward == 0 || road.Backward == 0)) return false;
-            if (mode == WorkMode.Merge && !road.Path && road.Forward > 0 && road.Backward > 0) return false;
+            bool oneWay = road.Forward == 0 || road.Backward == 0;
+            if (mode == WorkMode.Divide && oneWay && (road.Rail || road.Path)) return false;
+            if (mode == WorkMode.Merge && !road.Path && !road.Rail && !oneWay) return false;
             if (node == Entity.Null)
             {
                 node = fromEnd ? road.Ends.m_End : road.Ends.m_Start;
@@ -534,7 +535,14 @@ namespace Noodle.Mod
             // Use the picked carriageway's outside, not the cursor's sign.
             bool twoWayRamp = mode == WorkMode.Split && road.Forward > 0 && road.Backward > 0;
             bool onRight = twoWayRamp || math.abs(side) < 1 ? !leftHand : (side > 0) != entry;
-            if (mode == WorkMode.Divide)
+            if (mode == WorkMode.Divide && oneWay)
+            {
+                // Look away from the picked end. At the upstream end
+                // both new arms carry traffic back into the original.
+                entry = (fromEnd ? road.Forward : road.Backward) == 0;
+                onRight = false;
+            }
+            else if (mode == WorkMode.Divide)
             {
                 // Use observed carriageway positions, including asymmetric
                 // and reverse-built highways under either traffic convention.
@@ -563,8 +571,10 @@ namespace Noodle.Mod
             }
             message = stretch ? "Select this node" : road.Path && mode != WorkMode.Move ?
                 mode == WorkMode.Split ? "Branch off this path" : "Select this path end" : mode == WorkMode.Merge ?
+                road.Rail && !oneWay ? "Select this track end" :
                 (pick.Out > 0 ? "Traffic enters the merge" : "Traffic leaves the merge") :
-                move ? interior ? "Drag here to adjust the curve." : "Drag to move. Shift-click to add or remove this node." : mode == WorkMode.Divide ?
+                move ? interior ? "Drag to adjust the curve or Ctrl-click to add a node." : "Drag to move. Shift-click to select or Shift-drag to slide." : mode == WorkMode.Divide ?
+                oneWay ? (pick.Out == 1 ? "Shared lane" : $"{pick.Out} one-way lanes") :
                 $"{pick.Out} outbound · {pick.In} inbound" : road.Rail ? entry ? "Join the main track" : "Branch off the main track" :
                 $"{(entry ? "On-ramp" : "Off-ramp")} on the {(onRight ? "right" : "left")}";
             return true;

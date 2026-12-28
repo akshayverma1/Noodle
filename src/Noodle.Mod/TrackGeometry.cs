@@ -33,6 +33,12 @@ namespace Noodle.Mod
             return count;
         }
 
+        // A two-track approach can feed one running line and a branch.
+        // Check both directions independently without requiring a bijection
+        // between the entire approach and each individual arm.
+        internal static bool Reaches(EntityManager em, Entity a, Entity node, Entity b, bool both) =>
+            Routes(em, a, node, b) > 0 && (!both || Routes(em, b, node, a) > 0);
+
         // The game may omit lane links in an overlapping preview. Anarchy
         // permits an unverified route only on a new, physically joined copy.
         // Removing a connection from an existing route remains a blocker.

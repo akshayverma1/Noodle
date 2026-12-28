@@ -18,17 +18,20 @@ namespace Noodle.Mod
         {
             internal Entity Prefab;
             internal int Index, Lanes, Back;
-            internal bool Reverse, Standard, Highway, Custom, RegularStreet;
+            internal bool Reverse, Standard, Highway, Custom, RegularStreet, RoadBuilder;
             internal TrackTypes Track;
             internal bool Rail => Track != TrackTypes.None;
             internal bool Path, CycleOnly;
             internal bool Road => !Path && !Rail;
             internal int Group => Path ? 4 : Rail ? 3 : Highway ? 1 : 2;
             internal bool Matches(HighwaySection section) => section.Track == Track && section.Path == Path;
-            internal string Name;
+            internal string Name, PrefabName;
             internal float Width, Speed;
             internal float[] Offsets, ForwardOffsets, BackwardOffsets;
             internal float[] DrivingOffsets => Reverse ? BackwardOffsets : ForwardOffsets;
+            // Physical running lines, including a shared line just once.
+            internal float OuterTrack(bool right, bool reverse) =>
+                (reverse ? -1 : 1) * Offsets[right != reverse ? Offsets.Length - 1 : 0];
             // Offsets are measured to the driver's right in each direction.
             // The line between opposing lanes can be off the prefab centre
             // on an asymmetric road. Shoulder widths need not match, either.
@@ -78,6 +81,37 @@ namespace Noodle.Mod
         internal int[] Standard { get; private set; } = new int[5];
         internal Entry At(int index) => index > 0 && index <= entries.Count ? entries[index - 1] : null;
         internal Entry RampRecommendation => Stock(1) ?? entries.Find(e => e.Highway && e.Lanes == 1 && e.Back == 0);
+        internal Entry PavementPath { get; private set; }
+
+        // Store only player overrides, keyed by the permanent prefab name.
+        // Catalogue order, translated titles and temporarily missing mods can
+        // all change without losing a star or bringing a removed one back.
+        private static HashSet<string> Overrides(string saved) =>
+            new HashSet<string>((saved ?? "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries));
+
+        internal bool[] Favourites(string saved)
+        {
+            var changes = Overrides(saved);
+            var ramp = RampRecommendation;
+            var result = new bool[entries.Count + 1];
+            foreach (var item in entries)
+            {
+                bool initial = item == ramp || item == PavementPath ||
+                    item.Rail && !item.Custom && item.Back > 0 && item.Offsets.Length == 1;
+                result[item.Index] = initial != changes.Contains(Uri.EscapeDataString(item.PrefabName));
+            }
+            return result;
+        }
+
+        internal string ToggleFavourite(string saved, int index)
+        {
+            var entry = At(index);
+            if (entry == null) return saved;
+            var changes = Overrides(saved);
+            string key = Uri.EscapeDataString(entry.PrefabName);
+            if (!changes.Add(key)) changes.Remove(key);
+            return string.Join("|", changes);
+        }
 
         // Match the actual prefab. A tie keeps A, including custom roads.
         // Count both directions so a two-way street is compared by its
@@ -98,6 +132,14 @@ namespace Noodle.Mod
             var change = a?.ChangedLanes > 0 ? a.Transition : b?.ChangedLanes > 0 ? b.Transition : null;
             if (change != null)
                 return Variant(change.Wide.Type, change.Offsets.Length - change.Through, 0);
+            // A one-way connector uses only the selected direction of the
+            // two-way road. Prefer its narrower count in either pick order.
+            if (source?.Road == true && target?.Road == true && (source.Back == 0) != (target.Back == 0))
+            {
+                var oneWay = source.Back == 0 ? source : target;
+                int lanes = Math.Min(a.Count, b.Count);
+                return lanes == oneWay.Lanes ? oneWay : Variant(oneWay.Prefab, lanes, 0) ?? oneWay;
+            }
             return Match(source, target, a, b);
         }
 
@@ -126,8 +168,68 @@ namespace Noodle.Mod
         }
         internal Entry Stock(int lanes) => lanes >= 1 && lanes <= Standard.Length ? At(Standard[lanes - 1]) : null;
 
-        // A track fork uses a one-way branch. Prefer a double track when
-        // bringing two one-way lines together, so both can run at once.
+        internal Entry TrackChange(ConnectSession session, bool outgoing, Entry branch, int sign)
+        {
+            var point = outgoing ? session.A : session.B;
+            var other = outgoing ? session.B : session.A;
+            bool approach = false;
+            // At an existing change of width, each arm can offer different
+            // choices. Use the same bearing as the preview for the picker.
+            if (point?.TrackApproach != null && point.TrackApproach.Type != point.Departure.Type && other != null)
+            {
+                var host = point.Pose(outgoing ? session.LaneA : session.LaneB);
+                var target = other.Pose(outgoing ? session.LaneB : session.LaneA);
+                var heading = session.BranchHeading(outgoing, host, target, !session.Loop && !session.Straight,
+                    session.CanFlipCurve(outgoing, branch));
+                approach = point.ChangeTrackApproach(host, heading, outgoing, sign);
+            }
+            return TrackChange(point, branch, sign, approach);
+        }
+
+        internal Entry TrackChange(HighwayLanes point, Entry branch, int sign, bool approach = false)
+        {
+            if (point?.Rail != true || !point.CanChangeLanes || branch?.Track != point.Track) return null;
+            var arm = approach ? point.TrackApproach : point.Departure;
+            var host = Find(arm?.Type ?? point.SectionType);
+            return host == null ? null : TrackLayout(host, Math.Sign(sign) * branch.Offsets.Length);
+        }
+
+        // Keep the host's travel directions when a double line narrows
+        // to one shared track. Prefer stock assets for an automatic change.
+        internal Entry TrackLayout(Entry source, int change)
+        {
+            if (change == 0) return source;
+            var count = source.Offsets.Length + change;
+            Entry best = null;
+            foreach (var item in entries)
+            {
+                if (item.Track != source.Track || item.Offsets.Length != count ||
+                    (item.Back > 0) != (source.Back > 0)) continue;
+                if (best == null || best.Custom && !item.Custom) best = item;
+            }
+            return best;
+        }
+
+        // Count physical lines, not directions. Two doubles can merge into
+        // four running lines, or share a double if that is all the city has.
+        internal Entry MergeTrack(Entry first, Entry second, int choice)
+        {
+            if (first?.Rail != true || second?.Track != first.Track) return null;
+            if (choice != 0)
+            {
+                var selected = At(choice);
+                return selected?.Track == first.Track && selected.Back > 0 ? selected : null;
+            }
+            var shared = first.Back > 0 ? first : second.Back > 0 ? second : null;
+            if (shared != null)
+            {
+                var combined = TrackLayout(shared, (shared == first ? second : first).Offsets.Length);
+                if (combined != null) return combined;
+            }
+            return TrackVariant(first.Track, true, 0) ?? shared;
+        }
+
+        // Prefer a double track when bringing two one-way lines together.
         internal Entry TrackVariant(TrackTypes family, bool twoWay, int choice)
         {
             bool Matches(Entry type) => type != null && type.Track == family && type.Lanes == 1 &&
@@ -185,7 +287,7 @@ namespace Noodle.Mod
             {
                 var item = options[i];
                 if (!item.Road || item.Highway != prior.Highway || !item.Fits(lanes, back) ||
-                    !item.Highway && !item.RegularStreet) continue;
+                    !item.Highway && !item.RegularStreet && !item.RoadBuilder) continue;
                 float score = (item.Custom == prior.Custom ? 0 : 4) + Math.Abs(item.Speed - prior.Speed) * 3 +
                     Math.Abs(item.Width - prior.Width - (lanes + back - prior.Lanes - prior.Back) * 4);
                 if (score >= best) continue;
@@ -217,6 +319,7 @@ namespace Noodle.Mod
             ComponentLookup<NetPieceData> pieceData, ComponentLookup<NetVertexMatchData> matches, bool leftHand)
         {
             entries.Clear();
+            PavementPath = null;
             using (var list = roads.ToEntityArray(Allocator.Temp))
             using (var pieces = new NativeList<NetCompositionPiece>(Allocator.Temp))
             {
@@ -224,6 +327,8 @@ namespace Noodle.Mod
                 {
                     if (!Available(em, p, true) || !em.HasBuffer<NetGeometrySection>(p) ||
                         !prefabs.TryGetPrefab<NetGeometryPrefab>(p, out var asset)) continue;
+                    bool roadBuilder = asset.GetType().FullName == "RoadBuilder.Domain.Prefabs.RoadBuilderPrefab";
+                    if (roadBuilder && RoadBuilderLayout.Discarded(asset)) continue;
                     bool path = em.HasComponent<PathwayData>(p);
                     bool rail = !path && !em.HasComponent<RoadData>(p);
                     var road = rail || path ? default : em.GetComponentData<RoadData>(p);
@@ -297,11 +402,13 @@ namespace Noodle.Mod
                         // Target the whole path, retaining the travel direction
                         // on a dedicated one-way cycleway.
                         bool both = forward > 0 && backward > 0 || forward + backward == 0;
-                        entries.Add(new Entry { Prefab = p, Path = true, Lanes = 1, Back = both ? 1 : 0,
+                        var pathEntry = new Entry { Prefab = p, PrefabName = name, Path = true, Lanes = 1, Back = both ? 1 : 0,
                             Reverse = forward == 0 && backward > 0, CycleOnly = !walking && forward + backward > 0,
                             Width = data.m_DefaultWidth, Name = DisplayName(name, false, !asset.isBuiltin, true),
                             Custom = !asset.isBuiltin, Speed = em.GetComponentData<PathwayData>(p).m_SpeedLimit,
-                            ForwardOffsets = new[] { 0f }, BackwardOffsets = new[] { 0f }, Offsets = new[] { 0f } });
+                            ForwardOffsets = new[] { 0f }, BackwardOffsets = new[] { 0f }, Offsets = new[] { 0f } };
+                        entries.Add(pathEntry);
+                        if (name == "PedestrianPathWide01") PavementPath = pathEntry;
                         continue;
                     }
                     if (forward + backward == 0 || Math.Max(forward, backward) > DesignValue.MaxLanes) continue;
@@ -309,13 +416,19 @@ namespace Noodle.Mod
                     int count = Math.Max(forward, backward), back = Math.Min(forward, backward);
                     var stock = back == 0 && name == $"Highway Oneway - {count} lane" + (count == 1 ? "" : "s");
                     bool custom = !asset.isBuiltin && !stock;
+                    // A newly registered Road Builder asset can reach the
+                    // picker before its localised name has been published.
+                    var config = roadBuilder ? asset.GetType().GetProperty("Config")?.GetValue(asset) : null;
+                    var title = config?.GetType().GetProperty("Name")?.GetValue(config) as string;
                     offsets.Sort();
                     forwardOffsets.Sort();
                     backwardOffsets.Sort();
-                    entries.Add(new Entry { Prefab = p, Lanes = count, Back = back, Standard = stock,
-                        Name = DisplayName(name, highway, custom), Width = data.m_DefaultWidth, Reverse = reverse,
+                    entries.Add(new Entry { Prefab = p, PrefabName = name, Lanes = count, Back = back, Standard = stock,
+                        Name = string.IsNullOrWhiteSpace(title) ? DisplayName(name, highway, custom) : title.Trim(),
+                        Width = data.m_DefaultWidth, Reverse = reverse,
                         ForwardOffsets = forwardOffsets.ToArray(), BackwardOffsets = backwardOffsets.ToArray(),
                         Highway = highway, Custom = custom, Track = track.m_TrackType,
+                        RoadBuilder = roadBuilder,
                         RegularStreet = !rail && !highway && !custom && IsRegularStreet(name),
                         Speed = rail ? track.m_SpeedLimit : road.m_SpeedLimit, Offsets = offsets.ToArray() });
                 }

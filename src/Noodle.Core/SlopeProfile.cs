@@ -37,7 +37,8 @@ namespace Noodle.Core
         // an existing node so it survives relocation and save/reload.
         public SlopeProfile(IReadOnlyList<double> distances, double a, double b, double entry, double exit,
             SlopeShape shape = SlopeShape.Between, double? ease = null, bool byHeight = true, double value = 0,
-            bool fromEnd = false, int peak = 0, int plateauEnd = 0, double? limit = null)
+            bool fromEnd = false, int peak = 0, int plateauEnd = 0, double? limit = null,
+            IReadOnlyList<double> junctions = null)
         {
             if (distances == null || distances.Count < 2 || distances[0] != 0) throw new ArgumentException(nameof(distances));
             for (int i = 1; i < distances.Count; ++i)
@@ -92,9 +93,15 @@ namespace Noodle.Core
                     h = change;
                 }
             }
+            if (junctions != null && (crest || Limited))
+            {
+                // Shift both boundaries together so the flat length stays exact.
+                run = SlopeStations.AlignLevel(run, crest ? deck : 0, Length, FromEnd, junctions);
+                if (crest) leave = run + deck;
+            }
             MaxEase = .5 * Shortest(run);
             Ease = Easing(run);
-            Rise = shape == SlopeShape.Between ? b - a : byHeight ? value :
+            Rise = shape == SlopeShape.Between ? b - a : byHeight ? value : Limited ? Sign(value) * limit.Value :
                 VerticalCurve.RiseForGrade(value, run, entry, approachEnd, Ease);
             climb = VerticalCurve.Between(a, a + Rise, run, entry, approachEnd, Ease);
             Grade = shape != SlopeShape.Between && !byHeight ? value : climb.Grade(.5 * run);

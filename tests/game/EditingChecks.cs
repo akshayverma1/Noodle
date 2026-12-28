@@ -23,6 +23,16 @@ namespace Noodle.Mod
                 throw new Exception("Back must release the point, clear double-click timing and stay in Draw");
         }
 
+        internal void CheckCrestHandles()
+        {
+            CollectHandles();
+            int peak = Array.FindIndex(handles, 0, handleCount, h => h.Kind == Grip.Peak);
+            int deck = Array.FindIndex(handles, 0, handleCount, h => h.Kind == Grip.Deck);
+            if (peak < 0 || deck < 0 || HandleIcon(Grip.Deck) != "level" ||
+                handles[peak].Viewport == handles[deck].Viewport)
+                throw new Exception("Crest needs two distinct map handles even at zero level length");
+        }
+
         internal Action<float> TestContactDrag(bool first)
         {
             CollectHandles();
@@ -100,6 +110,127 @@ namespace Noodle.Mod
                     if (step == 11 && (!tool.Active || tool.ToolbarOnly))
                         throw new Exception("Could not reopen the tool");
                 }));
+        }
+
+        private void QueueRoadForks()
+        {
+            var d = tool.Design;
+            void Need(bool condition, string reason)
+            {
+                if (!condition) throw new Exception(reason + ". " + tool.BuildStatus + " " + tool.RoutingNote);
+            }
+            HighwayPick Pick(float3 at, bool start)
+            {
+                var edge = GradeEdge(at, start);
+                Need(HighwayPick.TryPick(EntityManager, edge, at, d.Mode, left, out var pick, out var why), why);
+                tool.PickNetwork(pick);
+                return pick;
+            }
+            foreach (bool oneWay in new[] { true, false })
+            {
+                var at = origin + (oneWay ? new float3(-80, 0, 413) : new float3(-130, 0, -710));
+                var far = at - new float3(80, 0, 0);
+                float3 first = default, second = default, finish = default;
+                bool backwards = false, stemBackwards = false;
+                editorChecks.Enqueue((oneWay ? "Divide 4 into 1 + 3 and merge back to 4" :
+                    "Divide and merge an asymmetric street", 119, step =>
+                {
+                    if (step == 0)
+                    {
+                        SetTestAnarchy(false);
+                        tool.Command("divide");
+                        tool.Command("reset");
+                        tool.Command("defaults");
+                        Pick(oneWay ? far : at, oneWay);
+                    }
+                    if (step == 15 && oneWay)
+                    {
+                        Need(tool.CanBuild && d.Entry && d.First.Lanes == 2 && d.Second.Lanes == 2,
+                            "Upstream division should face the highway");
+                        tool.Command("reset");
+                        Pick(at, false);
+                        tool.Command("set-lanes:1");
+                    }
+                    if (step == 30)
+                    {
+                        Need(d.OneWayDivide == oneWay && d.First != null && d.Second != null &&
+                            (oneWay ? d.First.Lanes == 1 && d.Second.Lanes == 3 :
+                                d.First.Lanes + d.Second.Lanes == 3), "Wrong lane split");
+                        first = tool.Pending.Courses[d.SecondPart - 1].m_Curve.d;
+                        backwards = d.Second.Reverse != d.SecondInward;
+                        second = backwards ? tool.Pending.Courses[d.SecondPart].m_Curve.a :
+                            tool.Pending.Courses[tool.Pending.Courses.Length - 1].m_Curve.d;
+                        Apply("Divide road");
+                    }
+                    if (step == 48)
+                    {
+                        var parent = GradeEdge(far, true);
+                        var arm = GradeEdge(first, false);
+                        var side = GradeEdge(second, backwards);
+                        Need(PathProbe.Check(World, parent, arm, out var info, both: true), info);
+                        Need(PathProbe.Check(World, oneWay ? parent : side, oneWay ? side : parent, out info, both: true), info);
+                        if (!oneWay) return;
+                        tool.Command("smooth");
+                        tool.Command("reset");
+                        Pick(far, true);
+                        Pick(second, backwards);
+                        tool.Command("set-bend:3");
+                    }
+                    if (step == 64)
+                    {
+                        if (oneWay)
+                        {
+                            var run = d.Chain;
+                            Need(tool.CanBuild && run?.Branches?.Count == 1, "Smooth lost the side arm");
+                            var oldSide = run.Branches[0].Axis;
+                            var newSide = tool.Pending.Courses[run.Count].m_Curve;
+                            float2 Local(Colossal.Mathematics.Bezier4x3 road, float2 p)
+                            {
+                                var dir = math.normalize(road.b.xz - road.a.xz);
+                                var v = p - road.a.xz;
+                                return new float2(math.dot(dir, v), math.dot(Colossal.Mathematics.MathUtils.Right(dir), v));
+                            }
+                            var oldMain = run.Axis(1);
+                            var newMain = tool.Pending.Courses[1].m_Curve;
+                            Need(math.distance(Local(oldMain, oldSide.a.xz), Local(newMain, newSide.a.xz)) < .01f &&
+                                math.distance(Local(oldMain, oldSide.b.xz), Local(newMain, newSide.b.xz)) < .01f &&
+                                math.distance(oldSide.d, newSide.d) < .01f, "Smooth changed the overlap or branch angle");
+                            Mod.Log.Info("PASS Smooth preserves ramp overlap and angle at a highway fork");
+                        }
+                        tool.Command("merge");
+                        tool.Command("reset");
+                        tool.Command("defaults");
+                        Pick(second, backwards);
+                        Pick(first, false);
+                        if (oneWay) tool.Command("set-firstRoad:" + PracticeStreet(2, 1).Index);
+                    }
+                    if (step == 80 && oneWay)
+                    {
+                        Need(d.OneWayMerge && tool.Pending?.BuildType == PracticeStreet(2, 1) &&
+                            tool.Pending.Courses.Length > d.StemPart, "Missing asymmetric merge preview");
+                        Mod.Log.Info("Same-direction arms into an asymmetric street: " + tool.BuildStatus);
+                        tool.Command("set-firstRoad:0");
+                    }
+                    if (step == 96)
+                    {
+                        Need(d.OneWayMerge == oneWay && d.First != null && (oneWay ? d.First.Lanes == 4 && d.First.Back == 0 :
+                            d.First.Lanes + d.First.Back == 3 && d.First.Back > 0), "Wrong merged road");
+                        finish = d.First.Reverse ? tool.Pending.Courses[d.StemPart].m_Curve.a :
+                            tool.Pending.Courses[tool.Pending.Courses.Length - 1].m_Curve.d;
+                        stemBackwards = d.First.Reverse;
+                        Apply("Merge road");
+                    }
+                    if (step == 119)
+                    {
+                        var stem = GradeEdge(finish, stemBackwards);
+                        var arm = GradeEdge(first, false);
+                        var side = GradeEdge(second, backwards);
+                        Need(PathProbe.Check(World, arm, stem, out var info, both: true), info);
+                        Need(PathProbe.Check(World, oneWay ? side : stem, oneWay ? stem : side, out info, both: true), info);
+                        SetTestAnarchy(true);
+                    }
+                }));
+            }
         }
 
         private void StartEditorChecks()
@@ -216,6 +347,76 @@ namespace Noodle.Mod
 
             void Anarchy(bool enabled) => SetTestAnarchy(enabled);
 
+            editorChecks.Enqueue(("Connect two open highway lanes to the outer pair of four", 48, step =>
+            {
+                var start = P(-80, -760);
+                var end = P(80, -756);
+                if (step == 0)
+                {
+                    Connect();
+                    Anarchy(false);
+                    tool.Command("road-0");
+                    tool.Command("curve");
+                    Need(HighwayLanes.TryPick(EntityManager, GradeEdge(end, true), end, out b, out _, true), "B");
+                    tool.Session.Pick(b);
+                    Need(tool.Session.PickingSource, "Destination picked first");
+                    Need(HighwayLanes.TryPick(EntityManager, GradeEdge(start, false), start, out a, out _, false), "A");
+                    tool.Session.Pick(a);
+                    Need(tool.Session.A == a && tool.Session.B == b, "Wrong travel direction");
+                    tool.Command("set-a:2");
+                    tool.Command("set-b:1");
+                }
+                if (step == 15 || step == 30)
+                {
+                    var plan = tool.Pending;
+                    bool right = step == 30;
+                    Need(tool.CanBuild && plan?.BuildType == tool.Highways.Stock(2) &&
+                        tool.FirstLaneA == 1 && tool.FirstLaneB == (right ? 3 : 1) &&
+                        plan.Start.Guides.Count >= 2 && plan.End.Guides.Count >= 2 &&
+                        math.distance(plan.Courses[plan.Courses.Length - 1].m_Curve.d,
+                            end + new float3(0, 0, right ? -4 : 4)) < .025f, "Wrong outer lane pair");
+                    if (right) Apply("Build straight into lanes 3 and 4");
+                    else
+                    {
+                        tool.Command("set-a:1");
+                        tool.Command("set-b:4");
+                        tool.Command("straight");
+                    }
+                }
+                if (step == 48)
+                {
+                    Anarchy(true);
+                    foreach (var pair in new[] { "A1->B3", "A2->B4" })
+                        Need(RouteProbe.Check(EntityManager, a.Edge, b.Edge, out var report, pair), pair + " " + report);
+                }
+            }));
+
+            QueueRoadForks();
+            editorChecks.Enqueue(("Connect undo after unrelated construction and redo with the same lanes", 40, step =>
+            {
+                var start = P(-80, -760);
+                var end = P(80, -756);
+                if (step == 0)
+                {
+                    tool.Command("connect");
+                    Need(tool.CanUndo, "No Connect history");
+                    tool.Command("undoMove");
+                }
+                if (step == 18 || step == 40)
+                {
+                    var entry = GradeEdge(start, false);
+                    var exit = GradeEdge(end, true);
+                    Need(!tool.MoveBusy && tool.CanRedo == (step == 18), "Wrong Connect history position");
+                    var node = EntityManager.GetComponentData<Edge>(entry).m_End;
+                    Need(HighwaySection.Degree(EntityManager, node) == (step == 18 ? 1 : 2), "Wrong approach degree");
+                    var untouched = GradeEdge(P(-160, 413), true);
+                    Need(HighwaySection.Degree(EntityManager, EntityManager.GetComponentData<Edge>(untouched).m_End) == 3,
+                        "Undo affected the unrelated highway split");
+                    if (step == 18) tool.Command("redoMove");
+                    else foreach (var pair in new[] { "A1->B3", "A2->B4" })
+                        Need(RouteProbe.Check(EntityManager, entry, exit, out var report, pair), pair + " " + report);
+                }
+            }));
             foreach (string shape in new[] { "straight", "curve" })
             {
                 var start = shape == "straight" ? P(-440, 90) : P(325, -635);
@@ -267,7 +468,7 @@ namespace Noodle.Mod
                 }));
             }
 
-            editorChecks.Enqueue(("Curve again between the junctions of a kept-lane U-turn", 62, step =>
+            editorChecks.Enqueue(("Connect restores both splits and reopens a kept-lane U-turn", 102, step =>
             {
                 var u = P(225, -635);
                 var v = P(225, -515);
@@ -303,17 +504,27 @@ namespace Noodle.Mod
                 if (step == 31)
                 {
                     Need(tool.Session.A == null && tool.Session.B == null, "Picks survived the first build");
+                    tool.Command("undoMove");
+                }
+                if (step == 51)
+                {
+                    Need(tool.CanRedo && GradeEdge(P(125,-635), true) == GradeEdge(P(325,-635), false) &&
+                        GradeEdge(P(125,-515), false) == GradeEdge(P(325,-515), true), "Undo lost a through road");
+                    tool.Command("redoMove");
+                }
+                if (step == 71)
+                {
                     PickPair(true);
                     tool.Command("curve");
                 }
-                if (step == 46)
+                if (step == 86)
                 {
                     var curve = tool.Pending?.Reference;
                     Need(tool.CanBuild && curve != null && curve.At(curve.Length * .5).X > u.x + 15,
                         "Second connection lost its curve");
                     tool.Command("straight");
                 }
-                if (step == 62)
+                if (step == 102)
                 {
                     var chord = tool.Pending?.Reference;
                     Need(chord != null && math.abs(chord.Length - 120) < .2, "Straight did not restore the chord");
@@ -347,6 +558,85 @@ namespace Noodle.Mod
                     tool.Command("back");
                 }
                 if (step == 30) Need(d.AwaitingEnd && d.Chain == null, "Old route survived Back");
+            }));
+
+            editorChecks.Enqueue(("Insert, slide, remove and restore a node on a 3% approach", 98, step =>
+            {
+                var start = P(-550, -220) + new float3(0, 2.4f, 0);
+                var end = P(-470, -220);
+                var inserted = math.lerp(start, end, .4f);
+                var slid = math.lerp(start, end, .65f);
+                if (step == 0)
+                {
+                    tool.Command("move");
+                    tool.Command("node-add");
+                    Need(HighwayPick.TryPick(EntityManager, GradeEdge(start, true), inserted, WorkMode.Move,
+                        left, out var pick, out _) && pick.Interior, "Missing insertion point");
+                    tool.PlaceNode(pick, NodeAction.Add, pick.Position);
+                    tool.ReleaseMove(true, true);
+                }
+                if (step == 20 || step == 40)
+                {
+                    bool slide = step == 20;
+                    var pick = NodeAt(slide ? inserted : slid, WorkMode.Move);
+                    Need(pick.Second != null && tool.CanUndo, "Missing through node or undo");
+                    tool.Command(slide ? "node-slide" : "node-remove");
+                    tool.PlaceNode(pick, slide ? NodeAction.Slide : NodeAction.Remove, slid);
+                    tool.ReleaseMove(true, true);
+                }
+                if (step == 60 || step == 98)
+                {
+                    Need(GradeEdge(start, true) == GradeEdge(end, false), "Did not restore the directed approach");
+                    if (step == 60) tool.Command("undoMove");
+                    else tool.Command("node-move");
+                }
+                if (step == 79)
+                {
+                    Need(NodeAt(slid, WorkMode.Move).Second != null && tool.CanRedo, "Undo lost the slid node");
+                    tool.Command("redoMove");
+                }
+            }));
+
+            editorChecks.Enqueue(("Slope moves either connected end and keeps the interior node choice", 38, step =>
+            {
+                if (step == 0)
+                {
+                    tool.Command("slope");
+                    tool.Command("reset");
+                    tool.PickNetwork(NodeAt(P(-470, -220), WorkMode.Slope));
+                    tool.PickNetwork(NodeAt(P(-260, -220), WorkMode.Slope));
+                }
+                if (step == 8)
+                {
+                    tool.Command("slope-end");
+                    tool.Command("hold-a");
+                    tool.Command("set-rise:2.5");
+                }
+                if (step == 22 || step == 38)
+                {
+                    bool holdA = step == 22;
+                    var plan = tool.Pending;
+                    Need(plan?.Courses.Length == 4 && d.FromEnd != holdA, "Missing adjacent section");
+                    var outside = plan.Courses[3].m_Curve;
+                    var held = holdA ? plan.Courses[0].m_Curve.a : plan.Courses[2].m_Curve.d;
+                    var moved = holdA ? plan.Courses[2].m_Curve.d : plan.Courses[0].m_Curve.a;
+                    Need(math.abs(held.y - origin.y) < .01f &&
+                        math.abs(moved.y - held.y - (holdA ? 2.5f : -2.5f)) < .01f &&
+                        math.distance(moved, holdA ? outside.a : outside.d) < .01f, "Connected end separated");
+                    if (!holdA) return;
+                    tool.Command("set-grade:3");
+                    foreach (bool slide in new[] { false, true })
+                    {
+                        tool.Command(slide ? "nodes-slide" : "nodes-keep");
+                        tool.Command("limit-on");
+                        Need(d.LimitActive && d.SlideNodes == slide, "Hold changed interior nodes");
+                        tool.Command("limit-off");
+                        Need(!d.LimitActive && d.SlideNodes == slide, "Off changed interior nodes");
+                    }
+                    tool.Command("nodes-keep");
+                    tool.Command("hold-b");
+                    tool.Command("set-rise:-2.5");
+                }
             }));
 
             editorChecks.Enqueue(("Slope matches sloping neighbours in both selection orders", 54, step =>
@@ -491,11 +781,15 @@ namespace Noodle.Mod
                                 $"position {chosen.Pose(chosen.NearestLane).X:F2}, expected {hit.x + shift:F2}");
                         }
                     }
+                    // Continuous nodes now support automatic lane maths too.
+                    // Exercise the unchanged approaches explicitly.
+                    tool.Command("keep");
                 }
                 if (step != 15) return;
                 Need(tool.CanBuild && tool.Pending.Start.Existing && tool.Pending.End.Existing &&
                     tool.Pending.Start.After == null && tool.Pending.End.After == null &&
                     tool.Session.KeepA && tool.Session.KeepB, "Existing node join changed a through road");
+                Need(!tool.RoutingNote.Contains("unsafe"), "Connect flagged an unrelated turn at the node");
             }));
 
             void DrawStreet()
@@ -745,6 +1039,7 @@ namespace Noodle.Mod
                 {
                     var edit = tool.Pending;
                     Need(tool.CanBuild && edit?.Courses.Length == 4, "Cannot grade the test road");
+                    tool.CheckCrestHandles();
                     var c = edit.Courses[0].m_Curve;
                     Need(ConnectTool.SectionGrade(c, false) > 0 && ConnectTool.SectionGrade(c, true) < 0,
                         "Grade did not follow the selection");

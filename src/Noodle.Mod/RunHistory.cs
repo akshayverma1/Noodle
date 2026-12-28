@@ -176,8 +176,6 @@ namespace Noodle.Mod
                 curves[i] = NetworkDesign.Points(design.SmoothGuide?[i] ?? run.Axis(i));
             design.Path = ConnectPath.ExistingProfile(curves);
             if (Mode != WorkMode.Slope) return;
-            design.StartFree = run.Degrees[0] == 1;
-            design.EndFree = run.Degrees[run.Count] == 1;
             design.Stations = new double[run.Count + 1];
             for (int i = 0; i < run.Count; ++i)
                 design.Stations[i+1] = design.Stations[i] + MathUtils.Length(run.Axis(i).xz);

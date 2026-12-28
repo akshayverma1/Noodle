@@ -22,13 +22,28 @@ namespace Noodle.Mod
         internal bool Placing => Mode == WorkMode.Move && Pick != null && !Placed;
         internal bool Placed { get; private set; }
         internal HighwayPick EndPick { get; private set; }
+        // Survey from the point that stays put. When replacing A, use the
+        // same search from B for every hover and preserve the clicked branch.
+        private SlopeRoute fromA, fromB;
+        private bool pickedStartLast;
+        internal void ClearRoutes() => fromA = fromB = null;
+        internal SlopeRoute Route => !EditingRun || Pick == null ? null : fromA ??= new SlopeRoute(Pick, Mode);
+        internal SlopeRoute RouteFromAnchor(bool replacingStart) => !replacingStart ? Route :
+            EndPick == null ? null : fromB ??= new SlopeRoute(EndPick, Mode);
+        private RoadRun SelectedRun(EntityManager em) =>
+            RouteFromAnchor(pickedStartLast).Between(em, pickedStartLast ? Pick : EndPick, pickedStartLast);
         internal RoadRun Chain;
         private const double DefaultSmoothing = 160, DefaultStiffness = 45;
         internal double Reach, Bend, Smoothing = DefaultSmoothing, ElevationStep = 10;
+        internal LaneAlignment Alignment;
         internal bool Spread = true, EvenGrade, Eased;
         internal bool Right, ByHeight, Anarchy, Entry;
         internal double Run, Taper, Gap, Grade, Rise;
         internal int SplitLanes = 1, FirstChoice, SecondChoice;
+        internal bool OneWayDivide => Mode == WorkMode.Divide && Pick?.In == 0 && !Pick.First.Rail && !Pick.First.Path;
+        internal int FirstLanes => OneWayDivide ? SplitLanes : Pick?.Out ?? 0;
+        internal int SecondLanes => OneWayDivide ? Math.Max(1, Pick.Out - SplitLanes) : Pick?.In ?? 0;
+        internal bool SecondInward => Mode == WorkMode.Divide && !OneWayDivide || Entry;
         internal HighwayCatalog.Entry First, Second, Wider;
         // Widen the common side of the junction (+1), keep shared lanes
         // (0), or narrow the through arm (-1). Null balances automatically.
@@ -37,7 +52,8 @@ namespace Noodle.Mod
         internal int CommonCount => (Pick?.Out ?? 0) + (LaneAction > 0 ? SplitLanes : 0);
         internal int ThroughCount => (Pick?.Out ?? 0) - (LaneAction < 0 ? SplitLanes : 0);
         internal bool ParentReversed => LaneAction > 0 && Wider != null ? Wider.Reverse != Entry : !Pick.FromEnd;
-        internal int RampLimit => Pick == null ? 1 : Pick.SharedRamp ? Pick.Out : RampChange > 0 ? 31 - Pick.Out :
+        internal int RampLimit => Pick == null ? 1 : OneWayDivide ? Math.Max(1, Pick.Out - 1) :
+            Pick.SharedRamp ? Pick.Out : RampChange > 0 ? 31 - Pick.Out :
             RampChange < 0 ? Math.Max(1, Pick.Out - 1) : Pick.Out;
         internal double FirstOffset, SecondOffset;
         internal double RampAngle { get; private set; }
@@ -62,7 +78,7 @@ namespace Noodle.Mod
         internal float Along, Across, Height;
         internal string Message = "";
         internal ConnectPath Path, Other;
-        internal float3 Target => AtOffset(Along, Across);
+        internal float3 Target => NodeEdit == NodeAction.Move ? AtOffset(Along, Across) : nodeTarget;
         private float3 AtOffset(float along, float across) => Pick.Position + Offset(Pick.Direction, along) +
             Offset(MathUtils.Right(Pick.Direction), across) + new float3(0, Height, 0);
         internal int SecondPart, FirstPart;
@@ -82,19 +98,20 @@ namespace Noodle.Mod
         private double DefaultTaper => PairedArms ? 128 : 72;
         private double DefaultGap => PairedArms ? 18 : CopyBeside ? 4 : 9;
         private bool DefaultRight => CopyBeside || Pick?.Right != false;
-        private int DefaultSplitLanes => Mode == WorkMode.Split && Pick?.Transition != null && !Pick.SharedRamp
+        private int DefaultSplitLanes => OneWayDivide ? Math.Max(1, Pick.Out / 2) :
+            Mode == WorkMode.Split && Pick?.Transition != null && !Pick.SharedRamp
             ? Math.Max(1, Pick.Out - Pick.Transition.Through) : 1;
 
         internal bool CanResetValues => Mode switch
         {
             WorkMode.Move => !Spread || Whole || Stiffness != DefaultStiffness || Adjusting ||
                 Along != 0 || Across != 0 || Height != 0 || CanMark && Sharp != Corners.Contains(Pick.Node),
-            WorkMode.Smooth => Smoothing != DefaultSmoothing || Bend != 0 || EvenGrade,
+            WorkMode.Smooth => Smoothing != DefaultSmoothing || Bend != 0 || EvenGrade || Alignment != LaneAlignment.Keep,
             WorkMode.Slope => SlopeMode != SlopeShape.Between || Ease.HasValue || SlideNodes || LimitHeight,
             WorkMode.Parallel => Gap != DefaultGap || Right != DefaultRight || FlipCopy,
             WorkMode.Split => ArmValuesChanged || Gap != DefaultGap || Right != DefaultRight ||
                 TangentRamp || RampAngle != 0 || RampChange.HasValue || SecondChoice == 0 && SplitLanes != DefaultSplitLanes,
-            WorkMode.Divide => ArmValuesChanged || Gap != DefaultGap,
+            WorkMode.Divide => ArmValuesChanged || Gap != DefaultGap || OneWayDivide && SplitLanes != DefaultSplitLanes,
             WorkMode.Merge => ArmValuesChanged,
             _ => false
         };
@@ -115,6 +132,7 @@ namespace Noodle.Mod
             Whole = EvenGrade = false;
             Spread = true;
             Smoothing = DefaultSmoothing;
+            Alignment = LaneAlignment.Keep;
             Bearing = Bend = 0;
             Run = DefaultRun;
             Taper = DefaultTaper;
@@ -125,6 +143,7 @@ namespace Noodle.Mod
             Gap = DefaultGap;
             FlipCopy = false;
             Grade = Rise = 0;
+            if (OneWayDivide && SplitLanes != DefaultSplitLanes) FirstChoice = SecondChoice = 0;
             if (SecondChoice == 0) SplitLanes = DefaultSplitLanes;
             RampChange = null;
             Right = DefaultRight;
@@ -152,7 +171,9 @@ namespace Noodle.Mod
         internal void Clear(string message = "")
         {
             Pick = EndPick = null;
-            Route = null;
+            NodeEdit = NodeAction.Move;
+            ClearRoutes();
+            pickedStartLast = false;
             Selection = Array.Empty<HighwayPick>();
             MovePreview = null;
             Recent = null;
@@ -170,26 +191,42 @@ namespace Noodle.Mod
             Message = message;
         }
 
-        internal void Select(HighwayPick source)
+        internal void Select(HighwayPick source, bool replaceStart = false)
         {
-            if (AwaitingEnd || EditingRun && Pick != null)
+            if (Pair && Pick != null && (!replaceStart || EndPick != null))
             {
-                if (source.Node == Pick.Node) { Message = "Choose a different node for the other end."; return; }
-                if (Mode != WorkMode.Slope && !source.First.SameNetwork(Pick.First))
+                var anchor = replaceStart ? EndPick : Pick;
+                if (source.Node == anchor.Node) { Message = "Choose a different node for the other end."; return; }
+                if (Mode != WorkMode.Slope && !source.First.SameNetwork(anchor.First))
                 {
-                    Message = Pick.First.NextHint;
+                    Message = anchor.First.NextHint;
                     return;
                 }
                 if (Mode == WorkMode.Slope) RetargetSlope = EndPick != null;
+                // Keep a manual stem choice when moving an approach with
+                // the same lanes. Recalculate Auto if its layout changes.
+                var previous = replaceStart ? Pick : EndPick;
+                if (Mode == WorkMode.Merge && (previous?.Out != source.Out || previous?.In != source.In))
+                    FirstChoice = 0;
                 Chain = null;
                 Path = Other = Stem = null;
-                EndPick = source;
+                pickedStartLast = replaceStart;
+                if (replaceStart)
+                {
+                    Pick = source;
+                    fromA = null;
+                    if (CopyBeside) SetCopyWidth(source);
+                }
+                else
+                {
+                    EndPick = source;
+                    fromB = null;
+                }
                 Message = "";
                 return;
             }
             Clear();
             Pick = source;
-            if (EditingRun) Route = new SlopeRoute(source, Mode);
             if (Mode == WorkMode.Move && !source.Interior) Selection = new[] { source };
             // Input events can arrive before the first preview. Offer the
             // road-width allowance immediately, then refine it with the
@@ -199,26 +236,28 @@ namespace Noodle.Mod
                 GapFloor = source.First.Rail || source.First.Path ? 0 : -.5 * source.First.Width;
                 if (source.First.Rail || source.First.Path) TangentRamp = false;
             }
-            if (CopyBeside)
-            {
-                // At -width the centrelines coincide. Beyond it the copy
-                // changes sides, which the map grip handles separately.
-                GapFloor = -source.First.Width;
-                Gap = Math.Max(GapFloor, Gap);
-            }
+            if (CopyBeside) SetCopyWidth(source);
             Sharp = CanMark && Corners.Contains(source.Node);
             Entry = source.Entry;
-            if (Mode == WorkMode.Split && source.Transition != null && !source.SharedRamp && !RampChange.HasValue)
+            if (OneWayDivide || Mode == WorkMode.Split && source.Transition != null && !source.SharedRamp && !RampChange.HasValue)
                 SplitLanes = DefaultSplitLanes;
             SplitLanes = Math.Max(1, Math.Min(RampLimit, SplitLanes));
             FirstChoice = SecondChoice = 0;
             if (!CopyBeside) Right = source.Right;
         }
 
-        internal NetworkDesign Candidate(HighwayPick source)
+        private void SetCopyWidth(HighwayPick source)
+        {
+            // At -width the centrelines coincide. Beyond it the copy
+            // changes sides, which the map grip handles separately.
+            GapFloor = -source.First.Width;
+            Gap = Math.Max(GapFloor, Gap);
+        }
+
+        internal NetworkDesign Candidate(HighwayPick source, bool replaceStart = false)
         {
             var copy = (NetworkDesign)MemberwiseClone();
-            if (copy.Pick == null || copy.AwaitingEnd || copy.EditingRun) copy.Select(source);
+            if (copy.Pick == null || copy.Pair) copy.Select(source, replaceStart);
             return copy;
         }
 
@@ -228,6 +267,8 @@ namespace Noodle.Mod
             if (Pair && EndPick != null)
             {
                 EndPick = null;
+                fromB = null;
+                pickedStartLast = false;
                 if (Mode == WorkMode.Slope) ResetSlope();
                 Chain = null;
                 Path = Other = Stem = null;
@@ -275,6 +316,7 @@ namespace Noodle.Mod
                     case "stiffness" when number >= 0 && number <= 100: Stiffness = number; break;
                     case "reach" when number >= DesignValue.MinReach: Reach = number; Spread = true; Whole = false; break;
                     case "bend": Bend = number; break;
+                    case "alignment": Alignment = (LaneAlignment)DesignValue.Whole(number, 0, 3); break;
                     case "smoothing" when number >= 0: Smoothing = number; break;
                     case "run" when number >= 0: Run = number; break;
                     case "taper" when number > 0: Taper = number; break;
@@ -339,7 +381,7 @@ namespace Noodle.Mod
                     RampChange = command == "ramp-auto" ? (int?)null : command == "ramp-add" ? 1 :
                         command == "ramp-remove" ? -1 : 0;
                     FirstChoice = 0;
-                    if (Pick != null && SplitLanes > RampLimit)
+                    if (Pick != null && !Pick.First.Rail && SplitLanes > RampLimit)
                     {
                         SplitLanes = Math.Max(1, RampLimit);
                         SecondChoice = 0;
@@ -397,7 +439,11 @@ namespace Noodle.Mod
             if (Mode == WorkMode.Slope) return PrepareSlope(em, out plan);
             if (CopyBeside) return PrepareCopy(em, out plan);
             if (Mode == WorkMode.Smooth) return PrepareRun(em, catalog, out plan);
-            if (Mode == WorkMode.Move) { MovePreview = null; return PrepareGesture(em, out plan); }
+            if (Mode == WorkMode.Move)
+            {
+                MovePreview = null;
+                return NodeEdit == NodeAction.Move ? PrepareGesture(em, out plan) : PrepareNode(em, out plan);
+            }
             if (Mode == WorkMode.Merge) return PrepareMerge(em, terrain, catalog, out plan);
             bool split = Mode == WorkMode.Split;
             Wider = null;
@@ -414,10 +460,21 @@ namespace Noodle.Mod
             }
             else if (track)
             {
-                if (Pick.Out != 1 || Pick.In > 1) return "Choose a track with one line in each direction or a one-way track.";
-                SplitLanes = 1;
                 First = split ? catalog.Find(Pick.First.Type) : catalog.TrackVariant(Pick.First.Track, false, FirstChoice);
-                Second = catalog.TrackVariant(Pick.First.Track, false, SecondChoice);
+                Second = split && SecondChoice != 0 ? catalog.At(SecondChoice) :
+                    catalog.TrackVariant(Pick.First.Track, false, SecondChoice);
+                if (Second?.Track != Pick.First.Track) Second = null;
+                SplitLanes = Second?.Lanes ?? 1;
+                if (split && First != null && Second != null && RampChange.GetValueOrDefault() != 0)
+                {
+                    var variant = catalog.TrackLayout(First, RampChange.Value * Second.Offsets.Length);
+                    if (variant != null)
+                    {
+                        LaneAction = RampChange.Value;
+                        if (LaneAction > 0) Wider = variant;
+                        else First = variant;
+                    }
+                }
             }
             else if (split)
             {
@@ -434,9 +491,9 @@ namespace Noodle.Mod
             if (!track && !path)
             {
                 First = Pick.SharedRamp ? catalog.Find(Pick.Second.Type)?.Oriented((Pick.Second.Ends.m_End == Pick.Node) != Entry) :
-                    catalog.Variant(Pick.Second?.Type ?? Pick.First.Type, split ? ThroughCount : Pick.Out,
+                    catalog.Variant(Pick.Second?.Type ?? Pick.First.Type, split ? ThroughCount : FirstLanes,
                     split ? Pick.In : 0, LaneAction > 0 ? 0 : FirstChoice);
-                Second = catalog.Variant(Pick.First.Type, split ? SplitLanes : Pick.In, 0, SecondChoice);
+                Second = catalog.Variant(Pick.First.Type, split ? SplitLanes : SecondLanes, 0, SecondChoice);
             }
             // On an unchanged two-way section both orientations have the
             // same lane counts. Retain its actual storage direction when
@@ -453,6 +510,7 @@ namespace Noodle.Mod
                 !HighwayCatalog.Available(em, second.Prefab, track))
                 return path ? "Choose an unlocked path for each arm." :
                     track ? "Choose an unlocked one-way track of the same kind." :
+                    OneWayDivide ? "Choose an available road for each side or change the lane split." :
                     first == null ? (split ? "Choose a matching main road." : "Choose an unlocked outbound road.") :
                     split ? "Choose an unlocked one-way ramp." : "Choose an unlocked inbound road.";
             var p = Pick.Position;
@@ -497,7 +555,7 @@ namespace Noodle.Mod
 
             // Use the real road edges, not lane count times an assumed lane
             // width. On an open split retain the far edge of the through road.
-            bool armRight = Right != Entry;
+            bool armRight = split ? Right != Entry : Right;
             int side = armRight ? 1 : -1;
             if (split)
             {
@@ -533,7 +591,20 @@ namespace Noodle.Mod
                 if (offsets != null && offsets.Length == Pick.Out)
                     outside = (Entry ? -1 : 1) * ParallelFork.OutsideLane(offsets, Right);
             }
-            double start = outside - (Entry ? -1 : 1) * ParallelFork.OutsideLane(branchType.DrivingOffsets, Right);
+            double start = outside - (Entry ? -1 : 1) * ParallelFork.OutsideLane(branchType.DrivingOffsets, armRight != Entry);
+            if (track && split && (LaneAction != 0 || second.Back > 0))
+            {
+                // Keep the through line on the far rail. Match the branch
+                // to the near rail of the common bed in construction order.
+                var bed = catalog.Find(source.Type);
+                bool reverse = !Pick.FromEnd;
+                if (Wider != null)
+                    extra = bed.OuterTrack(!armRight, reverse) - Wider.OuterTrack(!armRight, ParentReversed);
+                if (LaneAction != 0)
+                    FirstOffset = bed.OuterTrack(!armRight, reverse) - first.OuterTrack(!armRight, first.Reverse != Entry);
+                start = extra + (Wider ?? bed).OuterTrack(armRight, Wider == null ? reverse : ParentReversed) -
+                    second.OuterTrack(armRight, second.Reverse != Entry);
+            }
             if (split)
             {
                 TangentGap = ParallelFork.TangentGap(source.Width, first.Width, second.Width, start, armRight, FirstOffset);
@@ -543,7 +614,8 @@ namespace Noodle.Mod
             }
             // The incoming carriageway's offset is measured in the opposite
             // direction to the construction axis.
-            double otherStart = split ? FirstOffset : Pick.LaneCentre(false, !Right, 1) +
+            double otherStart = split ? FirstOffset : OneWayDivide ? Pick.LaneCentre(!Entry, true, 1) -
+                (Entry ? -1 : 1) * ParallelFork.OutsideLane(second.DrivingOffsets, !Entry) : Pick.LaneCentre(false, !Right, 1) +
                 ParallelFork.OutsideLane(second.DrivingOffsets, Right);
             if (ByHeight && Run == 0 && Rise != 0)
                 return "Lengthen the straight run to change elevation. The taper stays level.";
@@ -658,7 +730,7 @@ namespace Noodle.Mod
                 if (problem != null) return problem;
             }
             SecondPart = courses.Count;
-            problem = Trace(split ? main : other, second, !split || Entry);
+            problem = Trace(split ? main : other, second, SecondInward);
             if (problem != null) return problem;
             plan = new RoadPlan(first.Prefab, courses.ToArray(), types: types.ToArray(), originals: originals.ToArray())
                 { Design = this, Replaced = Pick.Interior ? source : null, BuildType = first, SecondType = second };

@@ -13,6 +13,7 @@ namespace Noodle.AdapterTests
         internal static void Run()
         {
             CheckRepeatedConnection();
+            CheckRoundedJunction();
             CheckSmooth();
             var node = new Entity { Index = 101 };
             var origin = new float3(10, 4, 0);
@@ -57,6 +58,8 @@ namespace Noodle.AdapterTests
                         lanes.Transition.Wide != (entry ? b : a) || lanes.Transition.Narrow != (entry ? a : b) ||
                         lanes.Transition.Exit == entry || lanes.NearestLane != 3)
                         throw new Exception("Mixed type ramp snap lost the shared outside lane");
+                    if (!lanes.CanChangeLanes || lanes.Departure != b)
+                        throw new Exception("Lane maths must edit the departure at a continuous node");
                 }
                 if (!HighwayPick.RampTransition(node, hit, a, Road(false, 2, reversedB),
                     hit, true, false, true, out var drop) || drop.Transition.Shared || !drop.Transition.Exit ||
@@ -126,7 +129,7 @@ namespace Noodle.AdapterTests
                 {
                     int expected = z == 0 ? (left ? 1 : size + 2) : z > 0 ? 1 : size + 2;
                     if (!Pick(x, z, out var road) || road.NearestLane != expected || road.ChangedLanes != size ||
-                        road.Edge != wide.Id || road.Reversed != reverse || road.Along ||
+                        road.Edge != wide.Id || road.Reversed != reverse || road.Along || road.CanChangeLanes ||
                         road.Transition.Through != 2 || road.Transition.Node != node || road.Runway(expected, true) != 0)
                         throw new Exception("Unstable lane drop/gain");
                     var pose = road.Pose(expected);
@@ -207,6 +210,51 @@ namespace Noodle.AdapterTests
             Program.Check(alignments == 640, "640 offsets at centred and pre-aligned lane gains and losses, free and connected far ends");
         }
 
+        private static void CheckRoundedJunction()
+        {
+            // Bulldozing the road beyond a return ramp leaves both arms
+            // west of a rounded node. They no longer form a lane taper.
+            var node = new Entity { Index = 71 };
+            var centre = new float3(0, 2, 0);
+            var main = new HighwaySection
+            {
+                Id = new Entity { Index = 72 }, Ends = new Edge { m_End = node }, Width = 24,
+                Forward = 2, Backward = 2, Axis = NetUtils.StraightCurve(new float3(-80, 2, 0), centre)
+            };
+            foreach (float z in new[] { 2f, 6f })
+            {
+                main.Snapshot.Add(LaneTests.Line(-80, -9, z, 0, 1));
+                main.Snapshot.Add(LaneTests.Line(-9, -80, -z, 1, 0));
+            }
+            foreach (bool reverse in new[] { false, true })
+            foreach (bool first in new[] { false, true })
+            {
+                var ramp = new HighwaySection
+                {
+                    Id = new Entity { Index = 73 }, Ends = new Edge { m_Start = node }, Width = 8,
+                    Forward = reverse ? 0 : 1, Backward = reverse ? 1 : 0,
+                    Axis = new Bezier4x3(centre, new float3(-30, 2, 0), new float3(-50, 2, 22), new float3(-80, 2, 22))
+                };
+                ramp.Snapshot.Add(new HighwayLanes.Piece(reverse ? MathUtils.Invert(ramp.Axis) : ramp.Axis,
+                    reverse ? new float2(1, 0) : new float2(0, 1)));
+                Program.Check(!HighwayLanes.TryTransition(node, centre, main, ramp, centre, first, false, true,
+                    out _, allowShared: true), "A two-way highway and one-way return do not form a lane taper");
+                foreach (int degree in new[] { 2, 3 })
+                {
+                    Program.Check(HighwayLanes.AtNode(ramp, node, centre, degree, first, out var pick) &&
+                        pick.JunctionNode == node && pick.Station == 0 && pick.Reversed == reverse &&
+                        pick.AtJunction && !pick.OpenOneWay && !pick.CanChangeLanes,
+                        "A one-way arm remains selectable as A or B before and after removing the third arm");
+                }
+                Program.Check(HighwayLanes.AtNode(main, node, centre, 2, first, out var road) && road.Station == 1 &&
+                    road.Count == 2 && road.Opposite == 2, "Both directions can use the rounded highway end");
+                float Distance(float x, float y = 0) => road.SnapDistance(centre + new float3(x, y, 0), first);
+                Program.Check(Distance(11) == 0 && Distance(16) == 4 && Distance(21) > HighwayLanes.SnapMetres &&
+                    Distance(-13) > HighwayLanes.SnapMetres && float.IsPositiveInfinity(Distance(11, 9)),
+                    "Snap includes the rounded surface and nearby grass without capturing the stretch or another level");
+            }
+        }
+
         private static void CheckRepeatedConnection()
         {
             HighwayLanes Junction(bool start, float z)
@@ -233,6 +281,12 @@ namespace Noodle.AdapterTests
                 Program.Check(!session.Loop && curve != null && curve.At(curve.Length / 2).X > 15 &&
                     curve.At(0).Tx > .6 && curve.At(curve.Length).Tx < -.6,
                     "Curve follows opposite approaches at existing road junctions");
+                var road = new HighwayCatalog.Entry { Lanes = 1 };
+                session.Edit("reverseA");
+                Program.Check(session.CanFlipCurve(true, road) && session.CanFlipCurve(false, road) &&
+                    session.Path != null && session.Path.At(0).Tx < -.6 && session.Path.At(session.Path.Length).Tx < -.6,
+                    "Flip A changes only the exit curve at a one-way junction");
+                session.Edit("reverseA");
                 session.Edit("straight");
                 Program.Check(session.Path != null && Math.Abs(session.Path.Length - 120) < .01 &&
                     Math.Abs(session.Path.At(60).X) < .01, "Straight keeps the direct junction link");
@@ -245,6 +299,10 @@ namespace Noodle.AdapterTests
 
         private static void CheckSmooth()
         {
+            var widths = new[] { -5f, -1f, 3f };
+            Program.Check(RoadRun.GuideOffset(widths, LaneAlignment.Left) == -5 &&
+                RoadRun.GuideOffset(widths, LaneAlignment.Center) == -1 &&
+                RoadRun.GuideOffset(widths, LaneAlignment.Right) == 3, "Smooth follows the outer or center lane on an asymmetric road");
             CheckForkAlignment();
             var node = new Entity { Index = 201 };
             var middle = new float3(513, 48, -1265);
@@ -411,6 +469,20 @@ namespace Noodle.AdapterTests
                 }
                 CheckTracks(centre.xz, branch, expected > 0);
                 CheckTracks(start ? aligned.a.xz : aligned.d.xz, other, expected < 0);
+                if (rail) continue;
+                // A custom ramp overlaps the selected road and leaves at
+                // an angle. Move and turn the junction with the main road.
+                var ramp = new Bezier4x3(Point(0, -sign), Point(21, -sign * 5), Point(53, -sign * 7), Point(95, -sign * 16));
+                if (!start) ramp = MathUtils.Invert(ramp);
+                var newMouth = Point(5, 3);
+                var newAxis = NetUtils.StraightCurve(newMouth, newMouth + new float3(80 * turn.x, 0, 80 * turn.y));
+                var moved = fork.FollowRoad(pick, first ? newAxis : MathUtils.Invert(newAxis), ramp, start);
+                var expectedMouth = newMouth.xz - sign * MathUtils.Right(turn);
+                var expectedHandle = expectedMouth + 21 * turn - sign * 4 * MathUtils.Right(turn);
+                if (math.distance(start ? moved.a.xz : moved.d.xz, expectedMouth) > .001f ||
+                    math.distance(start ? moved.b.xz : moved.c.xz, expectedHandle) > .001f ||
+                    !(start ? moved.c.Equals(ramp.c) && moved.d.Equals(ramp.d) : moved.a.Equals(ramp.a) && moved.b.Equals(ramp.b)))
+                    throw new Exception("Smooth changed a ramp's overlap, angle or far controls");
             }
             Program.Check(true, "Smooth preserves split tracks and merging lanes in both directions and storage orders");
         }

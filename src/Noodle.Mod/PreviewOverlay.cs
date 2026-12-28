@@ -65,7 +65,7 @@ namespace Noodle.Mod
             Arrow(buffer, path.At(station - stagger), color, true, arrows.Return, size, true);
         }
 
-        internal static void NodeTargets(Buffer buffer, EntityManager em, Entity edge, HighwayLanes hover = null)
+        internal static void NodeTargets(Buffer buffer, EntityManager em, Entity edge, HighwayLanes hover = null, Entity node = default)
         {
             if (!em.HasComponent<Edge>(edge)) return;
             var ends = em.GetComponentData<Edge>(edge);
@@ -78,6 +78,13 @@ namespace Noodle.Mod
             }
             Target(ends.m_Start);
             Target(ends.m_End);
+            if (node != Entity.Null && em.HasBuffer<ConnectedEdge>(node))
+                foreach (var link in em.GetBuffer<ConnectedEdge>(node, true))
+                {
+                    if (link.m_Edge == edge || !em.HasComponent<Edge>(link.m_Edge)) continue;
+                    var other = em.GetComponentData<Edge>(link.m_Edge);
+                    Target(other.m_Start == node ? other.m_End : other.m_Start);
+                }
             if (hover?.Transition != null) Target(hover.Transition.Far);
         }
 
@@ -86,13 +93,19 @@ namespace Noodle.Mod
             var pose = road.Pose(number);
             // A switch or shared path has no single selected lane. Point
             // its arrow along the branch, including the player's flip.
-            if (join?.CanFlip == true && (road.Path || road.Rail || road.AtJunction)) pose = join.Pose;
+            if (join?.TrackSwitch == true || join?.CanFlip == true && (road.Path || road.AtJunction)) pose = join.Pose;
             var lift = new float3(0, .4f, 0);
             void Highlight(Bezier4x3 c) =>
                 buffer.DrawCurve(color, new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), 1.1f);
             if (join?.Contact is float3 at)
                 pose = new LanePose(at.x, -at.z, at.y, pose.Tx, pose.Ty);
-            if (join != null && join.Guides.Count > 0)
+            if (road.Rail && join?.After != null)
+            {
+                // The original centreline spans both halves of a cut. Mark
+                // just the arm that will actually narrow or widen.
+                Highlight(join.ChangedTrack);
+            }
+            else if (join != null && join.Guides.Count > 0)
             {
                 foreach (var guide in join.Guides) Highlight(guide);
             }
@@ -186,8 +199,8 @@ namespace Noodle.Mod
             }
             if (hover != null && hover.Node != display.Pick.Node && hover.Node != display.EndPick?.Node)
                 Ring(hover.Position, Color.white, hover.First.Width);
-            Ring(start, Start, display.Pick.First.Width);
-            if (display.EndPick != null) Ring(end, ghost ? Color.white : Finish, display.EndPick.First.Width);
+            Ring(start, ghost && hover == display.Pick ? Color.white : Start, display.Pick.First.Width);
+            if (display.EndPick != null) Ring(end, ghost && hover == display.EndPick ? Color.white : Finish, display.EndPick.First.Width);
         }
 
         private static void Shift(Buffer buffer, LanePose original, LanePose moved, Color color)
@@ -202,13 +215,14 @@ namespace Noodle.Mod
 
         internal static void Draw(Buffer buffer, ConnectSession session, HighwayLanes hover, float comb, float cursor,
             ConnectPath path, ConnectPath guide, HighwayCatalog.Entry type, HighwayCatalog.Entry guideType,
-            bool native, bool guideNative, RoadPlan plan)
+            bool native, bool guideNative, RoadPlan plan, Repick replacing = Repick.None)
         {
             Pavement(buffer, path, type, Route, native);
             Pavement(buffer, guide, guideType, Hover, guideNative);
             if (hover != null) Lane(buffer, hover, hover.NearestLane, Hover);
-            if (session.A != null) Lane(buffer, session.A, session.LaneA, Start, plan?.Start);
-            if (session.B != null) Lane(buffer, session.B, session.LaneB, Finish, plan?.End);
+            if (session.A != null && replacing != (session.PickingSource ? Repick.B : Repick.A))
+                Lane(buffer, session.A, session.LaneA, session.PickingSource ? Finish : Start, plan?.Start);
+            if (session.B != null && replacing != Repick.B) Lane(buffer, session.B, session.LaneB, Finish, plan?.End);
             if (path != null && session.ShiftA > 0)
                 Shift(buffer, session.A.Pose(session.LaneA), path.At(0), Start);
             if (path != null && session.ShiftB > 0)
@@ -256,11 +270,11 @@ namespace Noodle.Mod
             var other = merge ? design.Returning : split ? design.First : design.Second;
             bool reverse = run != null && run.Count > 0 && main != null ?
                 (run.Reverse[0] != main.Reverse) != (design.CopyBeside && design.FlipCopy) :
-                split && design.Entry;
-            bool otherReverse = !split || design.Entry;
+                merge ? design.ReverseMerge : design.Entry;
+            bool otherReverse = merge ? !design.OneWayMerge || design.ReverseMerge : design.SecondInward;
             Pavement(buffer, design.Other, other, Finish, native, otherReverse);
             if (design.Mode != WorkMode.Move) Pavement(buffer, design.Path, main, Route, native, reverse);
-            Pavement(buffer, design.Stem, design.First, Route, native);
+            Pavement(buffer, design.Stem, design.First, Route, native, design.ReverseMerge);
             if (design.EditingRun)
             {
                 Trace(buffer, design.Path, Route, Scale(comb, design.Path), cursor, new PreviewArrows(main, reverse), design);
@@ -356,7 +370,7 @@ namespace Noodle.Mod
             comb = Scale(comb, design.Path, design.Other, design.Stem);
             Trace(buffer, design.Other, Finish, comb, -1, new PreviewArrows(other, otherReverse));
             Trace(buffer, design.Path, Route, comb, cursor, design.Mode == WorkMode.Move ? default : new PreviewArrows(main, reverse), design);
-            Trace(buffer, design.Stem, Route, comb, -1, new PreviewArrows(design.First));
+            Trace(buffer, design.Stem, Route, comb, -1, new PreviewArrows(design.First, design.ReverseMerge));
         }
 
         // At ground level the game's temporary mesh can be clipped by the

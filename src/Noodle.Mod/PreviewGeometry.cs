@@ -10,7 +10,7 @@ namespace Noodle.Mod
 {
     // Native bridge abutments and tunnel portals can subdivide a cubic.
     // Accept a partition only if it covers the entire original exactly once,
-    // preserves all control points and shares every intervening node.
+    // follows the horizontal course and shares every intervening node.
     internal sealed class PreviewGeometry
     {
         private const int InitialCapacity = 32;
@@ -38,7 +38,7 @@ namespace Noodle.Mod
         {
             Count = nodeCount = 0;
             Requested = Actual = null;
-            Problem = "The preview doesn’t follow the route. Adjust the nearest point.";
+            Problem = "The game reshaped part of the planned route. Try changing the bend.";
         }
         internal void NoteNode(Entity e)
         {
@@ -48,6 +48,8 @@ namespace Noodle.Mod
 
         internal bool Add(EntityManager em, RoadPlan plan, Entity road, Entity original)
         {
+            if (plan.Start != null)
+                Problem = "The game reshaped the connector between A and B. Try changing the bend or an approach angle.";
             if (Count == parts.Length)
             {
                 System.Array.Resize(ref parts, Count * 2);
@@ -72,7 +74,12 @@ namespace Noodle.Mod
                     Problem = $"The preview would change the height profile on section {i + 1} by up to {difference:F3} m.";
                     continue;
                 }
-                if (!JoinPoint.Same(curve, reference))
+                // Cities fits vertical handles to the adjoining network. A
+                // normal connection and its history still describe the same
+                // road after that fit. Keep elevation checks for loop crossings.
+                bool nativeHeight = plan.Restore != null || plan.Start != null && plan.Reference?.Crossing == null;
+                bool same = nativeHeight ? JoinPoint.SameHorizontal(curve, reference) : JoinPoint.Same(curve, reference);
+                if (!same && !MatchesFork(plan, i, curve))
                 {
                     if (original != Entity.Null && plan.Heights != null)
                         Problem = plan.Design.Mode == WorkMode.Move ?
@@ -80,11 +87,11 @@ namespace Noodle.Mod
                             "The preview shifted off the selected route. Try a shorter stretch.";
                     if (original != Entity.Null || !CourseSlice.Match(reference, curve, out var span, out var exact))
                         continue;
-                    if (!JoinPoint.Same(curve, exact))
+                    if (!nativeHeight && !JoinPoint.Same(curve, exact))
                     {
-                        Problem = plan.Design?.Mode == WorkMode.Move ?
-                            "The game snapped this section to a different height. Try a shorter drag." :
-                            "The preview changed height. Check the elevation at the crossing.";
+                        Problem = plan.Reference?.Crossing != null ?
+                            "The preview changed height. Check the elevation at the crossing." :
+                            "The game snapped this section to a different height.";
                         continue;
                     }
                     first = span.x;
@@ -106,7 +113,7 @@ namespace Noodle.Mod
                 }
                 if (!plan.StructureMatches(em, i, road))
                 {
-                    Problem = $"The game would change the structure or side upgrades on section {i + 1}.";
+                    Problem = "The game would change the bridge, tunnel or retaining wall here.";
                     return false;
                 }
                 if (plan.Heights?.Check(em, road, ends, i, first, last) is string problem)
@@ -145,6 +152,27 @@ namespace Noodle.Mod
 #if NOODLE_SMOKE
         private RoadPlan reported;
 #endif
+
+        private static bool MatchesFork(RoadPlan plan, int i, Bezier4x3 curve)
+        {
+            // Rails use the same off-centre mouths as roads. Cities refits
+            // the end of the connector when it centres a widened junction.
+            // The actual shared node is checked separately in ConfirmCut.
+            if (plan.Design?.Mode == WorkMode.Merge)
+            {
+                var course = plan.Courses[i];
+                float width = plan.BuildType.Width;
+                return CourseSlice.Fork(course.m_Curve, curve,
+                    math.distance(course.m_StartPosition.m_Position.xz, course.m_Curve.a.xz) > .025f ? width : 0,
+                    math.distance(course.m_EndPosition.m_Position.xz, course.m_Curve.d.xz) > .025f ? width : 0);
+            }
+            if (plan.Start == null || plan.BuildType.Path) return false;
+            var start = plan.BuildType.Reverse ? plan.End : plan.Start;
+            var end = plan.BuildType.Reverse ? plan.Start : plan.End;
+            return CourseSlice.Fork(plan.Courses[i].m_Curve, curve,
+                i == 0 ? start.After?.Width ?? 0 : 0,
+                i == plan.Courses.Length - 1 ? end.After?.Width ?? 0 : 0);
+        }
 
         internal static bool OpenBridge(EntityManager em, Entity road)
         {

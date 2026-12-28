@@ -131,8 +131,31 @@ namespace Noodle.AdapterTests
                 && Matches(s.Path.At(s.Path.Length), s.B.Pose(s.LaneB));
         }
 
+        private static void CheckFavourites()
+        {
+            var catalog = new HighwayCatalog();
+            var entries = (List<HighwayCatalog.Entry>)catalog.Entries;
+            var ramp = new HighwayCatalog.Entry { Index = 1, Highway = true, Lanes = 1, PrefabName = "ramp" };
+            var rail = new HighwayCatalog.Entry { Index = 2, Track = Game.Net.TrackTypes.Train, Back = 1,
+                PrefabName = "single", Offsets = new[] { 0f } };
+            var custom = new HighwayCatalog.Entry { Index = 3, Custom = true, PrefabName = "city|road#1" };
+            entries.AddRange(new[] { ramp, rail, custom });
+            var initial = catalog.Favourites(null);
+            Check(!initial[0] && initial[1] && initial[2] && !initial[3], "Stock ramp and single two-way track are favourites");
+            string saved = catalog.ToggleFavourite(catalog.ToggleFavourite("", 1), 3);
+            entries.Reverse();
+            ramp.Index = 3;
+            custom.Index = 1;
+            custom.Name = "A translated name";
+            var reloaded = catalog.Favourites(saved);
+            Check(reloaded[1] && reloaded[2] && !reloaded[3], "Starring and unstarring survive a catalogue rebuild");
+            Check(catalog.ToggleFavourite(catalog.ToggleFavourite(saved, 3), 1) == "",
+                "Restoring defaults removes both overrides");
+        }
+
         private static void CheckBalance()
         {
+            CheckFavourites();
             var a = Highway(1, -350, 0, new float3(-120, 0, 4));
             var b = Highway(2, 200, 80, new float3(300, 0, 76));
             var end = Highway(2, 200, 80, new float3(200, 0, 76));
@@ -186,6 +209,14 @@ namespace Noodle.AdapterTests
             s.Edit("set-changeA:1");
             s.Edit("set-changeB:-1");
             Check(s.ChangeA == 1 && s.ChangeB == -1 && s.BalanceCount == 0, "Independent lane choices");
+            s.ResizeLaneChanges(2);
+            Check(s.ChangeA == 2 && s.ChangeB == -2 && HighwayLanes.ChangeApproach(true, s.ChangeA) &&
+                HighwayLanes.ChangeApproach(false, s.ChangeB), "Add before A and remove before B use both lanes");
+            s.Edit("set-changeA:0");
+            s.Edit("set-changeA:-2");
+            s.Edit("set-changeB:2");
+            Check(!HighwayLanes.ChangeApproach(true, s.ChangeA) && !HighwayLanes.ChangeApproach(false, s.ChangeB) &&
+                s.ChangeA == -2 && s.ChangeB == 2, "Manual remove after A and add after B use the same group as Balance");
             s.Balance(2);
             s.Balance(0);
             Check(s.ChangeA == 0 && s.ChangeB == 0 && s.BalanceCount == 0, "Balance off restores both roads");
@@ -217,6 +248,81 @@ namespace Noodle.AdapterTests
                     throw new Exception("Wrong composition for city traffic side and authored prefab");
             }
             Check(true, "16 road composition cases for either traffic side, mirrored pieces and flipped lanes");
+        }
+
+        private sealed class LaneSection
+        {
+            public bool Invert { get; set; }
+            public string GroupPrefabName { get; set; }
+            public string SectionPrefabName { get; set; }
+            public Dictionary<string, string> GroupOptions { get; set; } = new Dictionary<string, string>();
+        }
+
+        private static void CheckRoadBuilder()
+        {
+            LaneSection Lane(bool reverse) => new LaneSection { SectionPrefabName = "drive", Invert = reverse };
+            bool Driving(object section) => ((LaneSection)section).SectionPrefabName == "drive";
+            var median = new LaneSection();
+            var shoulder = new LaneSection();
+            var road = new List<LaneSection> { shoulder, Lane(true), Lane(true), median, Lane(false), Lane(false), shoulder };
+            road[4].GroupOptions["width"] = "4m";
+            Check(RoadBuilderLayout.Resize(road, Driving, 2, 2, 4) && road.Count == 9 &&
+                road[3] == median && road[8] == shoulder && road[5].GroupOptions["width"] == "4m" &&
+                road[4] != road[5] && road[4].GroupOptions != road[5].GroupOptions,
+                "Road Builder 2+2 to 4+2 copies independent driving lanes and preserves median and shoulders");
+            Check(RoadBuilderLayout.Resize(road, Driving, 2, 4, 1) && road.Count == 8 &&
+                road[1].Invert && road[2] == median && road[7] == shoulder,
+                "Reverse-side removal preserves all four opposing lanes");
+            Check(!RoadBuilderLayout.Resize(road, Driving, 2, 2, 3) && road.Count == 8,
+                "Unrecognized source layout stays intact");
+
+            LaneSection Car(bool reverse, string option = "") => new LaneSection
+            {
+                GroupPrefabName = "RoadBuilder.LaneGroups.CarGroupPrefab", Invert = reverse,
+                GroupOptions = { ["Lane Width"] = "4m", ["Transport Option"] = option }
+            };
+            var left = Car(true, "Transport");
+            var right = Car(false, "Transport");
+            shoulder.GroupPrefabName = "RoadBuilder.LaneGroups.ShoulderGroupPrefab";
+            var highway = new List<LaneSection> { shoulder, left, Car(true), median, Car(false), right, shoulder };
+            Check(RoadBuilderLayout.Resize(highway, Driving, 2, 2, 4) && highway.Count == 9 &&
+                highway[1] == left && highway[3] == median && highway[7] == right && highway[8] == shoulder &&
+                highway[5].GroupOptions["Transport Option"] == "" && highway[6].GroupOptions["Lane Width"] == "4m",
+                "Road Builder grouped highway creates 4+2 without counting transport options as extra lanes");
+            Check(RoadBuilderLayout.Resize(highway, Driving, 2, 4, 3) && highway[1] == left &&
+                highway[2].Invert && highway[3].Invert && highway[3].GroupOptions["Transport Option"] == "" &&
+                highway[4] == median && highway[8] == right,
+                "Changing the reverse side duplicates an inner lane and keeps the outer lane");
+            Check(RoadBuilderLayout.Resize(highway, Driving, 4, 3, 1) && highway[4] == median &&
+                highway[5] == right && highway[6] == shoulder, "Narrowing keeps the transport option at the shoulder");
+            var custom = new HighwayCatalog.Entry { Lanes = 4, Back = 2, Custom = true, RoadBuilder = true };
+            Check(HighwayCatalog.AutomaticVariant(new[] { custom }, new HighwayCatalog.Entry(), 4, 2) == custom,
+                "Reuse registered Road Builder streets");
+            var host = new HighwayCatalog.Entry { Lanes = 2, Back = 2, Highway = true };
+            custom.Highway = true;
+            var opposite = HighwayCatalog.AutomaticVariant(new[] { custom }, host, 2, 4);
+            Check(HighwayCatalog.AutomaticVariant(new[] { custom }, host, 4, 2) == custom &&
+                opposite?.Reverse == true && opposite.Lanes == 2 && opposite.Back == 4,
+                "Reuse one Road Builder 4+2 highway in either direction");
+            Check(RoadBuilderLayout.Discarded(new { Deleted = true }) &&
+                !RoadBuilderLayout.Discarded(new { Deleted = false }) && !RoadBuilderLayout.Discarded(new object()),
+                "A discarded Road Builder prefab is no longer an available layout");
+            var oneWay = new List<LaneSection> { shoulder, Car(false), Car(false), Car(false), right, shoulder };
+            var sameDirection = new List<LaneSection>(oneWay);
+            Check(RoadBuilderLayout.Resize(sameDirection, Driving, 4, 0, 8) && sameDirection.Count == 10 &&
+                sameDirection[0] == shoulder && sameDirection[8] == right && sameDirection[9] == shoulder &&
+                sameDirection.GetRange(1, 8).TrueForAll(l => !l.Invert),
+                "Merge two four-lane one-way highways into eight lanes in the same direction");
+            Check(RoadBuilderLayout.Resize(oneWay, Driving, 4, 4, 4, addReturn: true) && oneWay.Count == 10 &&
+                oneWay.GetRange(1, 4).TrueForAll(l => l.Invert) && oneWay.GetRange(5, 4).TrueForAll(l => !l.Invert) &&
+                oneWay[1].GroupOptions["Transport Option"] == "Transport" && oneWay[1].GroupOptions != right.GroupOptions &&
+                oneWay[8] == right && oneWay[0] == shoulder && oneWay[9] == shoulder,
+                "Merge opposing four-lane highways into 4+4 with mirrored outside lanes and one pair of shoulders");
+            var inverse = new List<LaneSection> { shoulder, left, Car(true), Car(true), Car(true), shoulder };
+            Check(RoadBuilderLayout.Resize(inverse, Driving, 4, 2, 4, addReturn: true) && inverse.Count == 8 &&
+                inverse[1] == left && inverse[4].Invert && !inverse[5].Invert && !inverse[6].Invert &&
+                inverse[5].GroupOptions["Transport Option"] == "" && inverse[6].GroupOptions["Transport Option"] == "Transport",
+                "Merge a reverse-authored one-way source into 4+2");
         }
 
         private static void CheckStreetVariants()
@@ -323,6 +429,68 @@ namespace Noodle.AdapterTests
             }
             var catalog = new HighwayCatalog();
             CheckStreetVariants();
+            CheckRoadBuilder();
+            {
+                var roads = new HighwayCatalog();
+                var four = Road(1, true, 4);
+                four.Prefab = new Entity { Index = 201 };
+                var pair = Road(2, true, 2);
+                pair.Prefab = new Entity { Index = 202 };
+                var both = Road(3, true, 2, 2);
+                both.Prefab = new Entity { Index = 203 };
+                ((System.Collections.Generic.List<HighwayCatalog.Entry>)roads.Entries).AddRange(new[] { four, pair, both });
+                roads.Standard[1] = 2;
+                var parts = new Piece[4];
+                for (int i = 0; i < 4; i++) parts[i] = LaneTests.Line(0, 200, 4 * i);
+                if (!HighwayLanes.TryFromCurves(new Entity { Index = 51 }, new float3(80, 0, 12),
+                    true, true, parts, out var wide, out var issue)) throw new InvalidOperationException(issue);
+                var branch = new ConnectSession();
+                branch.Pick(wide);
+                branch.Pick(StreetPick(1, true));
+                Check(roads.AutoConnector(branch, four, both) == pair, "Four lanes to two each way uses a two-lane connector");
+                branch.SuggestBalance(2, true, false);
+                Check(branch.ChangeA == -2 && branch.ChangeB == 0, "Keep B when the 4 + 2 road is missing");
+                branch.Balance(0);
+                branch.Balance(2);
+                branch.SuggestBalance(2, true, false);
+                Check(branch.ChangeA == -2 && branch.ChangeB == 0, "Toggling Balance preserves the partial layout");
+                branch.Balance(1);
+                branch.SuggestBalance(1, true, true);
+                Check(branch.ChangeA == -1 && branch.ChangeB == 1 && branch.A.Count == 4 &&
+                    branch.B.Count == 2, "One-lane S bend drops 4 to 3 and adds 2 to 3");
+                branch.Edit("curve");
+                branch.Edit("reverseA");
+                Check(branch.CanFlipCurve(true, pair) && branch.ReversedA && !branch.ReversedB &&
+                    Near(branch.CurveTurn(true, .15), Math.PI - .15) && branch.A == wide,
+                    "Flip A turns a one-way exit without swapping points or traffic");
+                var curve = new ConnectSession();
+                curve.Pick(StreetPick(1, true));
+                curve.Pick(StreetPick(2, true));
+                curve.Edit("curve");
+                curve.SuggestBalance(1, true, true);
+                var lane = curve.LaneA;
+                curve.Edit("reverseA");
+                Check(curve.CanFlipCurve(true, ramp) && curve.CanFlipCurve(false, ramp) &&
+                    curve.LaneA == lane && Near(curve.CurveTurn(true, .1), Math.PI - .1) &&
+                    Near(curve.CurveTurn(false, -.1), -.1), "One-way curve flips A alone while keeping its lane");
+                curve.Edit("reverseB");
+                Check(Near(curve.CurveTurn(false, -.1), -Math.PI + .1), "Flip B independently");
+
+                // Parallel traffic, picks directly across from one another.
+                // Neither original lane points at the other. The fork mouths
+                // determine whether the actual curve fits.
+                foreach (var command in new[] { "reverseA", "reverseB" })
+                {
+                    var across = new ConnectSession();
+                    across.Edit("curve");
+                    across.Pick(Highway(71, 0, 0, new float3(150, 0, 4)));
+                    across.Pick(Highway(72, 0, 160, new float3(150, 0, 156)));
+                    across.Edit(command);
+                    Check(across.CanAlign && across.Error == "" && !across.Loop &&
+                        across.ReversedA == (command == "reverseA") && across.ReversedB == (command == "reverseB"),
+                        "Allow the final curve fit independently of traffic direction at " + command);
+                }
+            }
             foreach (int sign in new[] { -1, 1 })
             {
                 // The wider pavement has an extra metre of shoulder on
@@ -373,6 +541,8 @@ namespace Noodle.AdapterTests
             Check(s.ConnectorChoice(railway, shared) == 0, "Street choices never carry over to tracks");
             s.ChooseConnector(shared, railway, railway);
             s.ChooseConnector(oneWayTrack, railway, railway);
+            Check(s.ConnectorChoice(railway, railway) == oneWayTrack.Index, "A single line can branch off double track");
+            s.ChooseConnector(shared, railway, railway);
             s.ChooseConnector(tram, railway, railway);
             Check(s.ConnectorChoice(railway, railway) == shared.Index, "Ignore incompatible track choices");
             s.ChooseConnector(null, railway, railway);
@@ -513,6 +683,12 @@ namespace Noodle.AdapterTests
                 "A one-way cycle path only accepts connections in its travel direction");
             var cycleB = new HighwaySection { Id = arm.Id, Path = true, Axis = arm.Axis };
             cycleB.SetPathAxis(backward: false);
+            Check(HighwayLanes.TryOpenEnd(cycleB, false, true, out var cycleEnd, out _) && cycleEnd.DestinationEnd,
+                "A one-way bicycle path can be picked at B first");
+            var backwards = new ConnectSession();
+            backwards.Pick(cycleEnd);
+            backwards.Pick(forward);
+            Check(backwards.A == forward && backwards.B == cycleEnd, "One-way paths keep traffic direction");
             var oneWay = new ConnectSession();
             oneWay.Pick(HighwayLanes.BranchPoint(cycle, .5f));
             oneWay.Pick(HighwayLanes.BranchPoint(cycleB, .5f));
@@ -569,6 +745,32 @@ namespace Noodle.AdapterTests
                     family + " bows between parallel two-way runs even with opposite edge storage");
                 double directionA = session.Path.At(0).Tx;
                 double directionB = session.Path.At(session.Path.Length).Tx;
+                void CheckSwitches()
+                {
+                    if (family != "rail") return;
+                    foreach (bool outgoing in new[] { true, false })
+                    foreach (int change in new[] { -1, 1 })
+                    {
+                        var pick = outgoing ? start : end;
+                        var host = outgoing ? first : last;
+                        var heading = session.Path.At(outgoing ? 0 : session.Path.Length);
+                        bool flip = outgoing ? session.ReversedA : session.ReversedB;
+                        bool approach = pick.ChangeTrackApproach(pick.Pose(1), heading, outgoing, change);
+                        var junction = MathUtils.Position(host.Axis, pick.Station);
+                        RoadPlan.Cut(host.Axis, host.Ends, pick.Station, junction, pick.Reversed != approach, approach,
+                            out _, out var changed);
+                        var original = changed.m_Curve;
+                        var result = RoadPlan.OffsetAxis(original, change * 2f);
+                        var far = approach ? result.a : result.d;
+                        Check((far.x > 0) == ((change < 0) != flip),
+                            "Split follows the branch and Combine widens the opposite arm at both ends of the U");
+                        var shift = result.a - original.a;
+                        Check(Near(math.length(shift), 2) && (result.b - original.b).Equals(shift) &&
+                            (result.c - original.c).Equals(shift) && (result.d - original.d).Equals(shift),
+                            "A straight switch shifts both ends and handles together without turning the tracks");
+                    }
+                }
+                CheckSwitches();
                 if (family != "street")
                     Check(Returns(session.Path) && session.Path.At(.5 * session.Path.Length).X > 72,
                         family + " turns back across the gap with a full U");
@@ -576,9 +778,11 @@ namespace Noodle.AdapterTests
                 Check(session.ReversedA && !session.ReversedB && session.Path != null &&
                     Near(session.Path.At(0).Tx, -directionA) && Near(session.Path.At(session.Path.Length).Tx, directionB),
                     family + " flips just A");
+                CheckSwitches();
                 session.Edit("reverseB");
                 Check(session.ReversedB && session.Path != null && Near(session.Path.At(session.Path.Length).Tx, -directionB) &&
                     session.A == start && session.B == end, family + " flips B without replacing either source");
+                CheckSwitches();
                 if (family != "street")
                     Check(Returns(session.Path) && session.Path.At(.5 * session.Path.Length).X < -72,
                         family + " flips both ends to turn back on the other side");
@@ -658,9 +862,42 @@ namespace Noodle.AdapterTests
                     Axis = LaneTests.Line(69, 195, 76, 0, 0).Curve, Width = width, Forward = 1, Backward = 1
                 };
                 Check(HighwayLanes.AtNode(first, node, first.Axis.d, 2, true, out var start), "Rail node pick");
+                var tracks = new HighwayCatalog();
+                var single = new HighwayCatalog.Entry { Index = 1, Prefab = new Entity { Index = 130 }, Track = first.Track,
+                    Lanes = 1, Back = 1, Offsets = new[] { 0f } };
+                var pair = new HighwayCatalog.Entry { Index = 2, Prefab = new Entity { Index = 131 }, Track = first.Track,
+                    Lanes = 1, Back = 1, Offsets = new[] { -2f, 2f } };
+                ((List<HighwayCatalog.Entry>)tracks.Entries).AddRange(new[] { single, pair });
+                if (width == 12)
+                {
+                    Check(tracks.MergeTrack(pair, pair, 0) == pair, "Two double tracks can share a stock double");
+                    var four = new HighwayCatalog.Entry { Index = 3, Prefab = new Entity { Index = 132 },
+                        Track = first.Track, Lanes = 2, Back = 2, Custom = true, Offsets = new[] { -6f, -2f, 2f, 6f } };
+                    ((List<HighwayCatalog.Entry>)tracks.Entries).Add(four);
+                    Check(tracks.MergeTrack(pair, pair, 0) == four && tracks.MergeTrack(pair, pair, four.Index) == four &&
+                        tracks.MergeTrack(pair, pair, pair.Index) == pair && tracks.MergeTrack(single, single, 0) == pair,
+                        "Merge adds physical lines on Auto and honours an explicit shared or four-line choice");
+                }
+                var host = width == 8 ? single : pair;
+                first.Type = last.Type = host.Prefab;
+                var next = new HighwaySection { Id = new Entity { Index = 25 }, Type = host.Prefab, Track = first.Track };
+                start.SetTrackDeparture(true, next);
+                int change = width == 8 ? 1 : -1;
+                var replacement = width == 8 ? pair : single;
+                Check(start.Departure == next && tracks.TrackChange(start, single, change) == replacement &&
+                    tracks.TrackChange(HighwayLanes.BranchPoint(last, .5f), single, change) == replacement,
+                    width + " m track has the same replacement at a node and on a segment");
+                Check(HighwayLanes.AtNode(first, node, first.Axis.d, 2, false, out var arrival), "Train arrival pick");
+                arrival.SetTrackDeparture(false, next);
+                Check(arrival.Departure == first && tracks.TrackChange(arrival, single, change) == replacement,
+                    "Track replacement follows the departure out of B");
                 var session = new ConnectSession();
                 session.Pick(start);
                 session.Pick(HighwayLanes.BranchPoint(last, .5f));
+                session.Edit("set-changeA:" + change);
+                Check(session.ChangeA == change && session.CanReverseA && session.ChangeB == 0 &&
+                    tracks.TrackChange(start, single, session.ChangeA) == replacement, "Track edit changes only A and keeps curve controls");
+                session.Edit("set-changeA:0");
                 foreach (string continuity in new[] { "g2", "g3" })
                 {
                     session.Edit(continuity);
@@ -672,6 +909,15 @@ namespace Noodle.AdapterTests
                         session.Path.Length - fit.Segments[fit.Segments.Count - 1].Start > 30,
                         width + " m " + continuity + " crossover leaves both switch footprints clear");
                 }
+                next.Type = replacement.Prefab;
+                if (width == 12) session.Edit("reverseA");
+                Check(tracks.TrackChange(session, true, single, -1) == single &&
+                    tracks.TrackChange(session, true, single, 1) == pair,
+                    "A mixed-width node splits its double arm and combines its single arm");
+                session.Edit("reverseA");
+                Check(tracks.TrackChange(session, true, single, -1) == null &&
+                    tracks.TrackChange(session, true, single, 1) == null,
+                    "Flipping the connector updates both track choices at the node");
             }
         }
 
@@ -868,8 +1114,73 @@ namespace Noodle.AdapterTests
                 "One lane remains when changing all other lanes");
         }
 
+        private static void CheckReselection()
+        {
+            var a = Highway(201, -350, 0, default);
+            var b = Highway(202, 200, 60, new float3(200, 0, 64.1f));
+            var otherA = Highway(203, -350, 12, new float3(0, 0, 16));
+            var otherB = Highway(204, 250, 40, new float3(250, 0, 40));
+            var pair = new ConnectSession();
+            pair.Pick(a);
+            pair.Pick(otherA, Repick.A);
+            Check(pair.A == otherA && pair.B == null && pair.LaneA == otherA.NearestLane,
+                "A is replaceable before choosing B");
+            pair.Pick(b);
+            pair.Edit("set-b:2");
+            pair.Edit("bend+");
+            int revision = pair.Revision;
+            var trial = pair.Candidate(a, Repick.A);
+            Check(trial.A == a && trial.B == b && trial.LaneB == 2 && trial.Path != null &&
+                pair.A == otherA && pair.Revision == revision && pair.Bend == trial.Bend,
+                "Previewing A leaves both original points and the bend intact");
+            Check(pair.DestinationError(b, Repick.A) != null && pair.DestinationError(otherA, Repick.A) == null,
+                "Only the held endpoint counts as already selected when replacing A");
+            pair.Pick(a, Repick.A);
+            pair.Edit("set-a:3");
+            var end = pair.Candidate(otherB, Repick.B);
+            Check(end.A == a && end.B == otherB && pair.B == b && end.LaneA == 3,
+                "A new B can be previewed without losing the selected lane at A");
+            pair.Pick(otherB, Repick.B);
+            Check(pair.A == a && pair.B == otherB && pair.LaneA == 3 && pair.Bend == trial.Bend &&
+                pair.Path != null, "Replacing B keeps A and the chosen bend");
+            pair.Reset();
+            pair.Pick(b);
+            pair.Pick(otherB, Repick.B);
+            Check(pair.PickingSource && pair.A == otherB && pair.B == null,
+                "The first selected point can be B on one-way roads");
+            pair.Pick(a);
+            Check(pair.A == a && pair.B == otherB, "Replacing B first respects the original pick order");
+        }
+
+        private static void CheckPickOrder()
+        {
+            foreach (bool reverse in new[] { false, true })
+            {
+                var start = Highway(101, reverse ? 510 : 0, 0, new float3(reverse ? 510 : 350, 0, 4), reverse);
+                var end = Highway(102, reverse ? 0 : 510, 0, new float3(reverse ? 350 : 510, 0, -4), reverse);
+                var pair = new ConnectSession();
+                pair.Pick(end);
+                pair.Edit("set-a:2");
+                var candidate = pair.Candidate(start);
+                Check(pair.PickingSource && pair.B == null && candidate.A == start && candidate.B == end &&
+                    candidate.LaneB == 2 && candidate.Path != null, "Hover orders one-way ends without changing the draft");
+                pair.Pick(start);
+                Check(pair.A == start && pair.LaneA == start.NearestLane && pair.B == end && pair.LaneB == 2 &&
+                    pair.Path != null && pair.StepBack() && pair.A == end && pair.LaneA == 2 && pair.PickingSource,
+                    "Connect normalizes reverse picks and Back keeps the first click");
+                pair.Pick(start);
+                pair.SwapEnds(end, start);
+                Check(pair.A == end && pair.LaneA == 2 && pair.B == start && pair.LaneB == start.NearestLane,
+                    "Flip A/B moves the selected lanes with their points");
+                pair.SwapEnds(start, end);
+                Check(pair.Path != null && pair.B == end && pair.LaneB == 2, "Flip twice restores the original connection");
+            }
+        }
+
         internal static void Run()
         {
+            CheckReselection();
+            CheckPickOrder();
             CheckGeometryEdits();
             CheckParallelGap();
             CheckConnectorChoices();

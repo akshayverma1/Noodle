@@ -27,6 +27,13 @@ namespace Noodle.Mod
             var eastB = P(-226, 660);
             var returnA = P(-594, 466);
             var returnB = P(-594, 630);
+            // Between the elevated ramp and the double-track fixtures.
+            var stems = new[] { P(-704, 355), P(-704, 415) };
+            var mainStart = P(-177, 681);
+            var mainEnd = P(-67, 681);
+            var singleStart = P(34, 573);
+            var singleEnd = P(130, 573);
+            HighwayCatalog.Entry sharedTrain = null;
             var arm = new float3(64, 0, 0);
             void Need(bool valid, string message)
             {
@@ -54,12 +61,16 @@ namespace Noodle.Mod
                     foreach (var type in tool.Highways.Entries)
                     {
                         if (type.Rail && !type.Custom && type.Back == 0) tracks[type.Track] = type;
+                        if (type.Track == TrackTypes.Train && type.Back == 1 && type.Offsets.Length == 1 && !type.Custom)
+                            sharedTrain = type;
                         if (!type.Path || type.Custom) continue;
                         Mod.Log.Info($"Stock path {type.Name}, width {type.Width}");
                         if (type.Back == 0) cycle = type;
                         else if (path == null || type.Name == "Pavement Path") path = type;
                     }
                     Need(path != null, "No stock path in catalog");
+                    Need(tool.Highways.PavementPath?.Width == 8 && !tool.Highways.PavementPath.Custom,
+                        "Missing recommended 8 m Wide Pavement Path");
                 }
                 if (step == 3)
                 {
@@ -84,6 +95,17 @@ namespace Noodle.Mod
                     Line(P(585, 484), P(670, 484));
                     types.Add(PracticeStreet(2, 2).Prefab);
                     var doubleTrack = tool.Highways.TrackVariant(TrackTypes.Train, true, 0);
+                    Line(singleStart, singleEnd);
+                    types.Add(sharedTrain.Prefab);
+                    foreach (var start in stems)
+                    {
+                        var switchPoint = start + new float3(110, 0, 0);
+                        Line(start, switchPoint);
+                        Line(switchPoint, switchPoint + arm);
+                        types.Add(sharedTrain.Prefab);
+                        types.Add(sharedTrain.Prefab);
+                    }
+                    Line(mainStart, mainEnd);
                     Line(westA, atA);
                     Line(atA, eastA);
                     Line(westB, eastB);
@@ -104,6 +126,65 @@ namespace Noodle.Mod
                 Need(Pathway.Through(em, first, node, GradeEdge(P(396), false)), "No shared path route");
             }));
 
+            float3 narrowEnd = default, wideEnd = default;
+            editorChecks.Enqueue(("Ramp and Connect split and combine running lines", 74, step =>
+            {
+                var a = (mainStart + mainEnd) * .5f;
+                var b = (singleStart + singleEnd) * .5f;
+                if (step == 0)
+                {
+                    SetTestAnarchy(true);
+                    Mode("split");
+                    tool.Command("exit");
+                    Need(HighwayPick.TryPick(em, GradeEdge(mainStart, true), a, WorkMode.Split, left,
+                        out var pick, out var why), why);
+                    tool.PickNetwork(pick);
+                    tool.Command("set-secondRoad:" + sharedTrain.Index);
+                    tool.Command("ramp-remove");
+                }
+                if (step == 16)
+                {
+                    Need(tool.CanBuild && tool.Design.LaneAction == -1 && tool.Pending.BuildType.Prefab == sharedTrain.Prefab &&
+                        tool.Pending.SecondType.Prefab == sharedTrain.Prefab, "Ramp track split");
+                    Mode("connect");
+                    Need(HighwayLanes.TryPick(em, GradeEdge(mainStart, true), a, out var x, out var why, true), why);
+                    Need(HighwayLanes.TryPick(em, GradeEdge(singleStart, true), b, out var y, out why, false), why);
+                    tool.Session.Pick(x);
+                    tool.Session.Pick(y);
+                    tool.Command("curve");
+                    tool.Command("swapEnds");
+                    Need(tool.Session.A == y && tool.Session.B == x, "Flip A/B lost an interior pick");
+                    tool.Command("swapEnds");
+                    tool.Command("road-" + sharedTrain.Index);
+                    tool.Command("set-changeA:-1");
+                    tool.Command("set-changeB:1");
+                }
+                if (step == 32)
+                {
+                    var plan = tool.Pending;
+                    Need(tool.CanBuild && plan?.Start.After?.Prefab == sharedTrain.Prefab &&
+                        plan.End.After?.Offsets.Length == 2, "Connect track changes");
+                    narrowEnd = em.GetComponentData<Curve>(plan.Start.Leaving).m_Bezier.d;
+                    wideEnd = em.GetComponentData<Curve>(plan.End.Leaving).m_Bezier.d;
+                    Need(math.abs(narrowEnd.z - plan.Start.ChangedTrack.a.z) < .05f &&
+                        math.abs(wideEnd.z - plan.End.ChangedTrack.a.z) < .05f,
+                        "Split at A and Combine at B should shift each straight track without rotating it");
+                    Apply("Connect split and combine on train tracks");
+                }
+                if (step == 54)
+                {
+                    var west = GradeEdge(mainStart, true);
+                    var east = GradeEdge(wideEnd, false);
+                    CheckTrackPaths("Shared train branch", RouteProbe.Chain(em, west, east, track: true), true);
+                    CheckTrackPaths("Narrowed through train", RouteProbe.Chain(em, west, GradeEdge(narrowEnd, false), track: true), true);
+                    CheckTrackPaths("Widened through train", RouteProbe.Chain(em, GradeEdge(singleStart, true), east, track: true), true);
+                    tool.Command("undoMove");
+                }
+                if (step == 74)
+                    Need(tool.CanRedo && GradeEdge(mainStart, true) == GradeEdge(mainEnd, false) &&
+                        GradeEdge(singleStart, true) == GradeEdge(singleEnd, false), "Track undo lost the original beds");
+            }));
+
             editorChecks.Enqueue(("Two-way rail crossover from a node to a track interior", 34, step =>
             {
                 if (step == 0)
@@ -114,6 +195,23 @@ namespace Noodle.Mod
                         start.AtJunction && start.Rail, "Missing rail node");
                     Need(HighwayLanes.TryPick(em, GradeEdge(westB, true), atB, out var end, out _, false, left) &&
                         end.Along && end.Rail, "Missing rail interior");
+                    Need(tool.Highways.TrackChange(start, sharedTrain, -1) == sharedTrain &&
+                        tool.Highways.TrackChange(end, sharedTrain, -1) == sharedTrain,
+                        "A double train track should offer Split at the node and between nodes");
+                    var split = new ConnectSession();
+                    split.Pick(start);
+                    split.Pick(end);
+                    split.Edit("curve");
+                    split.ChooseConnector(sharedTrain, tool.Highways.Find(start.SectionType), tool.Highways.Find(end.SectionType));
+                    split.Edit("set-changeA:-1");
+                    split.Edit("set-changeB:-1");
+                    var issue = RoadPlan.Prepare(em, World.GetExistingSystemManaged<Game.Simulation.TerrainSystem>(),
+                        split, tool.Highways, out var changed);
+                    Need(changed?.Start.After == sharedTrain && changed.End.After == sharedTrain &&
+                        changed.Start.Replacement.Id == GradeEdge(eastA, false) &&
+                        math.abs(changed.End.ChangedTrack.a.x - westB.x) < .05f &&
+                        math.abs(changed.Start.ChangedTrack.a.z - changed.Start.ChangedTrack.d.z) < .05f,
+                        "Split should narrow the east arm at A and the west half of B beside the crossover. " + issue);
                     // Flip just B to fit a short return after a long approach.
                     // Even when a node must sit inside the preferred track-bed
                     // margin, pass the curve on for native placement checks.
@@ -154,6 +252,75 @@ namespace Noodle.Mod
                 CheckTrackPaths("Train crossover", RouteProbe.Chain(em, west, east, track: true), true);
                 CheckTrackPaths("Through track A", RouteProbe.Chain(em, west, GradeEdge(eastA, false), track: true), true);
                 CheckTrackPaths("Through track B", RouteProbe.Chain(em, GradeEdge(westB, true), east, track: true), true);
+            }));
+
+            // On an unflipped U the branch lies east at both contacts.
+            // Split should narrow both eastern arms, Combine should widen
+            // both western stems. Use the native temporary edges here.
+            var doubleTrain = tool.Highways.TrackVariant(TrackTypes.Train, true, 0);
+            bool fourAvailable = doubleTrain != null && tool.Highways.TrackLayout(doubleTrain, 2) != null;
+            foreach (int lines in fourAvailable ? new[] { 1, 2, 4 } : new[] { 1, 2 })
+            foreach (bool atNode in new[] { false, true })
+            {
+                bool four = lines == 4, combine = lines > 1;
+                var where = atNode ? "at nodes" : "between nodes";
+                editorChecks.Enqueue(((combine ? "Combine" : "Split") + $" both tracks {where} on a U to {lines}", 16, step =>
+                {
+                    if (step == 0)
+                    {
+                        Mode("connect");
+                        SetTestAnarchy(true);
+                        var pair = tool.Highways.TrackVariant(TrackTypes.Train, true, 0);
+                        foreach (var at in combine && !four ? stems : new[] { returnA - arm, returnB - arm })
+                        {
+                            var id = GradeEdge(at, true);
+                            var axis = em.GetComponentData<Curve>(id).m_Bezier;
+                            var target = atNode ? em.GetComponentData<Edge>(id).m_End : id;
+                            var hit = atNode ? axis.d : (axis.a + axis.d) * .5f;
+                            Need(HighwayLanes.TryPick(em, target, hit, out var pick, out var why,
+                                tool.Session.A == null, left) && (atNode ? pick.AtJunction : pick.Along),
+                                $"Missing track {where}. " + why);
+                            tool.Session.Pick(pick);
+                        }
+                        tool.Command("curve");
+                        tool.Command("road-" + (four ? pair : sharedTrain).Index);
+                        tool.Command("set-changeA:" + (combine ? 1 : -1));
+                        tool.Command("set-changeB:" + (combine ? 1 : -1));
+                    }
+                    if (step != 16) return;
+                    var plan = tool.Pending;
+                    Need(tool.CanBuild && plan?.Start.Pose.Tx > 0 && plan.End.Pose.Tx < 0, "Missing unflipped rail U");
+                    foreach (var join in new[] { plan.Start, plan.End })
+                    {
+                        var actual = em.GetComponentData<Curve>(join.Leaving).m_Bezier;
+                        Need(math.abs(actual.a.z - actual.b.z) < .05f && math.abs(actual.a.z - actual.c.z) < .05f &&
+                            math.abs(actual.a.z - actual.d.z) < .05f && math.abs(actual.a.z - join.Position.z) > .1f,
+                            "Changing track width should shift both ends and handles together");
+                        Need(join.After?.Offsets.Length == lines &&
+                            ((actual.a.x + actual.d.x) * .5f < join.Position.x) == combine, "Wrong half of the track");
+                    }
+                    Mod.Log.Info($"U-turn preview changed both arms to {plan.End.After.Offsets.Length} running lines using {plan.End.After.Name}");
+                }));
+            }
+
+            editorChecks.Enqueue(("Merge two double train tracks into a shared or four-line track", 16, step =>
+            {
+                if (step == 0)
+                {
+                    Mode("merge");
+                    SetTestAnarchy(true);
+                    foreach (var at in new[] { returnA + arm, returnB + arm })
+                    {
+                        Need(HighwayPick.TryPick(em, GradeEdge(at, false), at, WorkMode.Merge, left,
+                            out var pick, out var why) && pick.First.Rail, "Double-track merge pick. " + why);
+                        tool.PickNetwork(pick);
+                    }
+                    tool.Command("set-taper:180");
+                }
+                if (step != 16) return;
+                var pair = tool.Highways.TrackVariant(TrackTypes.Train, true, 0);
+                var expected = tool.Highways.TrackLayout(pair, 2) ?? pair;
+                Need(tool.CanBuild && tool.Pending?.BuildType == expected, "Missing double-track merge");
             }));
 
             editorChecks.Enqueue(("U-turn between parallel two-way train lines", 49, step =>
@@ -224,8 +391,10 @@ namespace Noodle.Mod
                     var edge = GradeEdge(end, false);
                     Need(HighwayLanes.TryPick(em, edge, end, out var pick, out var why, true) && pick.Path,
                         "No outgoing cycle path. " + why);
-                    Need(pick.Opposite == 0 && !HighwayLanes.TryPick(em, edge, end, out _, out _, false),
-                        "Cycle path accepted reverse travel");
+                    Need(pick.Opposite == 0 && HighwayLanes.TryPick(em, edge, end, out var second, out _, false) &&
+                        second.OpenOneWay && !second.DestinationEnd && second.Reversed == pick.Reversed &&
+                        !HighwayLanes.TryEnd(HighwaySection.Read(em, edge, tracks: true), true, false, out _, out _),
+                        "Second click reversed traffic on a one-way cycle path");
                     var shared = tool.Highways.PathVariant(cycle.Prefab, 0, merge: true);
                     Need(shared?.CycleOnly == true && shared.Back == 1, "No two-way cycle path for a merge");
                     tool.TestRoadLimit = 0;

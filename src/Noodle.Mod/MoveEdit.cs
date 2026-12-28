@@ -80,6 +80,24 @@ namespace Noodle.Mod
             return copy;
         }
 
+        // One native section replaces the two on either side of the node.
+        internal MoveFrame Joined(Bezier4x3 axis)
+        {
+            var result = new MoveFrame(1);
+            for (int i = 0; i <= 1; ++i)
+            {
+                result.Nodes[i] = Nodes[2*i];
+                result.Corner[i] = Corner[2*i];
+                result.Positions[i] = Positions[2*i];
+                result.Degrees[i] = Degrees[2*i];
+            }
+            result.Axes[0] = axis;
+            result.Types[0] = Types[0];
+            result.Widths[0] = Widths[0];
+            result.Reverse[0] = Reverse[0];
+            return result;
+        }
+
         internal void ReplaceId(Entity old, Entity next)
         {
             if (old == Entity.Null || old == next) return;
@@ -146,6 +164,7 @@ namespace Noodle.Mod
         internal ConnectPath Path;
         internal readonly RoadRun Run;
         internal readonly int Cut, Removed, Added;
+        internal Entity ReplacementSource { get; private set; }
         private int found;
 
         internal MoveEdit(MoveFrame source, MoveFrame target, RoadRun run, MoveGesture seed)
@@ -236,7 +255,7 @@ namespace Noodle.Mod
                     return $"Section {start + i + 1} has an invalid position. Cancel the move and select it again.";
                 var points = NetworkDesign.Points(c);
                 if (curves != null) curves[i] = points;
-                if (!replay && !Seed.Whole && ThroughSolver.IntroducesFold(Seed.Survey[i], points, Target.Widths[i]))
+                if (!replay && !Seed.NodeOnly && !Seed.Whole && ThroughSolver.IntroducesFold(Seed.Survey[i], points, Target.Widths[i]))
                     return "This drag would fold the inside edge of a bend. Move a nearby node too or shorten the drag.";
                 bool fresh = i >= Cut && i < Cut + Added;
                 Entity a = fresh && i > Cut ? Entity.Null : Target.Nodes[i];
@@ -248,7 +267,19 @@ namespace Noodle.Mod
                 courses[index].m_EndPosition.m_Position = to;
                 originals[index] = fresh ? Entity.Null : Target.Ids[i];
                 types[index] = Target.Types[i];
-                ElevationProfile.KeepOffsets(em, ref courses[index], fresh ? Run.Sections[Cut].Id : originals[index]);
+                if (fresh)
+                {
+                    ReplacementSource = Run.Sections[Cut].Id;
+                    if (Removed == 2)
+                    {
+                        var other = Run.Sections[Cut + 1].Id;
+                        if (!RoadAttachments.HasUpgrades(em, ReplacementSource) && RoadAttachments.HasUpgrades(em, other))
+                            ReplacementSource = other;
+                    }
+                }
+                ElevationProfile.KeepOffsets(em, ref courses[index], fresh ? ReplacementSource : originals[index]);
+                if (fresh && Removed == 2 && RoadAttachments.Reversed(em, ReplacementSource, courses[index]))
+                    courses[index].m_Elevation = courses[index].m_Elevation.yx;
             }
             if (curves != null) Path = ConnectPath.ExistingProfile(curves);
             return null;

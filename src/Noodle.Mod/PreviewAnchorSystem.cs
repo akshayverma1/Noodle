@@ -103,7 +103,12 @@ namespace Noodle.Mod
                     if (plan.Originals == null && !sliding && math.distance(EntityManager.GetComponentData<Node>(entity).m_Position, at) > .025f)
                         continue;
                 }
-                else if (!UnchangedRoadNode(temp)) continue;
+                // A mid-section width change recreates both halves. The two
+                // original ends can now be Essential, even on the unchanged
+                // half. Pin their preview copies by identity so reduction
+                // cannot absorb the next section or move the end of a shift.
+                else if (plan.Start?.IsCutBoundary(temp.m_Original) != true &&
+                         plan.End?.IsCutBoundary(temp.m_Original) != true && !UnchangedRoadNode(temp)) continue;
                 EntityManager.AddComponentData(entity, new Fixed { m_Index = -1 });
                 anchors.Add(entity);
                 picks.Remove(temp.m_Original);

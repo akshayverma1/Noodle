@@ -32,24 +32,24 @@ namespace Noodle.Mod
 
         private void UpdateTargets()
         {
-            if (runTargets.IsCreated && targetStart == Design.Pick && targetMode == Design.Mode) return;
+            if (runTargets.IsCreated && targetStart == Anchor && targetMode == Design.Mode) return;
             targetReader.Complete();
-            targetStart = Design.Pick;
+            targetStart = Anchor;
             targetMode = Design.Mode;
             if (!runTargets.IsCreated) runTargets = new NativeParallelHashSet<Entity>(128, Allocator.Persistent);
             else runTargets.Clear();
-            if (targetStart == null || Design.Route == null) return;
-            foreach (var node in Design.Route.Targets(EntityManager))
+            if (targetStart == null || !Design.EditingRun) return;
+            foreach (var node in Design.RouteFromAnchor(ReplacingStart).Targets(EntityManager))
                 if (node != targetStart.Node) runTargets.Add(node);
         }
 
         internal bool CanEndRun(HighwayPick candidate)
         {
-            if (!Design.EditingRun || Design.Pick == null) return true;
-            if (candidate == null || candidate.Node == Design.Pick.Node ||
-                Design.Mode != WorkMode.Slope && !candidate.First.SameNetwork(Design.Pick.First)) return false;
+            if (!Design.EditingRun || Anchor == null) return true;
+            if (candidate == null || candidate.Node == Anchor.Node ||
+                Design.Mode != WorkMode.Slope && !candidate.First.SameNetwork(Anchor.First)) return false;
             UpdateTargets();
-            return candidate.FollowEdge ? Design.Route.FitsApproach(candidate) : runTargets.Contains(candidate.Node);
+            return candidate.FollowEdge ? Design.RouteFromAnchor(ReplacingStart).FitsApproach(candidate) : runTargets.Contains(candidate.Node);
         }
 
         private void CreateSlopeOverlay()
@@ -72,7 +72,7 @@ namespace Noodle.Mod
             public Buffer Output;
             public float4x4 Clip;
             public bool Underground;
-            public Entity SelectedA, SelectedB, Hover;
+            public Entity Held, Other, Hover;
             [ReadOnly] public NativeParallelHashSet<Entity> Targets;
             [ReadOnly] public EntityTypeHandle Entities;
             [ReadOnly] public ComponentTypeHandle<Node> Nodes;
@@ -117,8 +117,8 @@ namespace Noodle.Mod
                     var point = math.mul(Clip, new float4(position, 1));
                     if (point.w <= 0 || math.cmax(math.abs(point.xy)) > point.w * 1.06f) continue;
                     var node = entities[i];
-                    if (node == SelectedA || node == SelectedB || node == Hover ||
-                        SelectedA != Entity.Null && !Targets.Contains(node)) continue;
+                    if (node == Held || node == Other || node == Hover ||
+                        Held != Entity.Null && !Targets.Contains(node)) continue;
                     var attached = edges[i];
                     float sum = 0;
                     int count = 0;
@@ -149,8 +149,8 @@ namespace Noodle.Mod
                 Output = buffer,
                 Clip = camera.projectionMatrix * camera.worldToCameraMatrix,
                 Underground = Underground,
-                SelectedA = Design.Pick?.Node ?? Entity.Null,
-                SelectedB = Design.EndPick?.Node ?? Entity.Null,
+                Held = Anchor?.Node ?? Entity.Null,
+                Other = Replacing == Repick.None ? Design.EndPick?.Node ?? Entity.Null : Entity.Null,
                 Hover = hover?.Node ?? Entity.Null,
                 Targets = runTargets,
                 Entities = GetEntityTypeHandle(),
@@ -172,13 +172,13 @@ namespace Noodle.Mod
             return draw;
         }
 
-        // A direct node hit always wins. Once A is picked, hovering anywhere
+        // A direct node hit always wins. Once one end is fixed, hovering anywhere
         // on an edge extends the selection through that edge to its far node.
         internal HighwayPick SlopeEnd(Entity hit, HighwayPick nearest)
         {
-            if (Design.Pick == null || !EntityManager.HasComponent<Edge>(hit)) return nearest;
+            if (Anchor == null || !EntityManager.HasComponent<Edge>(hit)) return nearest;
             var ends = EntityManager.GetComponentData<Edge>(hit);
-            var target = Design.Route.Across(EntityManager, ends, nearest.Node);
+            var target = Design.RouteFromAnchor(ReplacingStart).Across(EntityManager, ends, nearest.Node);
             if (target == Entity.Null) return null;
             if (target != nearest.Node || nearest.First.Id != hit)
             {

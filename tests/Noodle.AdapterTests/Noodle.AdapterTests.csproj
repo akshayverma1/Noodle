@@ -14,6 +14,7 @@
     <Compile Include="../../src/Noodle.Mod/SectionSearch.cs" Link="SectionSearch.cs" />
     <Compile Include="../../src/Noodle.Mod/HighwayLanes.cs" Link="HighwayLanes.cs" />
     <Compile Include="../../src/Noodle.Mod/HighwayCatalog.cs" Link="HighwayCatalog.cs" />
+    <Compile Include="../../src/Noodle.Mod/RoadBuilderLayout.cs" Link="RoadBuilderLayout.cs" />
     <Compile Include="../../src/Noodle.Mod/PreviewArrows.cs" Link="PreviewArrows.cs" />
     <Compile Include="../../src/Noodle.Mod/LaneTransition.cs" Link="LaneTransition.cs" />
     <Compile Include="../../src/Noodle.Mod/HighwaySection.cs" Link="HighwaySection.cs" />

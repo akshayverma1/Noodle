@@ -7,6 +7,8 @@ using Unity.Mathematics;
 
 namespace Noodle.Mod
 {
+    internal enum LaneAlignment { Keep, Left, Center, Right }
+
     internal sealed partial class RoadRun
     {
         internal static Bezier4x3 TranslateEnds(Bezier4x3 c, float3 start, float3 end) =>
@@ -146,6 +148,26 @@ namespace Noodle.Mod
 
             internal float3 Mouth(Bezier4x3 trunk) => TrunkFirst ? trunk.d : trunk.a;
 
+            // Move the unselected ramp in the local frame of the selected
+            // arm. Keep both components of its offset, including overlap,
+            // and its angle to that arm. The far controls stay untouched.
+            internal Bezier4x3 FollowRoad(Bezier4x3 before, Bezier4x3 after, Bezier4x3 side, bool start)
+            {
+                bool first = TrunkFirst;
+                float2 Forward(Bezier4x3 c) => math.normalizesafe(first ? c.b.xz - c.a.xz : c.d.xz - c.c.xz);
+                var oldDir = Forward(before);
+                var newDir = Forward(after);
+                float2 Move(float2 p)
+                {
+                    var delta = p - (first ? before.a.xz : before.d.xz);
+                    return (first ? after.a.xz : after.d.xz) + newDir * math.dot(delta, oldDir) +
+                        MathUtils.Right(newDir) * math.dot(delta, MathUtils.Right(oldDir));
+                }
+                if (start) { side.a.xz = Move(side.a.xz); side.b.xz = Move(side.b.xz); }
+                else { side.d.xz = Move(side.d.xz); side.c.xz = Move(side.c.xz); }
+                return side;
+            }
+
             // Change the near control only. Preserve the distant attachment,
             // its tangent, the local handle length and the vertical profile.
             internal Bezier4x3 AlignSide(Bezier4x3 trunk, Bezier4x3 side, bool start)
@@ -177,6 +199,19 @@ namespace Noodle.Mod
                 if (i == anchor) initial = correction;
             }
             for (int i = 0; i < offsets.Length; ++i) offsets[i] -= initial;
+        }
+
+        internal static float GuideOffset(float[] lanes, LaneAlignment alignment) =>
+            lanes.Length == 0 ? 0 : alignment == LaneAlignment.Left ? lanes[0] :
+            alignment == LaneAlignment.Right ? lanes[lanes.Length - 1] :
+            (lanes[0] + lanes[lanes.Length - 1]) * .5f;
+
+        // Measure the stagger perpendicular to the join, so an existing
+        // off-centre width change survives fitting in either pick order.
+        internal static float Stagger(Bezier4x3 a, Bezier4x3 b)
+        {
+            var forward = math.normalizesafe(math.normalizesafe(a.d.xz - a.c.xz) + math.normalizesafe(b.b.xz - b.a.xz));
+            return math.dot(a.d.xz - b.a.xz, MathUtils.Right(forward));
         }
 
         // Fit a single line between opposing lanes. The prefab axis can lie

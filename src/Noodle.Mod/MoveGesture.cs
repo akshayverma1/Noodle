@@ -12,7 +12,7 @@ namespace Noodle.Mod
     {
         internal readonly MoveFrame Before;
         internal readonly int Pivot, Insert;
-        internal readonly bool Whole, Single, Interior;
+        internal readonly bool Whole, Single, Interior, NodeOnly;
         internal readonly double? Start, End;
         internal readonly LanePose[] Knots;
         internal readonly double[] Stations;
@@ -24,11 +24,22 @@ namespace Noodle.Mod
         {
             get
             {
-                if (Whole || Single) return false;
+                if (NodeOnly || Whole || Single) return false;
                 for (int i = 0; i < Grips.Length; ++i)
                     if (!Grips[i] && (i > 0 || !Start.HasValue) && (i < Grips.Length - 1 || !End.HasValue)) return true;
                 return false;
             }
+        }
+
+        // A topology edit uses the same native preview and history as a drag,
+        // but never needs an elastic fit or a stiffness adjustment.
+        internal MoveGesture(MoveFrame before, float3 origin)
+        {
+            NodeOnly = true;
+            Before = before;
+            Origin = origin;
+            Pivot = 1;
+            Grips = new[] { false, true, false };
         }
 
         internal MoveGesture(EntityManager em, RoadRun run, NetworkDesign design, HighwayPick pick, HashSet<Entity> selection)

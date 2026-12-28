@@ -9,14 +9,14 @@ using Buffer = Game.Rendering.OverlayRenderSystem.Buffer;
 
 namespace Noodle.Mod
 {
-    // Changes to other assets and losses on a split need confirmation.
+    // Changes to other assets need confirmation.
     // Track the originals and the action, so an old button cannot consent to
     // a different demolition on a later frame.
     internal sealed class PreviewImpact
     {
-        internal enum Change { RemoveBuilding, RemoveSection, ChangeSection, MergeNode, RemoveDecoration }
-        private HashSet<(Entity Id, Change Kind, string Detail)> current = new HashSet<(Entity, Change, string)>();
-        private HashSet<(Entity Id, Change Kind, string Detail)> previous = new HashSet<(Entity, Change, string)>();
+        internal enum Change { RemoveBuilding, RemoveSection, ChangeSection, MergeNode }
+        private HashSet<(Entity Id, Change Kind)> current = new HashSet<(Entity, Change)>();
+        private HashSet<(Entity Id, Change Kind)> previous = new HashSet<(Entity, Change)>();
         internal int Revision { get; private set; }
         internal bool RequiresConsent => current.Count > 0;
         internal string UpgradeNote;
@@ -31,23 +31,9 @@ namespace Noodle.Mod
             UpgradeNote = null;
         }
 
-        internal void Note(Entity id, Change kind, string detail = null)
+        internal void Note(Entity id, Change kind)
         {
-            if (id != Entity.Null) current.Add((id, kind, detail));
-        }
-
-        internal void InspectDecoration(EntityManager em, Entity source, Entity preview, bool reversed, bool copyOnly)
-        {
-            var missing = RoadAttachments.UpgradeWarning(em, source, preview, reversed, copyOnly);
-            if (missing == null) return;
-            if (copyOnly) UpgradeNote ??= missing;
-            else
-            {
-                // Explain the loss needing confirmation even if another
-                // edge already produced a nonblocking advisory.
-                UpgradeNote = missing;
-                Note(source, Change.RemoveDecoration, missing);
-            }
+            if (id != Entity.Null) current.Add((id, kind));
         }
 
         internal void Finish()
@@ -78,7 +64,10 @@ namespace Noodle.Mod
                 {
                     int end = i + 1 == plan.CopySources.Length ? geometry.Count : geometry.First(i + 1);
                     while (part < end)
-                        InspectDecoration(em, plan.CopySources[i], geometry.Roads[part++], plan.CopyFlipped, true);
+                    {
+                        UpgradeNote ??= RoadAttachments.UpgradeWarning(em, plan.CopySources[i], geometry.Roads[part], plan.CopyFlipped, true);
+                        ++part;
+                    }
                 }
             }
             if (plan.Design?.Mode == WorkMode.Smooth || plan.Move != null)
@@ -103,11 +92,9 @@ namespace Noodle.Mod
                 for (int i = 0; i < count; ++i)
                 {
                     var source = plan.Replaced?.Id ?? plan.Move.Run.Sections[start + i].Id;
-                    if (plan.Move?.Removed == 1)
+                    if (plan.Move != null)
                     {
                         Access |= RoadAttachments.HasAccess(em, source);
-                        InspectDecoration(em, source, first, false, false);
-                        InspectDecoration(em, source, last, false, false);
                         if (!RoadAttachments.KeepsBranches(em, source, first, last)) return false;
                         continue;
                     }

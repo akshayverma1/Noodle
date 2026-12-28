@@ -7,12 +7,12 @@ const editKey = bindValue("noodle", "editKey", 0);
 const markers = bindValue("noodle", "markers", "{}");
 const iconHost = window.noodlePreviewIcons || "coui://noodle-icons/";
 const logo = "logo-small";
-const icon = name => h("div", { className: "noodle-icon noodle-icon-" + name,
-    "aria-hidden": true, style: { backgroundImage: "url('" + iconHost + name + ".svg')" } });
+const icon = (name, angle = 0, tint = false) => h("div", { className: "noodle-icon noodle-icon-" + name,
+    "aria-hidden": true, style: { [tint ? "maskImage" : "backgroundImage"]: "url('" + iconHost + name + ".svg')",
+        transform: angle ? "rotate(" + angle + "deg)" : undefined } });
 const named = (name, label) => div("noodle-row noodle-named", icon(name), h("span", null, label));
 function iconButton(label, glyph, action, tip, active = false) {
-    return button(icon(glyph), action, "noodle-action" + (active ? " noodle-selected" : ""), false, tip,
-        { "aria-label": label, "aria-pressed": active });
+    return pressButton(icon(glyph), action, active, "noodle-action", tip, false, { "aria-label": label });
 }
 const div = (className, ...children) => h("div", { className }, ...children);
 // Only visible siblings create gaps. A missing first row or footer must
@@ -27,6 +27,7 @@ const signed = n => (n > .005 ? "+" : "") + format(n);
 const metres = n => format(n, 1) + " m";
 const percent = n => signed(n) + "%";
 const lanes = n => n + (n === 1 ? " lane" : " lanes");
+const tracks = n => n + (n === 1 ? " track" : " tracks");
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const help = (text, title) => ({ "data-noodle-tip": text || undefined, "data-noodle-title": title || undefined });
 const confirmEdit = e => e.key === "Enter" || e.key === "Return" || e.code === "NumpadEnter" ||
@@ -42,19 +43,30 @@ function button(label, action, classes = "", disabled = false, tip = "", attrs =
         ...attrs
     }, label);
 }
-function checkbox(label, checked, action, tip) {
+function pressButton(label, action, active, classes, tip, disabled = false, attrs = {}) {
+    return button(label, action, classes + (active ? " noodle-selected" : ""), disabled, tip,
+        { "aria-pressed": !!active, ...attrs });
+}
+function fieldButton(label, action, active, tip, disabled = false, title) {
+    return pressButton(label, action, active, "noodle-quiet noodle-fit", tip, disabled,
+        title ? { "aria-label": title } : {});
+}
+function checkbox(label, checked, action, tip, disabled = false) {
     return button(div("noodle-row", div("noodle-check", checked ? icon("check") : null), label),
-        action, "noodle-quiet noodle-check-button", false, tip,
+        action, "noodle-quiet noodle-check-button", disabled, tip,
         { role: "checkbox", "aria-label": label, "aria-checked": !!checked });
 }
 function option(label, action, selected, tip = "", disabled = false) {
-    return button(label, action, selected ? "noodle-selected" : "noodle-option", disabled, tip, { "aria-pressed": selected });
+    return pressButton(label, action, selected, "noodle-option", tip, disabled);
 }
-const toggle = (...buttons) => div("noodle-row noodle-toggle" + (buttons.length === 2 ? " noodle-pair" : ""), ...buttons);
+const toggle = (...buttons) => div("noodle-row noodle-toggle" +
+    (buttons.length === 2 ? " noodle-pair" : buttons.length === 4 ? " noodle-quad" : ""), ...buttons);
+const shapeToggle = (...buttons) => div("noodle-row noodle-shape-row", toggle(...buttons));
 const sideToggle = (right, tip) => toggle(option("Left", "left", !right, tip("left")), option("Right", "right", right, tip("right")));
 const row = (label, control, tip = "") => h("div", { className: "noodle-row noodle-choice", ...help(tip, label) },
     div("noodle-label", label), control);
-const badge = id => div("noodle-badge noodle-" + id.toLowerCase(), id.toUpperCase());
+const badge = (id, pending = false) => div("noodle-badge noodle-" + id.toLowerCase() +
+    (pending ? " noodle-pending" : ""), id.toUpperCase());
 const modes = ["Connect", "Ramp", "Divide", "Move", "Draw", "Smooth", "Merge", "Slope", "Parallel"];
 const toolbarOrder = [3, 4, 0, 1, 2, 6, 7, 5, 8];
 const shortcut = bindValue("noodle", "shortcut", "");
@@ -62,11 +74,11 @@ const version = bindValue("noodle", "version", "");
 const instructions = [
     "Pick two points on roads, tracks or paths. You can use existing junctions. Join them with a straight, a curve or a loop.",
     "Choose where traffic leaves or joins the main road. Pick a track or path to make a branch.",
-    "Split a two-way road or track into two one-way sections, or fork a path into two paths.",
+    "Divide a road into two one-way roads, split a two-way track or fork a path.",
     "Drag a node or a section between nodes. Shift-click to move several nodes together. Alt-click a node to switch between sharp and smooth.",
     "Click to place points and drag to adjust the curve. Press Enter to pause or Build to place the road, track or path.",
     "Pick two nodes to smooth out the bends between them. Both ends stay in place.",
-    "Join two open paths, or pick two one-way roads or tracks with opposing traffic.",
+    "Join two one-way roads, two opposing tracks or two open paths.",
     "Pick the first node, then hover to preview the route through junctions and road changes. Click to set the other end.",
     "Pick two nodes to copy the road, track or path between them. Drag across the original to switch sides."
 ];
@@ -275,8 +287,7 @@ function Slider({ id, label, value, range, precision, preset }) {
 // Cancelling a live numeric edit must also restore the original automatic mode.
 function autoFit(action, active, tip, bend) {
     return {
-        prefix: button("Auto", action, "noodle-quiet noodle-fit" + (active ? " noodle-selected" : ""),
-            !!bend && active, tip, bend ? { "aria-label": "Reset bend " + bend } : { "aria-pressed": !!active }),
+        prefix: fieldButton("Auto", action, active, tip, !!bend && active, bend && "Reset bend " + bend),
         restore: active ? () => command(action) : null
     };
 }
@@ -450,7 +461,8 @@ function description(c, i, spec) {
     if (!i) return "";
     if (c.groups[i] === 4) return (c.back[i] ? "Path · " : "One-way path · ") + metres(c.widths[i]) + " wide";
     if (c.groups[i] === 3) {
-        const rails = c.trackCounts?.[i] === 2 ? "Double" : "Single";
+        const count = c.trackCounts?.[i];
+        const rails = count > 2 ? tracks(count) : count === 2 ? "Double" : "Single";
         return rails + (c.back[i] ? " · Two-way" : " · One-way") + " · " + metres(c.widths[i]) + " wide";
     }
     let n = c.counts[i], reverse = c.back[i];
@@ -471,6 +483,7 @@ function fits(c, i, count, back) {
 }
 
 function connectorHelp(s, c) {
+    if (s.pickingSource) return "Match the destination at B until you pick the starting end at A.";
     if (!s.sourceA) return "Match the roads you pick. If they differ, use the one with fewer lanes." +
         (s.savedRoadChoices ? " This also resets your saved highway and street choices." : "");
     if (c.groups[s.sourceA] === 4) return "Continue with the path at A.";
@@ -482,6 +495,9 @@ function connectorHelp(s, c) {
     if (!s.sourceB && oneWayEnd("A")) return oneWayTip("A");
     if (!s.sourceB) return "Start with the road at A. If the road at B has fewer lanes, use that one.";
     if (s.sourceA === s.sourceB) return "Continue with the road you picked at both A and B.";
+    if (!!c.back[s.sourceA] !== !!c.back[s.sourceB] && s.suggestedRoad && !c.back[s.suggestedRoad] &&
+        c.counts[s.suggestedRoad] === Math.min(s.countA, s.countB))
+        return "Use " + lanes(c.counts[s.suggestedRoad]) + " one way. Count only lanes in the selected direction at A and B.";
     const total = i => c.counts[i] + c.back[i];
     const match = s.suggestedRoad;
     if (match !== s.sourceA && match !== s.sourceB) return "Choose a road that fits both ends.";
@@ -504,10 +520,9 @@ function pickerSpec(s, c, id) {
         id, track, path, label: path ? "Connector path" : track ? "Connector track" : "Connector road",
         index: s.road || (s.suggestedRoad ?? s.sourceA), choice: s.road,
         automatic: "Auto", autoTip: connectorHelp(s, c), autoName: s.suggestedRoad,
-        accept: path ? i => pathway(i) && c.back[i] === s.backA : track ? i => c.trackKinds[i] === c.trackKinds[s.sourceA] &&
-            c.counts[i] === c.counts[s.sourceA] && c.back[i] === c.back[s.sourceA] : road,
-        recommended: [...new Set([track || path ? 0 : c.ramp, s.sourceA, s.sourceB].filter(i => i > 0 && c.names?.[i]))],
-        sourceA: s.sourceA, sourceB: s.sourceB, countA: s.countA, countB: s.countB, connectorLanes: s.connectorLanes
+        accept: path ? i => pathway(i) && c.back[i] === s.backA : track ? i => c.trackKinds[i] === c.trackKinds[s.sourceA] : road,
+        sourceA: s.pickingSource ? 0 : s.sourceA, sourceB: s.pickingSource ? s.sourceA : s.sourceB,
+        countA: s.countA, countB: s.pickingSource ? s.countA : s.countB, connectorLanes: s.connectorLanes
     };
     if (id === "firstRoad" || id === "secondRoad") {
         const merge = s.mode === 6, split = s.mode === 1, first = id === "firstRoad";
@@ -520,26 +535,65 @@ function pickerSpec(s, c, id) {
         if (s.trackKind) return {
             ...selection, track: true, automatic: "Auto",
             label: merge ? "Two-way track" : split ? "Branch track" : first ? "Outbound track" : "Inbound track",
-            autoTip: merge ? "Use a double track when available so both directions can run at once." :
+            autoTip: merge ? "Match the combined running lines when available, otherwise use a two-way track." :
                 "Use a one-way track of the same kind as the main line.",
-            accept: i => c.trackKinds?.[i] === s.trackKind && c.counts[i] === 1 && c.back[i] === (merge ? 1 : 0)
+            accept: i => c.trackKinds?.[i] === s.trackKind && (split || (merge ? c.back[i] > 0 : c.counts[i] === 1 && c.back[i] === 0))
+        };
+        if (first && merge && s.oneWayMerge) return {
+            ...selection, label: "Merged road", automatic: "Auto",
+            autoTip: "Add the lane counts of both approaches. Choose an asymmetric road to include a return direction.",
+            accept: i => road(i) && c.counts[i] !== c.back[i]
         };
         if (first && merge) return {
-            ...selection, label: "Two-way road", automatic: "Match both directions",
+            ...selection, label: "Two-way road", automatic: "Auto",
+            autoTip: "Match the number of lanes in each direction.",
             accept: i => road(i) && c.back[i] > 0 && fits(c, i, s.outbound, s.inbound)
         };
         const count = split ? (s.laneAction > 0 ? s.commonLanes : s.throughLanes) : first ? s.outbound : s.inbound;
         return {
             ...selection, automatic: "Match the main road",
-            label: split ? (first ? "Main road" : "Ramp road") : (first ? "Outbound road" : "Inbound road"),
+            label: split ? (first ? "Main road" : "Ramp road") : s.oneWayDivide ? (first ? "Left road" : "Right road") :
+                (first ? "Outbound road" : "Inbound road"),
             accept: i => road(i) && (split && !first ? c.back[i] === 0 && c.counts[i] <= s.rampLimit
                 : fits(c, i, count, split ? s.inbound : 0))
         };
     }
     const end = id.slice(-1);
-    return { id, index: s[id], choice: s["choice" + end], label: "Road after " + end,
+    return { id, index: s[id], choice: s["choice" + end], label: "Road " + laneLocation(end, s["change" + end]),
         automatic: "Match the original road",
         accept: i => road(i) && fits(c, i, s["count" + end] + s["change" + end], s["back" + end]) };
+}
+function searchField(items, byDirection, value, search, editor) {
+    const tip = byDirection ? "Try a name, two-way or 8 m." : "Try a name, a lane count or a width like 12 m.";
+    const update = event => search(event.currentTarget.value);
+    return h("div", { className: "noodle-row noodle-search-row", ...help(tip + " Press Enter when one result remains.") },
+        div("noodle-row noodle-search-box", h("input", {
+            className: "noodle-search", type: "text", placeholder: byDirection ? "Name, direction or width" : "Name, lanes or width",
+            value, "aria-label": "Search " + items, onChange: update, onInput: update,
+            onFocus: e => editor.focus(e.currentTarget), onBlur: editor.end, onKeyDown: editor.keyDown
+        }), icon("search")),
+        value ? button("Clear", () => search(""), "noodle-quiet", false, "Clear the search and keep your filters.") : null);
+}
+function networkGroup(title, entries, spec, c, choose) {
+    if (!entries.length) return null;
+    return div("noodle-" + title.toLowerCase(), div("noodle-road-heading", title), ...entries.map(i => {
+        const label = roadName(c, i), detail = description(c, i, spec);
+        const from = i === spec.sourceA, to = i === spec.sourceB;
+        const role = from && to ? "A + B" : from ? "A" : to ? "B" : "";
+        const kind = spec.path ? "path" : spec.track ? "track" : "road";
+        const tip = from && to ? "Use the " + kind + " at both ends." : role ? "Use the " + kind + " at " + role + "." :
+            spec.id === "road" && i === c.ramp ? "A single lane for an exit or an entrance." : detail;
+        const selected = spec.choice === i, favourite = !!c.favourites?.[i];
+        const starLabel = favourite ? "Remove " + label + " from favourites" : "Add " + label + " to favourites";
+        return h("div", { key: i, className: "noodle-row noodle-network-row" + (selected ? " noodle-selected" : "") },
+            pressButton(div("noodle-row noodle-road-line",
+                div("noodle-road-info", div("noodle-road-name", label), div("noodle-secondary", detail)),
+                role ? div("noodle-road-end", role) : null),
+                () => choose(i), selected, "noodle-list-item", tip, false,
+                { key: i, "data-noodle-title": label }),
+            pressButton(icon(favourite ? "starFilled" : "star", 0, true), "favourite-" + i, favourite, "noodle-favourite",
+                favourite ? "Remove from favourites." : "Add to favourites.", false, { "aria-label": starLabel }));
+    }));
 }
 function RoadMenu({ spec, catalog: c, close, scrolled }) {
     const [filter, search] = useState("");
@@ -553,7 +607,7 @@ function RoadMenu({ spec, catalog: c, close, scrolled }) {
             return;
         }
         editor.end();
-        if (save) matches[0].props.onClick();
+        if (save) choose(matches[0]);
         else close();
     });
     const choose = i => {
@@ -564,52 +618,35 @@ function RoadMenu({ spec, catalog: c, close, scrolled }) {
     const matches = [], counts = [0, 0, 0, 0, 0];
     const drawing = spec.id === "drawRoad";
     const items = drawing ? "roads, tracks and paths" : spec.path ? "paths" : spec.track ? "tracks" : "roads";
+    const byDirection = drawing || spec.track || spec.path;
     const normalize = text => text.toLowerCase().replace(/[-‐‑]/g, " ").replace(/(\d)\s*m\b/g, "$1 m");
     const words = normalize(filter).trim().split(/\s+/);
-    const suggested = spec.recommended || [];
-    // A road can be the stock ramp, A and B all at once. Give each
-    // unlocked prefab one result across search and recommendations.
-    const order = [...suggested];
-    for (let i = 1; i < (c.names?.length || 0); ++i) if (!suggested.includes(i)) order.push(i);
-    let recommended = 0;
-    for (const i of order) {
+    // Search and Enter operate on unique catalog entries, even when the
+    // same network also appears under Recommended or Favourites.
+    for (let i = 1; i < (c.names?.length || 0); ++i) {
         if (!spec.accept(i)) continue;
         counts[0]++;
         counts[c.groups[i]]++;
         if (group && c.groups[i] !== group || direction === 1 && c.back[i] || direction === 2 && !c.back[i]) continue;
         const label = roadName(c, i), detail = description(c, i, spec);
         const family = c.groups[i] === 3 ? "track rail " + ({ 1: "train railway", 2: "tram", 4: "subway metro" }[c.trackKinds[i]] || "") :
-            c.groups[i] === 4 ? "path pathway" : c.groups[i] === 1 ? "highway" : "street road";
+            c.groups[i] === 4 ? (c.back[i] ? "path pathway two-way" : "path pathway") : c.groups[i] === 1 ? "highway" : "street road";
         const search = normalize(label + " " + detail + " " + family +
             (c.custom?.[i] ? " custom road builder" : ""));
         if (!words.every(w => search.includes(w))) continue;
-        if (suggested.includes(i)) ++recommended;
-        const from = i === spec.sourceA, to = i === spec.sourceB;
-        const role = from && to ? "A + B" : from ? "A" : to ? "B" : "";
-        const kind = spec.path ? "path" : spec.track ? "track" : "road";
-        const tip = from && to ? "Use the " + kind + " at both ends." : role ? "Use the " + kind + " at " + role + "." :
-            spec.id === "road" && i === c.ramp ? "A single lane for an exit or an entrance." : detail;
-        matches.push(button(div("noodle-row noodle-road-line",
-            div("noodle-road-info", div("noodle-road-name", label), div("noodle-secondary", detail)),
-            role ? div("noodle-road-end", role) : null),
-            () => choose(i), "noodle-list-item" + (spec.choice === i ? " noodle-selected" : ""), false, tip,
-            { key: i, "aria-pressed": spec.choice === i, "data-noodle-title": label }));
+        matches.push(i);
     }
+    const ends = [...new Set([spec.sourceA, spec.sourceB])].filter(i => matches.includes(i));
+    const section = (title, entries) => networkGroup(title, entries, spec, c, choose);
     return div("noodle-panel noodle-picker",
         div("noodle-row noodle-header", div("noodle-title", spec.label), iconButton("Close", "close", close, "Close the list and keep your selection.")),
         div("noodle-picker-top",
-            button(spec.automatic, () => choose(0), "noodle-auto" + (!spec.choice ? " noodle-selected" : ""), false,
+            pressButton(spec.automatic, () => choose(0), !spec.choice, "noodle-auto",
                 spec.autoTip || (spec.id === "drawRoad" ? "Snap to a road, track or path to continue with its type." :
-                    "Match the original road and the number of lanes you need."),
-                { "aria-pressed": !spec.choice, "data-noodle-title": spec.autoName ? "Auto · " + roadName(c, spec.autoName) :
+                    "Match the original road and the number of lanes you need."), false,
+                { "data-noodle-title": spec.autoName ? "Auto · " + roadName(c, spec.autoName) :
                     spec.id === "road" ? "Choose automatically" : spec.automatic }),
-            spec.track ? null : h("div", { className: "noodle-row noodle-search-row", ...help(drawing ? "Try tram, two-way or 12 m. Press Enter when one result remains." : "Try a name, a lane count or a width like 12 m. Press Enter when one result remains.") },
-                icon("search"), h("input", {
-                className: "noodle-search", type: "text", placeholder: drawing ? "Name, direction or width" : "Name, lanes or width", value: filter,
-                "aria-label": "Search " + items, onChange: e => search(e.currentTarget.value), onInput: e => search(e.currentTarget.value),
-                onFocus: e => editor.focus(e.currentTarget), onBlur: editor.end,
-                onKeyDown: editor.keyDown
-            }), filter ? button("Clear", () => search(""), "noodle-quiet", false, "Clear the search and keep your filters.") : null),
+            searchField(items, byDirection, filter, search, editor),
             spec.track || spec.path ? null : toggle(...(drawing ? ["All", "Highways", "Streets", "Tracks", "Paths"] : ["All", "Highways", "Streets"]).map((name, i) =>
                 option(name, () => setGroup(i), i === group, !counts[i] ? "No matching " + name.toLowerCase() + " are unlocked." :
                     ["Show all available " + items + ".", "Show highways, including one-way ramps.",
@@ -618,11 +655,10 @@ function RoadMenu({ spec, catalog: c, close, scrolled }) {
             !spec.track && !spec.path && (spec.id === "road" || drawing) ? toggle(...["Any direction", "One-way", "Two-way"].map((name, i) =>
                 option(name, () => setDirection(i), i === direction, ["Show both one-way and two-way options.",
                     "Show routes that carry traffic in one direction.", "Show routes that carry traffic in both directions."][i]))) : null),
-        recommended ? div("noodle-recommended", div("noodle-road-heading", "Recommended"),
-            ...matches.slice(0, recommended),
-            matches.length > recommended ? div("noodle-road-heading", "Other " + items) : null) : null,
+        section("Recommended", ends),
         h("div", { className: "noodle-road-list", key: group + "-" + direction + "-" + filter, onScroll: scrolled },
-            ...matches.slice(recommended),
+            section("Favourites", matches.filter(i => c.favourites?.[i])),
+            section("All", matches),
             matches.length === 0 ? div("noodle-empty", counts[0] ?
                 "No " + items + " match these filters." : spec.path ? "No matching paths are unlocked." :
                 spec.track ? "No matching tracks are unlocked." : "No unlocked roads match this lane layout.") : null));
@@ -633,6 +669,7 @@ function laneTip(s, end) {
     const exit = end === "A", selected = exit ? s.a : s.b;
     if (!selected) return "";
     const count = s["count" + end], changing = s["existing" + end];
+    if (s.pickingSource) return "B uses lane " + selected + " of " + count + ".";
     const range = (lane, total, n) => {
         const first = lane === 1 ? 1 : total - n + 1;
         return first + "–" + (first + n - 1);
@@ -641,7 +678,9 @@ function laneTip(s, end) {
         const name = changing === 1 ? "Lane " + selected : "Lanes " + range(selected, count, changing);
         return name + (exit ? changing === 1 ? " ends" : " end" : changing === 1 ? " begins" : " begin") + " at " + end + ".";
     }
-    const n = s.connectorLanes, merge = !exit && s.alongB && s.changeB && s.mergeLane > 0;
+    const n = s.connectorLanes, merge = !exit && s.alongB && s.changeB > 0 && s.mergeLane > 0;
+    const first = s["firstLane" + end];
+    if (first > 0) return end + " uses lanes " + first + "–" + (first + n - 1) + " of " + count + ".";
     const total = merge ? count + s.changeB : count;
     const group = n > 1 && (merge ? s.changeB : -s.changeA) === n;
     if (group && (merge || exit && s.alongA))
@@ -657,7 +696,7 @@ function roadControl(s, c, id, open, compact = false) {
     const detail = index ? description(c, index, spec) : waiting ? "Match the first pick" : id === "road" && (s.existingA || s.existingB) ?
         lanes(s.existingA || s.existingB) + " · One-way" : "";
     const action = () => open(id);
-    const tip = spec.path ? spec.autoTip :
+    const tip = spec.path || spec.track && s.pickingSource ? spec.autoTip :
         spec.track ? id === "road" ? "Choose a matching track or use Auto to continue the track at A." : spec.autoTip : id === "road" && s.a ? [laneTip(s, "A"), laneTip(s, "B")].filter(Boolean).join(" ") +
         " Drag A or B to change lanes. Count from the driver’s left." : waiting ?
         "Choose a road or let Auto match your picks. Snap to the network you want to continue." :
@@ -684,10 +723,9 @@ function alignment(s) {
         if (!delta) return div("noodle-secondary noodle-aligned", id + " aligned");
         const side = delta < 0 ? "left" : "right";
         const shift = metres(Math.abs(delta));
-        return button("Align " + id + " · " + shift, "align" + id, "noodle-quiet" + (align ? " noodle-selected" : ""), false,
+        return pressButton("Align " + id + " · " + shift, "align" + id, align, "noodle-quiet",
             "Shift the narrower section " + shift + " " + side + " to line up the through lanes at " + id +
-            ". The whole section moves sideways. Turn this off to leave it in place.",
-            { "aria-pressed": !!align });
+            ". The whole section moves sideways. Turn this off to leave it in place.");
     }
     return div("noodle-row noodle-choice noodle-alignment", div("noodle-label", "Lane alignment"), end("A"), end("B"));
 }
@@ -709,11 +747,11 @@ function drawControls(s, c, open) {
             option("Forward", "forward", !s.reverse, "Traffic travels from the first point to the last."),
             option("Reverse", "reverse", s.reverse, "Traffic travels from the last point to the first."))),
         div("noodle-block",
-            div("noodle-row noodle-shape-row", toggle(
+            shapeToggle(
                 option(named("terrain", "Follow terrain"), "autoGrade", s.autoGrade,
                     "Follow the ground as it rises and falls. Use [ and ] to adjust the next point."),
                 option("Grade %", "byGrade", !s.autoGrade && !s.byHeight, "Keep the same slope as you move the points."),
-                option("Height m", "byHeight", !s.autoGrade && s.byHeight, "Set how far the route rises or falls from its start."))),
+                option("Height m", "byHeight", !s.autoGrade && s.byHeight, "Set how far the route rises or falls from its start.")),
             s.autoGrade || !start || s.byHeight ? stepField(false, s.elevationStep) : null,
             s.autoGrade || !start ? field("height", s.autoGrade ? s.review ? s.path ? "Path elevation" : s.rail ? "Track elevation" : "Road elevation" : "Next elevation" : "Start elevation",
                 s.height, { range: amount(s.height, 30), precision: s.elevationStep || 10,
@@ -725,28 +763,59 @@ function drawControls(s, c, open) {
                 field("grade", pinned ? "Initial grade" : "Grade", s.grade, { unit: "%", range: amount(s.grade),
                     tip: "A 4% grade climbs 4 m per 100 m. Use a negative value to go downhill." })));
 }
+function trackChange(c, split, combine, label, change, choose) {
+    if (!split && !combine) return null;
+    const selected = change < 0 ? split : change > 0 ? combine : 0;
+    const choices = [];
+    if (split) choices.push(option("Split", () => choose(-1), change < 0,
+        "Narrow the main line to " + roadName(c, split) + "."));
+    choices.push(option("Keep", () => choose(0), !selected, "Share the existing running lines."));
+    if (combine) choices.push(option("Combine", () => choose(1), change > 0,
+        "Widen the main line to " + roadName(c, combine) + "."));
+    return stack("noodle-track-change", row(label, toggle(...choices)),
+        selected ? div("noodle-secondary", roadName(c, selected)) : null);
+}
+function laneLocation(id, delta) {
+    const before = id === "A" ? delta > 0 : delta < 0;
+    return (before ? "before " : "after ") + id;
+}
+function roadBuilderNote(s) {
+    return s.autoCreateRoads && s.roadBuilderNote ? div("noodle-secondary", s.roadBuilderNote) : null;
+}
 function laneChanges(s, c, open) {
-    if (s.path || s.rail || !s.b || !s.alongA && !s.alongB) return null;
-    const n = s.connectorLanes;
+    if (s.path || !s.b) return null;
+    if (s.rail) {
+        const changes = ["A", "B"].map(id => trackChange(c, s["splitTrack" + id], s["combineTrack" + id],
+            "Tracks at " + id, s["change" + id], sign => set("change" + id, sign))).filter(Boolean);
+        return changes.length ? stack("noodle-block", ...changes) : null;
+    }
+    if (!s.alongA && !s.alongB) return null;
+    const n = s.connectorLanes || 1;
+    function changeTip(id, delta) {
+        const count = s["count" + id], back = s["back" + id];
+        const direction = back ? " with " + lanes(back) + " the other way" : "";
+        if (!delta) return "Keep " + lanes(count) + " at " + id + direction + ".";
+        return (delta < 0 ? "Remove " : "Add ") + lanes(Math.abs(delta)) + " " + laneLocation(id, delta) +
+            " (" + count + " → " + (count + delta) + ")" + direction + ".";
+    }
     function after(id) {
         if (!s["along" + id]) return null;
         const change = s["change" + id] || 0, count = s["count" + id];
-        const value = count + change;
-        const adjust = v => set("change" + id, v);
+        const remove = Math.min(n, count - 1);
+        const adjust = (label, delta, disabled = false) => option(label, () => set("change" + id, delta),
+            !disabled && Math.sign(change) === Math.sign(delta), changeTip(id, delta), disabled);
         return div("noodle-lane-change", div("noodle-row noodle-choice", badge(id),
-            div("noodle-label noodle-lane-result", count + " → " + value),
-            toggle(option("Remove", () => adjust(-1), change < 0, "Remove a lane after " + id + ".", count <= 1),
-                option("Keep", () => adjust(0), change === 0, "Keep the main road and its lanes at " + id + "."),
-                option("Add", () => adjust(1), change > 0, "Add a lane after " + id + ".", count >= c.maxLanes))),
-            change ? roadControl(s, c, "after" + id, open, true) : null);
+            div("noodle-label noodle-lane-result", count + " → " + (count + change)),
+            toggle(adjust("Remove", -remove, count <= 1), adjust("Keep", 0), adjust("Add", n, count + n > c.maxLanes))),
+            roadControl(s, c, "after" + id, open, true));
     }
-    return div("noodle-block", div("noodle-row noodle-section-title", div("noodle-label", "Main road lanes"),
-        button(named("balance", "Balance"), s.balanced ? "keep" : "balance", "noodle-quiet noodle-balance" + (s.balanced ? " noodle-selected" : ""),
-            !s.canBalance && !s.balanced, s.balanced ? "The exit and merge follow the connector’s lane count. Turn off to keep the original lanes." : s.canBalance ?
-            s.alongA && s.alongB ? "Drop " + lanes(n) + " at the exit and add " + lanes(n) + " at the merge." :
-            s.alongA ? "Give the exit " + lanes(n) + " from the main road." : "Add " + lanes(n) + " where traffic joins the main road."
-            : "Choose a narrower connector to leave room for through traffic.")),
-        after("A"), after("B"));
+    const balanceTip = ["A", "B"].filter(id => s["along" + id]).map(id =>
+        changeTip(id, s.balanced ? s["change" + id] : id === "A" ? -n : n)).join(" ");
+    return div("noodle-block", div("noodle-row noodle-section-title", div("noodle-label", "Lane maths"),
+        pressButton(named("balance", "Balance"), s.balanced ? "keep" : "balance", s.balanced, "noodle-quiet noodle-balance",
+            s.balanced ? balanceTip + " Turn off to keep the original lanes." : s.canBalance ? balanceTip
+            : "Choose a narrower connector to leave room for through traffic.", !s.canBalance && !s.balanced)),
+        after("A"), after("B"), roadBuilderNote(s));
 }
 
 
@@ -763,8 +832,8 @@ function vertical(s) {
         rise ? stepField(false, s.elevationStep) : null,
         rise ? field("rise", label, s.rise, { range: amount(s.rise), tip: "Height change " + where + ". Positive values go up." })
             : field("grade", grade, s.grade, { unit: "%", range: amount(s.grade, 10),
-                prefix: middle ? button("Auto", "gradeAuto", "noodle-quiet noodle-fit" + (s.autoGrade ? " noodle-selected" : ""),
-                    false, "Recalculate the grade from the selected ends.", { "aria-label": "Automatic grade", "aria-pressed": !!s.autoGrade }) : null,
+                prefix: middle ? fieldButton("Auto", "gradeAuto", s.autoGrade,
+                    "Recalculate the grade from the selected ends.", false, "Automatic grade") : null,
                 restore: middle && s.autoGrade ? () => command("gradeAuto") : null,
                 tip: crossing ? (s.over ? "Slope from A to the lower crossing." : "Slope from the lower crossing to B.") +
                     " The road eases into this grade and matches the slope at the join." :
@@ -827,18 +896,17 @@ function curveEnds(s) {
     function flip(end) {
         if (!s["canReverse" + end]) return null;
         const reversed = !!s["reversed" + end];
-        return button("Flip " + end, "reverse" + end, reversed ? "noodle-selected" : "", false,
-            "Curve toward the other side of " + end + ". Traffic on the existing network keeps its direction.",
-            { "aria-pressed": reversed });
+        return pressButton("Flip " + end, "reverse" + end, reversed, "",
+            "Curve toward the other side of " + end + ". Traffic on the existing network keeps its direction.");
     }
     return div("noodle-row noodle-curve-ends", div("noodle-label", "Approach direction"), flip("A"), flip("B"));
 }
 function shape(s) {
     return stack("noodle-shape",
-        div("noodle-row noodle-shape-row", toggle(
+        shapeToggle(
             option(named("curve", "Curve"), "curve", !s.loop && !s.straight, "Follow both lanes through a smooth bend, a U-turn or a 270° ramp around a crossing."),
             option(named("straight", "Straight"), "straight", s.straight, "Join aligned ends directly, or cut straight across between opposite directions."),
-            option(named("loop", "Loop"), "loop", s.loop, "Turn back over or under the entry. Drag the circle to adjust the loop."))),
+            option(named("loop", "Loop"), "loop", s.loop, "Turn back over or under the entry. Drag the circle to adjust the loop.")),
         curveEnds(s),
         s.loop ? loopControls(s) : s.b && !s.straight ?
             field("bend", "Bend", s.bend, { range: amount(s.bend, 60),
@@ -854,14 +922,18 @@ function advanced(s, c) {
             min: .01, range: [Math.min(1, s.reach || 1), Math.max(300, s.reach || 0)], precision: 1,
             preset: !s.reach ? "Full stretch" : undefined,
             restore: !s.reach ? () => command("reachFull") : null,
-            prefix: button("Full stretch", "reachFull", "noodle-quiet noodle-fit" + (!s.reach ? " noodle-selected" : ""),
-                false, "Let nearby nodes follow your drag along the full stretch.", { "aria-pressed": !s.reach }),
+            prefix: fieldButton("Full stretch", "reachFull", !s.reach, "Let nearby nodes follow your drag along the full stretch."),
             tip: "Enter a distance in metres to limit how far nearby nodes follow your drag. Choose Full stretch to remove the limit." }),
         div("noodle-block noodle-section-title", "Draw, Connect, Merge and Smooth"),
         row("Transition", toggle(
             option("Clothoid", "g2", !s.eased, "Tighten the bend at a steady rate, then ease out the same way."),
             option("Bloss", "g3", s.eased, "Make the start and end of each bend more gradual."))),
-        div("noodle-block noodle-section-title", "Connect"),
+        div("noodle-block noodle-section-title", "Connect and Merge"),
+        div("noodle-road-builder",
+            checkbox("Automatically create roads with Road Builder", s.autoCreateRoads, "autoCreateRoads",
+                "Create missing roads for Connect and Merge. Reuse matching roads first.", !s.roadBuilderAvailable),
+            !s.roadBuilderAvailable ? div("noodle-secondary", "Install Road Builder from Paradox Mods and enable it in your playset.") :
+                s.autoCreateRoads ? div("noodle-secondary", "New roads can remain after you cancel. Keep Road Builder enabled for saves that use them.") : null),
         field("angle", "Ramp angle", s.angle, {
             unit: "°", min: 0, max: c.maxAngle, range: [0, Math.max(15, s.angle)], precision: c.angleStep,
             preset: s.autoAngle ? "Automatic, " + format(s.angle) + "°" : undefined,
@@ -885,11 +957,10 @@ function gradeSettings(s, c) {
         const value = s[id];
         const label = (rail ? "Rail" : "Road") + " grade limit";
         return field(id, name, value, { unit: "%", min: 0, max: c.maxGrade, range: [0, Math.max(rail ? 5 : 12, value)],
-            precision: c.gradeStep, prefix: button(enabled ? "On" : "Off", action,
-                "noodle-quiet noodle-fit" + (enabled ? " noodle-selected" : ""), !s.gradeLimits,
+            precision: c.gradeStep, prefix: fieldButton(enabled ? "On" : "Off", action, enabled,
                 !s.gradeLimits ? "Turn on grade limits above to use this setting." :
                 enabled ? "Turn off this grade limit." : "Apply this limit to climbs and descents.",
-                { "aria-label": label, "aria-pressed": enabled }),
+                !s.gradeLimits, label),
             tip: "Set the steepest climb or descent. A 6% grade rises or falls 6 m over 100 m." });
     }
     return div("noodle-block noodle-grade-settings",
@@ -905,7 +976,7 @@ function gradeSettings(s, c) {
 function slopeControls(s) {
     if (!s.picked || s.placing) return null;
     const crest = s.slopeMode === 1, end = s.slopeMode === 2, fixed = end && s.fromEnd ? "B" : "A";
-    const free = s.freeA || s.freeB, inside = s.affectedNodes > 0;
+    const inside = s.affectedNodes > 0;
     const cap = !s.byHeight && !!s.limitHeight && (end || crest);
     const z = s.elevation;
     const grade = percent(s.outboundGrade ?? s.grade);
@@ -913,18 +984,17 @@ function slopeControls(s) {
     const summary = !s.profiles && z?.length > 1 && plot("elevation", profileName(s),
         readout, z, Math.min(...z) - .1, Math.max(...z) + .1, -1, s.distances);
     return stack("noodle-slope",
-        div("noodle-row noodle-shape-row", toggle(
+        shapeToggle(
             option("Fixed ends", "slope-between", !crest && !end, "Keep both end heights. Smooth the slope between them."),
             option("Crest or dip", "slope-crest", crest, inside ? "Add a high or low point. Both ends stay fixed." :
                 "Choose a longer stretch with at least one node between the ends.", !inside),
-            option("Free end", "slope-end", end, free ? "Keep one end fixed and raise or lower the other." :
-                "Select an open end to change its height.", !free))),
+            option("Free end", "slope-end", end, "Hold one end and change the height of the other. Connected sections move with it.")),
         inside ? row("Interior nodes", toggle(
-            option("Keep", "nodes-keep", !s.slideNodes, "Change heights only. The high or low point stays on an existing node. This turns off the height limit."),
+            option("Keep", "nodes-keep", !s.slideNodes, "Change heights only. Keep each node in its current position on the map."),
             option("Slide", "nodes-slide", s.slideNodes, "Slide nodes along the route to place the flat section. Junctions, corners and changes of road type stay in place."))) : null,
         end ? row("Hold in place", toggle(
-            option("A", "hold-a", !s.fromEnd, s.freeB ? "Keep A fixed and adjust the height of B." : "B is connected and has to stay fixed.", !s.freeB),
-            option("B", "hold-b", s.fromEnd, s.freeA ? "Keep B fixed and adjust the height of A." : "A is connected and has to stay fixed.", !s.freeA))) : null,
+            option("A", "hold-a", !s.fromEnd, "Keep A fixed and adjust the height of B."),
+            option("B", "hold-b", s.fromEnd, "Keep B fixed and adjust the height of A."))) : null,
         end || crest ? div("noodle-block",
             row("Elevation", toggle(
                 option("Grade %", "byGrade", !s.byHeight, "Hold the grade from " + fixed + " along the approach."),
@@ -932,14 +1002,14 @@ function slopeControls(s) {
             s.byHeight || cap ? stepField(false, s.elevationStep) : null,
             s.byHeight ? field("rise", "Rise from " + fixed, s.rise, { range: amount(s.rise, 25), precision: s.elevationStep || 1.25,
                 tip: crest ? "Set a positive rise for a crest or a negative one for a dip, measured from A." :
-                    "Raise the open end with a positive value or lower it with a negative one." }) :
+                    "Raise " + (s.fromEnd ? "A" : "B") + " with a positive value or lower it with a negative one." }) :
                 field("grade", crest ? "Approach grade" : "Grade", s.grade, { range: amount(s.grade, 10), unit: "%",
-                tip: "Set the slope from " + fixed + (crest ? " to the crest or dip." : " to the open end.") })) : null,
+                tip: "Set the slope from " + fixed + (crest ? " to the crest or dip." : " to the other end.") })) : null,
         inside && (end || crest) && !s.byHeight ? row("Height limit", toggle(
             option("Off", "limit-off", !cap, "Keep the chosen grade for the full approach."),
             option(crest ? "Return" : "Hold", "limit-on", cap, crest ?
                 "Level off at your limit, then slope back to B." :
-                "Level off at your limit and stay flat to the open end."))) : null,
+                "Level off at your limit and stay flat to the other end."))) : null,
         cap ? field("limit", s.grade < 0 ? "Max drop" : "Max rise", s.heightLimit, {
             range: [.01, Math.max(25, s.heightLimit)], min: .01, precision: .25,
             tip: "Set the height change from " + fixed + " in metres. A short stretch may end before it reaches this height." }) : null,
@@ -947,7 +1017,7 @@ function slopeControls(s) {
             div("noodle-reading", s.limited ? metres(s.levelStart) : signed(s.rise) + " m")) : null,
         crest && !cap && s.peakMax > s.peakMin ? field("peak", "Position", s.peak, { ...bounded(s.peakMin, s.peakMax),
             precision: s.slideNodes ? .1 : .5, tip: "Distance from A to the crest or dip." + (s.slideNodes ? "" : " Choose Slide to move between nodes.") }) : null,
-        crest && s.deckLimit > 0 ? field("deck", "Level run", s.deck, { ...bounded(0, s.deckLimit),
+        crest && s.deckLimit > 0 ? field("deck", "Level run", s.deck, { icon: "level", ...bounded(0, s.deckLimit),
             precision: s.slideNodes ? .1 : .5, tip: "Length of the flat section before the return to B." + (s.slideNodes ? "" : " Choose Slide for precise positioning.") }) : null,
         s.easeLimit > 0 ? field("ease", "Ease length", s.ease, { ...bounded(0, s.easeLimit),
             ...autoFit("easeAuto", s.autoEase, "Use a quarter of the available length to ease into the slope at each end."),
@@ -958,25 +1028,42 @@ function slopeControls(s) {
             div("noodle-row noodle-distance", div("noodle-from", "A"), div("noodle-to", "B"))) : null);
 }
 
+function selectionPoints(s, c, picked, complete) {
+    const row = (...parts) => div("noodle-row noodle-points noodle-secondary", ...parts);
+    const line = () => div("noodle-point-line");
+    const merge = s.mode === 6;
+    const kind = merge ? "open end" : s.mode ? "node" : "point";
+    const pick = h("span", null, "Pick " + kind);
+    if (!picked) return row(pick, badge("A", true), h("span", null,
+        merge ? "on a track, path or one-way road." : "on a road, track or path."));
+
+    const active = s.repick === 1 ? "A" : s.repick === 2 ? "B" : "";
+    const selected = id => pressButton(badge(id, active === id), "repick" + id, active === id, "noodle-repick",
+        active === id ? "Cancel and keep the current " + kind + "." :
+            "Pick a new " + kind + " for " + id + (complete ? " and keep " + (id === "A" ? "B" : "A") + " in place." : "."),
+        false, { "aria-label": "Reselect " + id });
+    if (!complete) {
+        const first = s.pickingSource ? "B" : "A";
+        if (active) return row(selected(first), line(), h("span", null, "Pick a new " + kind));
+        return row(selected(first), line(), pick, badge(s.pickingSource ? "A" : "B", true));
+    }
+    let centre;
+    if (active) centre = h("span", null, "Pick a new " + kind + " for " + active);
+    else if (!s.mode || s.mode === 7) centre = button("Flip", s.mode === 7 ? "flipSlope" : "swapEnds", "noodle-fit", false,
+        s.mode === 7 ? "Swap A and B along the slope." : "Swap the start and destination. Existing one-way traffic keeps its direction.");
+    else {
+        const count = c.trackCounts?.[s.firstRoad];
+        const summary = merge ? s.path ? "2 paths" : s.rail ? count ? tracks(count) : "2 approaches" : lanes(s.outbound + s.inbound) + " across" :
+            s.length > 0 ? Math.round(s.length) + " m" : "";
+        centre = h("span", null, summary);
+    }
+    return row(selected("A"), line(), centre, line(), selected("B"));
+}
+
 function pickPrompt(s) {
-    switch (s.mode || 0) {
-        case 0:
-            if (!s.a) return "Pick point A on a road, track or path.";
-            return "Point A selected. " + (s.path ? "Pick point B on a path." : s.rail ?
-                "Pick B on a matching " + (s.backA ? "two-way" : "one-way") + " track." : "Pick the destination lane at B.");
+    switch (s.mode) {
         case 1: return "Pick a point on a road, track or path for the new branch.";
-        case 2: return "Pick the open end of a two-way road, track or path to split it.";
-        case 5: return s.picked ? "Pick the other end. Leave at least one node between A and B." :
-            "Pick two nodes on a road, track or path to smooth the bends between them.";
-        case 6:
-            if (!s.picked) return "Pick the open end of a one-way road or track, or an open path end.";
-            if (s.path) return "Pick an open end on another path.";
-            return s.rail ? "Pick a matching one-way track with traffic going the other way." :
-                "Pick a one-way road with traffic going the other way.";
-        case 7: return s.picked ? "Pick a connected node to set the other end of the slope." :
-            "Pick two nodes on a road, track or path to adjust the slope between them.";
-        case 8: return s.picked ? "Pick the other end of the stretch to copy." :
-            "Pick two nodes on a road, track or path to mark the stretch to copy.";
+        case 2: return "Pick the open end of a road, two-way track or path to split it.";
     }
 }
 
@@ -986,12 +1073,25 @@ function forkAlignment(s) {
         field("bearing", "Turn", turn, {
             unit: "°", icon: "rotate", ...(divide ? bounded(-90, 90) : { range: amount(turn, 45) }),
             tip: divide ? "Turn both arms together. Positive angles turn right as you look away from the junction." :
-                "Rotate the two-way section. At 0° it follows the average direction of the two approaches." }),
+                "Rotate the merged section. At 0° it follows the average direction of the two approaches." }),
         field("across", "Side offset", shift, {
             icon: "offset", range: amount(shift, 30),
             tip: divide ? "Shift both arms left or right without changing the gap. Positive values move them right." :
-                "Shift the meeting point and the two-way section left or right. Positive values move them right." })
+                "Shift the meeting point and the merged section left or right. Positive values move them right." })
     ];
+}
+
+const nodeTools = [
+    ["move", "Move", "Drag a node or a section. Shift-click to select several nodes."],
+    ["plus", "Add", "Click between nodes to add a node. You can also Ctrl-click a section."],
+    ["minus", "Remove", "Click a node to join its two sections. You can also Ctrl-click a node."],
+    ["slide", "Slide", "Drag a node along its two sections. You can also Shift-drag a node."]
+];
+
+function nodeToolbar(s) {
+    return h("div", { className: "noodle-node-tools", role: "toolbar", "aria-label": "Node tools" },
+        toggle(...nodeTools.map(([glyph, label, tip], i) => option(named(glyph, label),
+            "node-" + label.toLowerCase(), (s.nodeMode || 0) === i, tip, s.dragging || s.moveBusy))));
 }
 
 function network(s, c, open) {
@@ -1007,6 +1107,10 @@ function network(s, c, open) {
     if (s.mode === 5 || s.mode === 6) {
         if (!s.picked || s.placing) return null;
         if (s.mode === 5) return stack("noodle-network",
+            s.mixedWidths ? row("Align lanes", toggle(...["Keep", "Left", "Center", "Right"].map((label, i) =>
+                option(label, "set-alignment:" + i, (s.alignment || 0) === i,
+                    ["Keep the current offset at each width change.", "Line up the leftmost lanes looking from A to B.",
+                        "Line up the centers of the lane groups.", "Line up the rightmost lanes looking from A to B."][i])))) : null,
             field("smoothing", "Smoothing length", s.smoothing, { min: 0, range: [0, Math.max(400, s.smoothing)], precision: 1,
                 tip: "Increase this to smooth out longer bends. Set 0 to pass through every node." }),
             field("bend", "Bend", s.bend, { range: amount(s.bend, 60),
@@ -1014,20 +1118,22 @@ function network(s, c, open) {
             row("Node heights", toggle(option("Keep", "preserve", !s.evenGrade, "Keep each node at its original height."),
                 option("Smooth", "even", s.evenGrade, "Ease into a steady slope and match the grade at each connected end."))));
         return stack("noodle-network",
-            !s.path && s.outbound && s.inbound ? div("noodle-summary", s.outbound + " outbound · " + s.inbound + " inbound") : null,
             roadControl(s, c, "firstRoad", open),
-            field("taper", "Merge length", s.taper, { min: .001, range: [1, Math.max(300, s.taper)],
+            roadBuilderNote(s),
+            field("taper", "Merge length", s.taper, { icon: "mergeLength", min: .001, range: [1, Math.max(300, s.taper)],
                 tip: "Give the approaches more or less room to curve towards each other." }),
-            field("run", "Two-way length", s.run, { min: .001, range: [1, Math.max(300, s.run)],
-                tip: "Set how far the two-way section continues past the merge." }),
+            field("run", s.oneWayMerge ? "Merged length" : "Two-way length", s.run, { min: .001, range: [1, Math.max(300, s.run)],
+                tip: "Set how far the new section continues past the merge." }),
             ...forkAlignment(s),
             vertical(s));
     }
-    const move = s.mode === 3 ? stack("noodle-influence",
-        div("noodle-row noodle-shape-row", toggle(
+    if (s.mode === 3 && s.nodeMode) return stack("noodle-network", nodeToolbar(s),
+        div("noodle-secondary", nodeTools[s.nodeMode][2]));
+    const move = s.mode === 3 ? stack("noodle-influence", nodeToolbar(s),
+        shapeToggle(
             option("Elastic", "spread", s.spread, "Let nearby nodes follow as you drag. Adjust Stiffness to control how much they move."),
             option(s.selectedNodes > 1 ? "Selection" : "One node", "single", !s.spread && !s.whole, "Move only the selected nodes. Keep their neighbours in place."),
-            option(s.path ? "Whole path" : s.rail ? "Whole track" : "Whole road", "whole", s.whole, "Slide an unconnected stretch without changing its shape."))),
+            option(s.path ? "Whole path" : s.rail ? "Whole track" : "Whole road", "whole", s.whole, "Slide an unconnected stretch without changing its shape.")),
         div("noodle-row noodle-selection",
             div("noodle-label", s.selectedNodes ? s.selectedNodes + (s.selectedNodes === 1 ? " node selected" : " nodes selected") :
                 s.interiorMove ? "Point between nodes" : "Shift-click to select multiple nodes"),
@@ -1062,7 +1168,18 @@ function network(s, c, open) {
     const first = split && (s.path || s.rail || s.sharedRamp) ? null : roadControl(s, c, "firstRoad", open, "role");
     const second = roadControl(s, c, "secondRoad", open, "role");
     return stack("noodle-network", ramp,
+        s.oneWayDivide && s.rampLimit > 1 ? field("lanes", "Left lanes", n, {
+            min: 1, max: s.rampLimit, whole: true, unit: "",
+            tip: "Looking away from the selected end, assign lanes to the left road. The right road gets the rest.",
+            restore: () => {
+                set("lanes", n);
+                if (s.firstChoice) set("firstRoad", s.firstChoice);
+                if (s.secondChoice) set("secondRoad", s.secondChoice);
+            }
+        }) : null,
         split ? second : first, split ? first : second,
+        split && s.rail ? trackChange(c, s.splitMainTrack, s.combineMainTrack, "Main tracks", s.laneAction,
+            sign => command(sign < 0 ? "ramp-remove" : sign > 0 ? "ramp-add" : "ramp-keep")) : null,
         s.path || split && s.rail ? null : split ? div("noodle-block noodle-lane-policy",
             field("lanes", "Ramp lanes", n, { min: 1, max: s.rampLimit, whole: true, unit: "",
                 restore: () => {
@@ -1078,13 +1195,14 @@ function network(s, c, open) {
                 option("Keep", "ramp-keep", action === 0, "Keep the main road the same width. Through traffic can share the ramp lane."),
                 option("Remove " + n, "ramp-remove", action === -1, "Use " + laneCount + " for the ramp by narrowing the main road " +
                     (s.onRamp ? "before the merge." : "after the exit."), s.outbound < 2))))
-            : div("noodle-summary", s.outbound + " outbound · " + s.inbound + " inbound"),
+            : s.oneWayDivide ? div("noodle-summary", s.commonLanes === 1 ? "Both arms share the lane" :
+                s.outbound + " left · " + s.inbound + " right") :
+                div("noodle-summary", s.outbound + " outbound · " + s.inbound + " inbound"),
         div("noodle-block",
-            field("gap", s.path ? "Path gap" : s.rail ? "Track gap" : split ? "Road gap" : "Median gap", s.gap, { min: floor, range: [floor, Math.max(s.gap, 60)],
-                prefix: split && !s.rail && !s.path ? button("Tangent", "tangentRamp", "noodle-quiet noodle-fit" + (s.tangentRamp ? " noodle-selected" : ""),
-                    false, s.tangentRamp ? "Go back to the gap you set before choosing Tangent." :
-                        "Continue straight from the outside lane as the main road bends away. This sets the gap to " + format(s.tangentGap) + " m.",
-                        { "aria-pressed": !!s.tangentRamp }) : null,
+            field("gap", s.path ? "Path gap" : s.rail ? "Track gap" : split || s.oneWayDivide ? "Road gap" : "Median gap", s.gap, { min: floor, range: [floor, Math.max(s.gap, 60)],
+                prefix: split && !s.rail && !s.path ? fieldButton("Tangent", "tangentRamp", s.tangentRamp,
+                    s.tangentRamp ? "Go back to the gap you set before choosing Tangent." :
+                        "Continue straight from the outside lane as the main road bends away. This sets the gap to " + format(s.tangentGap) + " m.") : null,
                 tip: s.path ? "Set the gap between the path edges." : s.rail ? "Set the gap between the outer edges of the tracks." : split ? "Set how far the ramp runs from the main road. A negative gap brings their edges closer together." :
                     "Space between the road edges. At zero, the edges touch." }),
             split ? field("rampAngle", "Branch angle", s.rampAngle || 0, {
@@ -1129,10 +1247,10 @@ function Markers() {
         h("div", { key: "grade-" + i, className: "noodle-section-grade",
             style: { left: (data.gradeX[i] / 100) + "vw", top: (data.gradeY[i] / 100) + "vh" },
             "aria-label": "Before " + percent(value) + ", after " + percent(data.after[i]) },
-            percent(value), div("noodle-new-grade", "→ " + percent(data.after[i])))),
+            percent(value), div("noodle-grade-arrow", "→"), div("noodle-new-grade", percent(data.after[i])))),
         ...(data.icons || []).slice(0, data.count || 0).map((glyph, i) =>
         h("div", { key: glyph, className: "noodle-pin noodle-pin-" + glyph + (data.hot[i] ? " noodle-hot" : ""),
-            style: { left: (data.x[i] / 100) + "vw", top: (data.y[i] / 100) + "vh" } }, icon(glyph))));
+            style: { left: (data.x[i] / 100) + "vw", top: (data.y[i] / 100) + "vh" } }, icon(glyph, glyph === "a" || glyph === "b" ? 0 : data.angle))));
 }
 function QuickOptions({ state: s, history }) {
     const draw = s.mode === 4, snap = !s.mode || s.mode === 1 || s.mode === 3 || draw;
@@ -1182,23 +1300,23 @@ function AboutPanel({ close }) {
 function HelpPanel({ state: s, mode, close }) {
     const toggleShortcut = useValue(shortcut);
     const note = [
-        "Green arrows show which way traffic can travel on the new connection. " +
+        "Green arrows show which way traffic can travel on the new connection. Flip swaps the start and destination. Ctrl+Z undoes a built connection. " +
             (s.canReverseA || s.canReverseB ? "Use Flip A or Flip B to curve toward the other approach at that end. " : "") +
-            (s.rail ? "Match one-way track with one-way track. Double track can also join a shared two-way track of the same kind. Use Underground to pick tunnel ends." :
+            (s.rail ? "Choose a connector of the same track family. At an interior pick, Split narrows the main line and Combine widens it. Keep shares the existing tracks." :
             "For a loop, drag the rim to resize it or the centre to move it. Brackets around A or B mark the centre of an extra bend."),
         s.path ? "Choose the side of the new path. Change the gap and taper to give the fork more room." :
-            s.rail ? "Branch off sends traffic out. Join brings it in. Change the gap and taper to give the switch more room." : "Choose Tangent to continue a lane straight as the road bends away. Add widens the shared section. Remove narrows the section without the ramp. Keep shares the outside lane.",
+            s.rail ? "Choose a branch track. Split narrows the through section, Combine widens the common section and Keep shares the existing tracks." : "Choose Tangent to continue a lane straight as the road bends away. Add widens the shared section. Remove narrows the section without the ramp. Keep shares the outside lane.",
         (s.path ? "Each arm starts with the original path type." : s.rail ? "The two tracks carry traffic in opposite directions." :
             "A zero gap brings the road edges together.") +
             " Drag the curved arrow to turn both arms or the double chevrons to shift them sideways. Use the gap handle to change their spacing.",
-        "Shift-click to add or remove a node. Alt-click a node to switch between sharp and smooth. In Elastic mode, raise Stiffness to move fewer neighbours. Applying a stiffness change after a drag adds a separate undo step. Esc cancels a drag. Ctrl+Z undoes one edit and Ctrl+Y redoes it.",
+        "Ctrl-click a section to add a node or Ctrl-click a node to remove it. Shift-click to change the selection or Shift-drag to slide a node. Alt-click a node to switch between sharp and smooth. In Elastic mode, raise Stiffness to move fewer neighbours. Esc cancels a drag. Ctrl+Z undoes one edit and Ctrl+Y redoes it.",
         (s.path ? "Use Create intersections to join paths at the same height." : s.rail ? "Snap a point to add a track junction. Crossing without a snap keeps the tracks separate." :
             "Check Create intersections to join a road at its side or cross it at the same height. Uncheck it to keep the roads separate.") +
             " Press Enter or click the last point to pause. Choose Extend to keep drawing. Use [ and ] for the next point’s elevation.",
-        "Leave a node between A and B. The green line shows the proposed centre. Drag the middle to adjust the bend. Undo and Redo follow your edits across Smooth, Move and Slope.",
+        "Leave a node between A and B. Drag the middle to adjust the bend. At a width change, Keep preserves the current alignment. Left and Right follow the direction from A to B.",
         s.path ? "Choose two open path ends. For one-way bicycle paths, choose one incoming and one outgoing end." :
-            s.rail ? "Choose one incoming track and one outgoing track of the same kind. Auto uses double track when available." : "Each side keeps its lane count. Use Turn and Side offset to line up the new road with the rest of your network.",
-        "Each section shows its current grade → proposed grade from A to B. Zoom in to separate nearby labels. Slide places a crest or dip between nodes. Undo and Redo also cover Move and Smooth.",
+            s.rail ? "Choose two open track ends of the same kind. Auto merges two double tracks into four running lines when available. Otherwise they can share a double track." : "Each side keeps its lane count. Use Turn and Side offset to line up the new road with the rest of your network.",
+        "Each section shows its current grade → proposed grade from A to B. Zoom in to separate nearby labels. Slide places a crest or dip between nodes. Undo and Redo also cover Connect, Move and Smooth.",
         "Click another grey node to move B. The gap is measured between the nearest edges. Switching sides keeps the direction you chose. If an inside corner overlaps, reduce the gap."
     ];
     return div("noodle-panel noodle-inspector",
@@ -1224,12 +1342,14 @@ function Workspace({ state: s, catalog: c }) {
     const canBuild = complete && s.canBuild && !s.dragging;
     const apply = s.needsReview || s.historyReview ? "confirm-" + s.reviewRevision : mode === 4 && !s.review ? "buildDraw" : "build";
     const action = s.historyReview ? s.historyReview > 0 ? "Confirm redo" : "Confirm undo" :
-        s.needsReview ? "Confirm changes" : mode === 3 ? s.adjusting ? "Apply stiffness" : "Move" :
+        s.needsReview ? "Confirm changes" : mode === 3 && s.nodeMode ? nodeTools[s.nodeMode][1] + " node" :
+        mode === 3 ? s.adjusting ? "Apply stiffness" : "Move" :
         mode === 5 ? "Apply smoothing" : mode === 7 ? "Apply slope" : "Build";
     const advisory = s.canBuild && s.routingNote ? div("noodle-move-note", s.routingNote) : null;
-    const info = s.error || (s.status && !s.status.startsWith("Built ") ? s.status : "") ||
-        (mode ? instructions[mode] : s.a ? s.path ? "Pick a point on a path at B." : s.rail ? s.backA ? "Pick a matching two-way track at B." :
-            "Pick a matching one-way track at B." : "Choose the destination lane at B." : instructions[0]);
+    const info = s.repick ? "Choose a new point or press Esc to keep the current selection." :
+        s.error || (s.status && !s.status.startsWith("Built ") ? s.status : "") ||
+        (mode ? instructions[mode] : s.pickingSource ? "Pick the starting end at A." : s.a ? s.path ? "Pick a point on a path at B." :
+            s.rail ? "Pick a matching track at B." : "Choose the destination lane at B." : instructions[0]);
     const buildTip = s.needsReview ? "Apply the preview, including the extra changes marked in orange." : mode === 4 && !complete ? "Place at least two points." :
         canBuild ? s.routingNote || (mode === 4 && !s.review ? "Build up to the last point you placed." : mode === 8 ? "Build the parallel copy and leave the original in place." : mode === 3 || mode === 5 || mode === 7 ? "Apply the preview as one new undo step." : s.path ? "Build the path shown in the preview." : s.rail ? "Build the track shown in the preview." : "Build the road shown in the preview.") : info;
     useEffect(() => {
@@ -1238,7 +1358,7 @@ function Workspace({ state: s, catalog: c }) {
         const timer = setTimeout(() => setNotice(""), 2300);
         return () => clearTimeout(timer);
     }, [s.status]);
-    useEffect(() => { setMenu(""); setTip(null); }, [mode, picked, complete, s.toolbarOnly]);
+    useEffect(() => { setMenu(""); setTip(null); }, [mode, picked, complete, s.repick, s.toolbarOnly]);
     useEffect(() => { setTip(null); }, [s.balanced, s.changeA, s.changeB, s.road, s.byHeight]);
     // Cohtml sometimes receives a key before Unity. Numeric and search
     // fields own their keys. Finishing a drawing never builds it.
@@ -1252,9 +1372,8 @@ function Workspace({ state: s, catalog: c }) {
                 if (s.toolbarOnly) return;
                 e.preventDefault();
                 if (menu === "about") { close(); return; }
-                // Unity handles pending moves and history reviews before
-                // closing a tool. Never forward Escape as a toolbar toggle.
-                if (mode !== 3 && !s.moveBusy && !s.historyReview) command("collapse");
+                // Let Unity cancel a pending edit once, without also closing the tool.
+                if (!s.repick && mode !== 3 && !s.moveBusy && !s.historyReview) command("collapse");
                 return;
             }
             if (!drawing || !confirmEdit(e) || /^button$/i.test(e.target?.tagName)) return;
@@ -1263,7 +1382,7 @@ function Workspace({ state: s, catalog: c }) {
         }
         document.addEventListener("keydown", finish);
         return () => document.removeEventListener("keydown", finish);
-    }, [drawing, mode, menu, s.toolbarOnly, s.moveBusy, s.historyReview]);
+    }, [drawing, mode, menu, s.toolbarOnly, s.repick, s.moveBusy, s.historyReview]);
     function open(id) { setMenu(menu === id ? "" : id); setTip(null); }
     function close() { setMenu(""); setTip(null); }
     useAboutEscape(menu === "about" && !s.toolbarOnly, close);
@@ -1300,9 +1419,8 @@ function Workspace({ state: s, catalog: c }) {
     const tab = i => {
         const id = modes[i].toLowerCase(), label = modes[i];
         const selected = !s.toolbarOnly && mode === i;
-        return button(icon(id), selected ? "collapse" : i === 1 ? "split" : id,
-            "noodle-tool" + (selected ? " noodle-selected" : ""), false, instructions[i],
-            { "aria-label": label, "aria-pressed": selected, "data-noodle-title": label });
+        return pressButton(icon(id), selected ? "collapse" : i === 1 ? "split" : id,
+            selected, "noodle-tool", instructions[i], false, { "aria-label": label, "data-noodle-title": label });
     };
     const workspace = { className: "noodle-workspace", onMouseOver: hover, onMouseMove: hover,
         onMouseLeave: () => setTip(null), onFocus: hover, onBlur: () => setTip(null),
@@ -1326,7 +1444,7 @@ function Workspace({ state: s, catalog: c }) {
     const showBuild = s.historyReview || mode === 4 || complete && (mode !== 3 || !s.dragging && !s.moveBusy);
     // Move, Parallel and Loop expose editable values before a full selection.
     const editable = showBuild || mode === 3 || mode === 8 || !mode && (s.a || s.loop);
-    const reset = editable && s.canReset && !s.historyReview && !s.dragging && !s.moveBusy ?
+    const reset = editable && !s.nodeMode && s.canReset && !s.historyReview && !s.dragging && !s.moveBusy ?
         button("Reset", "resetValues", "", false, "Restore the tool’s default values and keep your selection.") : null;
     const secondary = s.historyReview ? button("Cancel", "cancelHistory", "noodle-quiet", false,
         "Keep the current network and history position.") :
@@ -1335,18 +1453,19 @@ function Workspace({ state: s, catalog: c }) {
             "Join the last point to the first. You can also click the first point.") :
         mode === 4 && s.review && !s.tiedEnd ? button(s.closed ? "Reopen" : "Extend", "extend", "noodle-quiet", false,
             "Continue drawing from the last point.") : null;
-    const note = !s.historyReview && (mode === 3 || mode === 5 || mode === 7) &&
+    const historyTool = !mode || mode === 3 || mode === 5 || mode === 7;
+    const note = !s.historyReview && historyTool &&
         (s.moveNote || (pendingMove && showBuild && !canBuild && (s.status || s.error) ? info : ""));
-    const history = mode === 3 || mode === 5 || mode === 7 ? div("noodle-row",
+    const history = historyTool ? div("noodle-row",
         ...["Undo", "Redo"].map((label, i) => button(icon(i ? "redo" : "undo"),
             i ? "redoMove" : "undoMove", "noodle-action", pendingMove || s.dragging || s.moveBusy || !(i ? s.canRedo : s.canUndo),
             pendingMove ? "Apply or cancel the preview first." :
-            label + " the last " + (i ? "undone " : "") + "Move, Smooth or Slope edit. " + (i ? "Ctrl+Y" : "Ctrl+Z"),
+            label + " the last " + (i ? "undone " : "") + "Connect, Move, Smooth or Slope edit. " + (i ? "Ctrl+Y" : "Ctrl+Z"),
             { "aria-label": label }))) : null;
     return h("div", workspace, toolbar, h(Markers, {}),
         div("noodle-panel noodle-editor",
             div("noodle-row noodle-header",
-                button(h(Bowl, { active: true }), () => open("about"), "noodle-quiet noodle-about-toggle", false,
+                button(icon(logo), () => open("about"), "noodle-quiet noodle-about-toggle", false,
                     "Version, documentation, feedback and credits.", { "aria-label": "About Noodle", "aria-expanded": aboutOpen }),
                 div("noodle-title", modes[mode]),
                 iconButton("Settings", "advanced", () => { close(); if (!details || settingsOpen) command("advanced"); },
@@ -1354,7 +1473,8 @@ function Workspace({ state: s, catalog: c }) {
                 iconButton("Help", "help", () => open("help"), s.practice ? "See how this tool works or try a practice example." : "See how to use this tool and which shortcuts work here.", helpOpen),
                 iconButton("Close", "close", "collapse", "Keep your draft and return to the toolbar. Reopen this tool to continue.")),
             s.historyReview ? null : h(QuickOptions, { state: s, history }),
-            s.historyReview ? null : div("noodle-content",
+            (!mode || mode >= 5) && !s.historyReview ? selectionPoints(s, c, picked, complete) : null,
+            s.historyReview || !prompt && !controls ? null : div("noodle-content",
                 prompt ? div("noodle-prompt", prompt) : null,
                 controls),
             actions(advisory, note && !advisory ? div("noodle-move-note", note) : null,
@@ -1382,16 +1502,14 @@ function Panel() {
     const c = JSON.parse(useValue(catalog));
     return s.active ? h(Workspace, { state: s, catalog: c }) : null;
 }
-// Opening the toolbar and choosing a tool can be minutes apart. Each bowl
-// gets its own first appearance, even if the game remounts the controls.
-const played = new Set();
-function Bowl({ active, launcher = false }) {
+// Play once on the launcher, even if the game remounts it.
+let played = false;
+function Bowl({ active }) {
     const sheet = useRef(null);
-    const place = launcher ? "launcher" : "header";
     const still = "url('" + iconHost + logo + ".svg')";
     useEffect(() => {
         const image = sheet.current;
-        if (!active || played.has(place) || !image) return;
+        if (!active || played || !image) return;
         const clip = image.parentNode;
         let start, request, width, rowHeight;
         function finish() {
@@ -1408,7 +1526,7 @@ function Bowl({ active, launcher = false }) {
                     request = requestAnimationFrame(animate);
                     return;
                 }
-                played.add(place);
+                played = true;
                 width = bounds.width;
                 // Export-LogoAnimation packs each 96px frame with a 6px gutter below.
                 rowHeight = bounds.height * 102 / 96;
@@ -1426,8 +1544,8 @@ function Bowl({ active, launcher = false }) {
         }
         request = requestAnimationFrame(animate);
         return () => { cancelAnimationFrame(request); finish(); };
-    }, [active, place]);
-    return h("div", { className: "noodle-icon noodle-icon-logo-small noodle-bowl" + (launcher ? " noodle-launcher-bowl" : ""),
+    }, [active]);
+    return h("div", { className: "noodle-icon noodle-icon-logo-small noodle-bowl noodle-launcher-bowl",
         "aria-hidden": true, style: { backgroundImage: still } },
         h("img", { ref: sheet, className: "noodle-sheet", src: iconHost + "logo-animation.png", alt: "" }));
 }
@@ -1436,12 +1554,12 @@ function Launcher() {
     const ui = window["cs2/ui"];
     const toggleShortcut = useValue(shortcut);
     const title = toggleShortcut ? "Noodle · " + toggleShortcut : "Noodle";
-    const bowl = h(Bowl, { key: "launcher", launcher: true, active: !!s.active });
+    const bowl = h(Bowl, { active: !!s.active });
     if (ui?.Button && ui?.Tooltip) return h(ui.Tooltip, { tooltip: title, delayTime: 0, direction: "down" },
         h(ui.Button, { variant: "floating", onSelect: () => command(s.active ? "cancel" : "open"),
             selected: !!s.active, "aria-label": "Noodle" }, bowl));
-    return div("noodle-launcher", button(bowl, s.active ? "cancel" : "open", s.active ? "noodle-selected" : "", false,
-        title, { "aria-label": "Noodle", "aria-pressed": !!s.active, title }));
+    return div("noodle-launcher", pressButton(bowl, s.active ? "cancel" : "open", s.active, "",
+        title, false, { "aria-label": "Noodle", title }));
 }
 
 export const hasCSS = true;

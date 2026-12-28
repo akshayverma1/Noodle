@@ -4,7 +4,7 @@ export async function checkPicker(catalog, state, render) {
     const tick = () => new Promise(resolve => setTimeout(resolve, 80));
     const one = selector => document.querySelector(selector);
     const all = selector => Array.from(document.querySelectorAll(selector));
-    const buttons = () => all(".noodle-picker .noodle-list-item");
+    const buttons = (group = "all") => all(".noodle-picker .noodle-" + group + " .noodle-list-item");
     const button = label => all(".noodle-picker button").find(el => el.textContent === label);
     const rect = el => el.getBoundingClientRect();
     function check(ok, message) { if (!ok) throw new Error(message); }
@@ -38,10 +38,20 @@ export async function checkPicker(catalog, state, render) {
         if (redo) edge(rect(redo).right, rect(switches).right, "History right edge");
         edge(rect(switches.firstElementChild).left, rect(switches).left, "First quick button");
         edge(rect(switches).right, rect(switches.lastElementChild).right, "Last quick button");
+        if (!one(".noodle-editor .noodle-content")) {
+            check(state.mode >= 5 && !state.picked && one(".noodle-points .noodle-pending"), "Missing tool controls");
+            fits(one(".noodle-points"));
+            return;
+        }
         const content = rect(one(".noodle-editor .noodle-content"));
         edge(rect(switches).left - content.left, 14 * rem, "Left panel padding");
         const first = one(".noodle-editor .noodle-content > :first-child");
         edge(rect(first).top - content.top, 14 * rem, "Top inset in tool " + state.mode);
+        for (const track of all(".noodle-track")) {
+            const label = rect(track.parentElement), rail = rect(track.querySelector(".noodle-rail"));
+            edge(rail.left, label.left, "Slider start");
+            edge(rail.right, label.right, "Slider end");
+        }
         for (const group of all(".noodle-editor .noodle-stack, .noodle-editor .noodle-block")) {
             if (!group.firstElementChild) continue;
             const style = getComputedStyle(group);
@@ -61,6 +71,11 @@ export async function checkPicker(catalog, state, render) {
             check(!one(".noodle-editor .noodle-actions"), "Empty action bar in tool " + state.mode);
         }
         const selector = one(".noodle-connect > .noodle-road-link, .noodle-draw > .noodle-road-link");
+        for (const tray of all(".noodle-lane-change .noodle-toggle, .noodle-node-tools .noodle-toggle")) {
+            edge(rect(tray.firstElementChild).left - rect(tray).left,
+                rect(tray).right - rect(tray.lastElementChild).right, "Uneven control insets");
+            Array.from(tray.children).forEach(fits);
+        }
         if (selector) {
             edge(rect(selector).top - (prompt ? rect(prompt).bottom : content.top),
                 (prompt ? 8 : 14) * rem, "Road selector inset");
@@ -109,10 +124,13 @@ export async function checkPicker(catalog, state, render) {
         about.querySelector(".noodle-actions .noodle-icon-noodles"), "Missing support link or bowl icon");
     await click(one('[aria-label="Close About"]'));
     check(!one(".noodle-about"), "Close About");
-    check(all(".noodle-footer button").length === 1 && one(".noodle-footer .noodle-build"), "Unexpected Reset");
+    const flip = one(".noodle-points .noodle-fit");
+    check(flip?.textContent === "Flip" && fill(flip) === secondary && all(".noodle-footer button").length === 1 &&
+        one(".noodle-footer .noodle-build"), "Expected a compact Flip in the selection row and Build in the footer");
     state.canReset = true;
     render();
     await tick();
+    all(".noodle-footer button").forEach(fits);
     const reset = one(".noodle-footer button"), build = one(".noodle-footer .noodle-build");
     const size = parseFloat(getComputedStyle(document.documentElement).fontSize);
     check(reset.textContent === "Reset" && fill(reset) === secondary && rect(reset).width < 70 * size &&
@@ -132,14 +150,26 @@ export async function checkPicker(catalog, state, render) {
         checkControlEdges();
         check(fill(one('.noodle-switches [aria-label="Snap"]')) === (state.snap ? "rgb(20, 123, 168)" : secondary),
             "Snap should use the secondary fill when off and the selected fill when on");
-        const prompt = one(".noodle-editor .noodle-prompt");
-        check(prompt && prompt.innerText.includes(a ? "Point A selected" : "Pick point A"), "Missing Connect instruction");
+        const prompt = one(".noodle-points");
+        check(prompt && prompt.textContent === (a ? "APick pointB" : "Pick pointAon a road, track or path."), "Missing Connect instruction");
         fits(prompt);
     }
     Object.assign(state, endpoints);
     render();
     await tick();
-    check(!one(".noodle-editor .noodle-prompt"), "Connect instruction remained after choosing both points");
+    const ends = rect(one(".noodle-points")), centre = rect(one(".noodle-points .noodle-fit"));
+    check(all(".noodle-points .noodle-point-line").length === 2 &&
+        Math.abs(centre.left + centre.right - ends.left - ends.right) < 1, "Flip should be centred between A and B");
+    for (const id of ["A", "B"]) {
+        const select = () => one('.noodle-points [aria-label="Reselect ' + id + '"]');
+        const left = rect(select()).left;
+        await click(select());
+        check(select().querySelector(".noodle-pending") && Math.abs(rect(select()).left - left) < 1 &&
+            !one(".noodle-points .noodle-fit"), "Repicking should outline the active point in place");
+        fits(one(".noodle-points"));
+        await click(select());
+        check(one(".noodle-points .noodle-fit"), "Cancelling reselection should restore Flip");
+    }
     check(!one('[aria-label="Elevation step"]'), "Unexpected elevation step in Connect grade mode");
     const control = rect(one(".noodle-road-link"));
     check(rect(one(".noodle-road-link .noodle-caption")).top >= control.top &&
@@ -150,12 +180,32 @@ export async function checkPicker(catalog, state, render) {
     check(box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1 &&
         box.left >= rect(one(".noodle-editor")).right, "Picker outside the viewport or covering the editor");
     check(rows.length === 120 && !button("Next") && !button("Previous"), "Roads split across pages");
-    const first = ["One-Lane One-Way Highway", "Oak Avenue", "Four-Lane Two-Way Highway"];
+    const input = one(".noodle-search"), lens = rect(one(".noodle-search-box .noodle-icon"));
+    check(lens.left > rect(input).left && lens.right < rect(input).left + parseFloat(getComputedStyle(input).paddingLeft) &&
+        lens.top > rect(input).top && lens.bottom < rect(input).bottom, "Search icon should sit inside the input");
+    const first = ["Oak Avenue", "Four-Lane Two-Way Highway", "One-Lane One-Way Highway"];
+    const shown = [...buttons("recommended"), ...buttons("favourites")];
     first.forEach((name, i) => {
-        check(rows[i].innerText.includes(name) && rect(rows[i]).bottom <= box.bottom, "Missing recommendation " + name);
-        fits(rows[i].querySelector(".noodle-secondary"));
-        fits(rows[i].querySelector(".noodle-road-name"));
+        const row = shown[i], star = row.nextElementSibling, ends = row.querySelector(".noodle-road-end");
+        check(row.innerText.includes(name) && rect(row).bottom <= box.bottom, "Missing recommendation " + name);
+        check(star.matches(".noodle-favourite") && rect(star).right < box.right &&
+            (!ends || rect(ends).right < rect(star).left), "Star overlaps road or endpoint");
+        const saved = star.getAttribute("aria-pressed") === "true";
+        const glyph = star.firstElementChild;
+        check(getComputedStyle(glyph).maskImage.includes(saved ? "/starFilled.svg" : "/star.svg") &&
+            (!saved || fill(glyph) === "rgb(255, 203, 98)"), "Missing favourites icon or fill");
+        check(fill(row) === "rgba(0, 0, 0, 0)" && fill(star) === fill(row) &&
+            fill(row.parentElement) !== fill(row) && rect(row).right === rect(star).left,
+            "The star and the network name should share one continuous background");
+        fits(row.querySelector(".noodle-secondary"));
+        fits(row.querySelector(".noodle-road-name"));
     });
+    await click(shown[0].nextElementSibling);
+    check(buttons("favourites").length === 2 && buttons().length === 120 &&
+        buttons("recommended")[0].nextElementSibling.getAttribute("aria-pressed") === "true",
+        "Starring A should keep the picker open and update both lists");
+    await click(buttons("favourites")[1].nextElementSibling);
+    check(buttons("favourites").length === 1, "Unstarring should remove just the favourite");
     const list = one(".noodle-road-list"), pinned = one(".noodle-recommended"), before = rect(pinned);
     check(list.scrollHeight > list.clientHeight && list.clientHeight > 2 * rect(rows[0]).height, "No scroll space");
     rows[3].dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
@@ -175,7 +225,7 @@ export async function checkPicker(catalog, state, render) {
     check(buttons().length === 2, "Street filter");
     await click(button("All"));
     check(one(".noodle-road-list").scrollTop === 0, "Old scroll position after filtering");
-    await click(buttons()[0]);
+    await click(buttons("favourites")[0]);
     check(state.road === 1 && !one(".noodle-picker"), "One-lane recommendation");
     await change("Connector road");
     await click(button("Auto"));
@@ -186,10 +236,11 @@ export async function checkPicker(catalog, state, render) {
     render();
     await tick();
     await change("Connector track");
-    check(buttons().length === 2 && !button("Highways"), "Train recommendations");
+    check(buttons().length === 3 && !button("Highways"), "Train recommendations");
+    fits(one('[aria-label="Search tracks"]'));
     fits(one(".noodle-road-link .noodle-caption"));
-    check(rect(buttons()[1]).bottom <= rect(one(".noodle-picker")).bottom, "Track choices clipped");
-    await click(buttons()[1]);
+    check(rect(buttons()[2]).bottom <= rect(one(".noodle-picker")).bottom, "Track choices clipped");
+    await click(buttons("favourites")[0]);
     check(state.road === 12, "Select a track");
     Object.assign(state, { mode: 4, rail: false, placing: true, autoGrade: true, canReset: true, needsReview: true });
     render();
@@ -228,11 +279,19 @@ export async function checkPicker(catalog, state, render) {
         check(center(bounds, rect(control().querySelector(".noodle-icon-check"))), label + " moved on recheck");
     }
     await checkMark("Create intersections");
-    Object.assign(state, { advanced: true, gradeLimits: true, autoAngle: true, angle: 0, reach: 0 });
+    Object.assign(state, { advanced: true, gradeLimits: true, autoAngle: true, angle: 0, reach: 0,
+        roadBuilderAvailable: true, autoCreateRoads: true });
     render();
     await tick();
     checkControlEdges();
     await checkMark("Enable grade limits");
+    fits(one('[aria-label="Automatically create roads with Road Builder"]'));
+    const setting = one(".noodle-road-builder"), note = rect(setting.querySelector(".noodle-secondary"));
+    const checkbox = rect(setting.querySelector(".noodle-check"));
+    check(note.left > checkbox.right && note.top - checkbox.bottom < rect(setting.nextElementSibling).top - note.bottom,
+        "Road Builder note should sit under its label and closer to its checkbox than to Ramp angle");
+    check(rect(setting.nextElementSibling).top - note.bottom + parseFloat(getComputedStyle(setting.lastElementChild).paddingBottom)
+        >= 19.9 * size, "Missing space after the Road Builder note");
     for (const [label, shown] of [["Reach", "∞"], ["Ramp angle", "0"]]) {
         const field = one('input[aria-label="' + label + '"]');
         const unit = field.parentElement.querySelector(".noodle-unit");
@@ -249,7 +308,7 @@ export async function checkPicker(catalog, state, render) {
     await click(buttons()[6]);
     check(state.drawRoad === 16 && state.rail, "Draw a subway track");
     fits(one(".noodle-road-link .noodle-caption"));
-    for (const [mode, label, count] of [[1, "Branch track", 1], [2, "Outbound track", 1], [6, "Two-way track", 2]]) {
+    for (const [mode, label, count] of [[1, "Branch track", 3], [2, "Outbound track", 1], [6, "Two-way track", 2]]) {
         Object.assign(state, { mode, trackKind: 4, picked: true, rail: true, placing: false, firstRoad: mode === 2 ? 15 : 16,
             secondRoad: 15, firstChoice: 0, secondChoice: 0, outbound: 1, inbound: 1, bearing: 0 });
         render();
@@ -292,7 +351,7 @@ export async function checkPicker(catalog, state, render) {
         }
     }
     for (const mode of [2, 3, 5, 6, 7, 8]) {
-        Object.assign(state, { mode, rail: false, picked: false, selectedNodes: 0, placing: false, slopeMode: 1, freeA: true, freeB: true });
+        Object.assign(state, { mode, rail: false, picked: false, selectedNodes: 0, placing: false, slopeMode: 1 });
         render();
         await tick();
         checkControlEdges();
@@ -305,6 +364,23 @@ export async function checkPicker(catalog, state, render) {
             check(Math.abs(rect(one(".noodle-influence .noodle-field")).top - before.top) < .25,
                 "Selecting a node shifted Stiffness");
             check(one(".noodle-influence + .noodle-block .noodle-field"), "Missing divider before offsets");
+        }
+        if (mode === 5) {
+            state.mixedWidths = true;
+            for (let i = 0; i < 4; i++) {
+                state.alignment = i;
+                render();
+                await tick();
+                checkControlEdges();
+                const tray = one(".noodle-network .noodle-quad");
+                check(tray && tray.children.length === 4, "Missing lane alignment options");
+                fits(tray.parentElement);
+                for (const option of tray.children) {
+                    fits(option);
+                    check(Math.abs(rect(option).width - rect(tray.firstElementChild).width) < .25, "Uneven lane alignment options");
+                }
+            }
+            state.mixedWidths = false;
         }
         if (mode === 8) {
             for (const flipCopy of [false, true]) {

@@ -61,6 +61,40 @@ namespace Noodle.AdapterTests
                 guides[0].d.x == -100, "Opposite traffic selects its own outside lane");
         }
 
+        private static void OpenHighwayGroups()
+        {
+            var connector = new HighwayCatalog.Entry { Lanes = 2, ForwardOffsets = new[] { -2f, 2f } };
+            var axis = Line(0, 100, 0).Curve;
+            foreach (bool inverted in new[] { false, true })
+            foreach (bool start in new[] { false, true })
+            {
+                Piece Lane(float z) => inverted ? Line(96, 4, z, 1, 0) : Line(4, 96, z);
+                var pieces = new[] { Lane(-2), Lane(6), Lane(-6), Lane(2) };
+                var end = start ? axis.a : axis.d;
+                Check(HighwayLanes.TryFromCurves(default, end, true, true, pieces, out var wide, out _) &&
+                    wide.Count == 4, "Pick four-lane open end");
+                Check(HighwayLanes.TryFromCurves(default, end, true, true, new[] { Lane(-2), Lane(2) },
+                    out var narrow, out _) && narrow.OpenGroup(1, connector, wide) == 0 && narrow.OpenGroup(2, connector, wide) == 0,
+                    "Either narrow pick supplies both connector lanes");
+                for (int lane = 1; lane <= 4; ++lane)
+                {
+                    int first = lane == 1 ? 0 : lane == 4 ? 2 : 1;
+                    Check(wide.OpenGroup(lane, connector, narrow) == first, "Contiguous lane pair at the wider end");
+                    var mouth = wide.OpenMouth(axis, lane, connector.DrivingOffsets, out var contact);
+                    float sign = inverted ? 1 : -1;
+                    Check(math.distance(contact, end + new float3(0, 0, sign * (4 * lane - 10))) < .001,
+                        "Keep the clicked lane at the physical end of the highway");
+                    for (int i = 0; i < 2; ++i)
+                        Check(math.abs(mouth.z + sign * connector.DrivingOffsets[i] - wide.Curve(first + i + 1).a.z) < .001,
+                            "Both connector lanes align in driving order");
+                }
+                Check(!wide.OpenGroup(4, new HighwayCatalog.Entry { Lanes = 1 }, narrow).HasValue &&
+                    !wide.OpenGroup(4, new HighwayCatalog.Entry { Lanes = 2, Back = 1 }, narrow).HasValue &&
+                    !narrow.OpenGroup(2, connector, narrow).HasValue,
+                    "Single-lane, two-way and equal-width connections keep individual lane picks");
+            }
+        }
+
         // Keep assembly resolution in Main ahead of JIT compilation of game types.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void Run()
@@ -72,6 +106,7 @@ namespace Noodle.AdapterTests
             laneType.m_RestrictedCarTypes = Game.Vehicles.CarTypes.PersonalCar;
             Check(!HighwayLanes.AllowsPersonalCars(laneType), "Personal-car restrictions override road access");
             RampGuides();
+            OpenHighwayGroups();
             foreach (bool inverted in new[] { false, true })
             foreach (bool start in new[] { false, true })
             {
@@ -84,12 +119,12 @@ namespace Noodle.AdapterTests
                 for (int lane = 1; lane <= 3; lane++)
                 {
                     var axis = Line(0, 100, 0).Curve;
-                    var actual = atEnd.LoopMouth(axis, lane, new[] { 0f }, out var contact);
+                    var actual = atEnd.OpenMouth(axis, lane, new[] { 0f }, out var contact);
                     float z = (2 - lane) * 4 * (inverted ? -1 : 1);
                     var expected = new float3(start ? 0 : 100, start ? 1 : 2, z);
                     Check(math.distance(actual, expected) < .001f && contact.Equals(actual),
                         $"Loop uses lane {lane} at {(start ? "start" : "end")}, inverted {inverted}");
-                    var full = atEnd.LoopMouth(axis, lane, new[] { -4f, 0, 4 }, out contact);
+                    var full = atEnd.OpenMouth(axis, lane, new[] { -4f, 0, 4 }, out contact);
                     Check(math.abs(full.z) < .001 && math.distance(contact, expected) < .001f,
                         "Equal-width connector aligns the selected driving lane");
                 }

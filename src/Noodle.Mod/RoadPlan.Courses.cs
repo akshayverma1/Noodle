@@ -35,7 +35,7 @@ namespace Noodle.Mod
             };
         }
 
-        // Both ends of a road upgrade get the same lateral offset, even
+        // Both ends of a road or track get the same lateral offset, even
         // when a node is shared. A one-ended offset would introduce an
         // S-bend. On a curve scale each handle by the local curvature so
         // the offset follows the original path and keeps both tangents.
@@ -57,7 +57,16 @@ namespace Noodle.Mod
             return result;
         }
 
-        // Preserve both ends and the original cubic. Only the downstream
+        // Don't split the connector or either half of a cut at incidental
+        // overlaps. PreviewAnchorSystem keeps the original end nodes in
+        // place during the game's separate node reduction pass.
+        internal static void PreserveJunctions(ref NetCourse course)
+        {
+            course.m_StartPosition.m_Flags |= CoursePosFlags.DisableMerge;
+            course.m_EndPosition.m_Flags |= CoursePosFlags.DisableMerge;
+        }
+
+        // Preserve both ends and the original cubic. Only the selected
         // portion changes type. Each prefab may run in either storage order.
         internal static void Cut(Bezier4x3 centre, Edge ends, float t, float3 junction, bool reverse, bool afterReverse,
             out NetCourse incoming, out NetCourse outgoing)
@@ -76,6 +85,8 @@ namespace Noodle.Mod
             var far = reverse ? ends.m_Start : ends.m_End;
             outgoing = Course(reverse == afterReverse ? next : MathUtils.Invert(next),
                 afterReverse ? far : Entity.Null, afterReverse ? Entity.Null : far, 0, 1);
+            PreserveJunctions(ref incoming);
+            PreserveJunctions(ref outgoing);
         }
     }
 }

@@ -35,18 +35,30 @@ namespace Noodle.Mod
         internal double Room, Turn;
         internal Entity Anchor => Interior && After == null ? Source.Edge : Node;
         internal HighwayCatalog.Entry After;
-        internal int EntryCount => Existing && !Outgoing ? Source.Transition.Through : Source.Count;
-        internal int ExitCount => Existing && Outgoing ? Source.Transition.Through : After?.Lanes ?? Source.Count;
+        private bool changeApproach;
+        internal HighwaySection Replacement => Source.Rail && changeApproach ? Source.TrackApproach : Source.RoadArm(changeApproach);
+        private bool CutReverse => Source.Reversed != changeApproach;
+        private bool AfterReverse => After.Reverse != changeApproach;
+        // On a manual cut Entering/Leaving store the original/replacement
+        // halves for construction and undo. Read the actual travel order here.
+        internal Entity ApproachRoad => Interior && changeApproach ? Leaving : Entering;
+        internal Entity DepartureRoad => Interior && changeApproach ? Entering : Leaving;
+        internal int EntryCount => changeApproach && After != null ? After.Lanes :
+            Existing && !Outgoing ? Source.Transition.Through : Source.Count;
+        internal int ExitCount => !changeApproach && After != null ? After.Lanes :
+            Existing && Outgoing ? Source.Transition.Through : Source.Count;
         internal bool RightSide { get; private set; }
+        internal int? OpenGroup { get; private set; }
         internal int ReceivingLane => After == null ? Lane : RightSide ? ExitCount : 1;
         internal readonly List<Bezier4x3> Guides = new List<Bezier4x3>(2);
         internal float3? Contact;
         internal double ThroughShift;
-        internal bool Realigned => Existing && ThroughShift != 0;
+        internal bool Realigned => Existing && After == null && ThroughShift != 0;
         private NetCourse adjusted;
         private bool holdFar;
         internal Bezier4x3 NarrowCurve => Realigned ? adjusted.m_Curve : Source.Transition.Narrow.Axis;
         private NetCourse beforeCut, afterCut;
+        internal Bezier4x3 ChangedTrack => Interior ? afterCut.m_Curve : adjusted.m_Curve;
         private bool removed;
 #if NOODLE_SMOKE
         internal string Trace => $"anchor {Anchor.Index}, removed {removed}, entering {Entering.Index}, " +
@@ -54,6 +66,8 @@ namespace Noodle.Mod
             $"side {RightSide}, through shift {ThroughShift:F2}, incoming lanes {Source.Count}, after {ExitCount}";
 #endif
         private Edge parents;
+        internal bool IsCutBoundary(Entity node) => Interior && After != null &&
+            (node == parents.m_Start || node == parents.m_End);
         private Bezier4x3 trimmed;
         private float3 openNode;
         private float nodeClearance, nodeInset, mergeMargin;
@@ -123,7 +137,8 @@ namespace Noodle.Mod
                         point.nodeClearance = math.max(point.nodeClearance, clearance);
                     }
             }
-            bool shared = !loop && road.Back > 0 && (outgoing ? session.CanReverseA : session.CanReverseB);
+            bool canFlip = !loop && session.CanFlipCurve(outgoing, road);
+            bool shared = canFlip && (point.AtJunction || road.Back > 0 && (outgoing ? session.CanReverseA : session.CanReverseB));
             if (point.AtJunction || (source.Path || source.Rail) && point.Interior || shared)
             {
                 point.CanFlip = shared && !session.Straight;
@@ -134,6 +149,8 @@ namespace Noodle.Mod
                 // selected lanes can be several metres off the cut axes.
                 point.freeHeading = true;
                 pos = point.Position;
+                if (source.Rail)
+                    point.RightSide = selected.Tx * (other.Y + pos.z) - selected.Ty * (other.X - pos.x) > 0;
                 point.Pose = new LanePose(pos.x, -pos.z, pos.y, selected.Tx, selected.Ty);
                 return null;
             }
@@ -148,8 +165,6 @@ namespace Noodle.Mod
                         (source.ChangedLanes == 1 ? "lane." : "lanes.");
                 double side = selected.Tx * (other.Y - selected.Y) - selected.Ty * (other.X - selected.X);
                 bool right = change.Shared && source.Count == 1 ? side > 0 : lane == source.Count;
-                if (change.Shared && !loop && (right ? side : -side) < -width)
-                    return $"Pick lane {(right ? 1 : source.Count)} at {id} to face the ramp.";
                 point.T = outgoing != source.Reversed ? 1 : 0;
                 point.RightSide = right;
                 turn = (outgoing ? 1 : -1) * (right ? 1 : -1) * angleDegrees * Math.PI / 180;
@@ -183,8 +198,6 @@ namespace Noodle.Mod
                 // At B we approach a lane from its outside, reversing the turn.
                 double side = selected.Tx * (other.Y - selected.Y) - selected.Ty * (other.X - selected.X);
                 int requested = source.Count == 1 ? (side > 0 ? 1 : -1) : lane == 1 ? -1 : 1;
-                if (!loop && side * requested < -width)
-                    return $"Pick lane {(requested > 0 ? 1 : source.Count)} at {id} to face the ramp.";
                 point.RightSide = requested > 0;
                 turn = (outgoing ? 1 : -1) * requested * angleDegrees * Math.PI / 180;
             }
@@ -192,9 +205,11 @@ namespace Noodle.Mod
             {
                 point.T = outgoing != source.Reversed ? 1 : 0;
                 pos = point.openNode = em.GetComponentData<Node>(free).m_Position;
-                if (loop && !road.Rail && road.DrivingOffsets?.Length > 0)
+                point.OpenGroup = source.OpenGroup(lane, road, outgoing ? session.B : session.A);
+                if ((loop || point.OpenGroup.HasValue && road.Lanes < source.Count) &&
+                    !road.Rail && road.DrivingOffsets?.Length > 0)
                 {
-                    pos = source.LoopMouth(axis, lane, road.DrivingOffsets, out var contact);
+                    pos = source.OpenMouth(axis, lane, road.DrivingOffsets, out var contact);
                     point.Contact = contact;
                 }
                 if (HighwayLanes.Straight(axis) && !ElevationProfile.BelowGround(em, free) &&
@@ -202,6 +217,11 @@ namespace Noodle.Mod
                     point.Room = math.max(0, math.distance(axis.a.xz, axis.d.xz) - point.nodeClearance);
             }
             var tangent = sign * math.normalize(MathUtils.Tangent(axis.xz, point.T));
+            if (road.Road)
+            {
+                point.CanFlip = canFlip && !session.Straight;
+                turn = session.CurveTurn(outgoing, turn);
+            }
             point.Turn = turn;
             double angle = Math.Atan2(-tangent.y, tangent.x) + turn;
             point.Pose = new LanePose(pos.x, -pos.z, pos.y, Math.Cos(angle), Math.Sin(angle),
@@ -216,6 +236,8 @@ namespace Noodle.Mod
             var selected = Pose;
             Pose = session.BranchHeading(Outgoing, selected, other, !session.Loop && !session.Straight,
                 CanFlip || session.Straight, nodeClearance, nodeInset);
+            if (Source.Rail)
+                changeApproach = Source.ChangeTrackApproach(selected, Pose, Outgoing, Outgoing ? session.ChangeA : session.ChangeB);
             if (AtJunction || Source.Rail || Source.Path) return;
             Turn = Math.Atan2(selected.Tx * Pose.Ty - selected.Ty * Pose.Tx, selected.Tx * Pose.Tx + selected.Ty * Pose.Ty);
             RightSide = (Turn > 0) == Outgoing;
@@ -329,9 +351,31 @@ namespace Noodle.Mod
         internal string AlignLanes(EntityManager em, HighwayCatalog catalog, int delta, int choice,
             HighwayCatalog.Entry connector, bool align)
         {
-            if (AtJunction || Source.Path || Source.Rail) return null;
+            if (Source.Path || AtJunction && !Source.CanChangeLanes) return null;
+            if (Source.Rail)
+            {
+                var currentTrack = catalog.TrackChange(Source, connector, 0, changeApproach);
+                if (currentTrack == null) return null;
+                if (delta != 0) After = catalog.TrackChange(Source, connector, delta, changeApproach);
+                var through = After ?? currentTrack;
+                if (AtJunction && After == null) return null;
+                if (After == null && connector.Offsets.Length >= currentTrack.Offsets.Length) return null;
+                var physicalRight = MathUtils.Right(math.normalizesafe(MathUtils.Tangent(Centre.xz, T))) *
+                    (Source.Reversed ? -1 : 1);
+                bool side = RightSide;
+                ThroughShift = currentTrack.OuterTrack(!side, Source.Reversed) -
+                    through.OuterTrack(!side, After?.Reverse ?? Source.Reversed);
+                if (AtJunction) AdjustDeparture(em);
+                double line = After != null && delta > 0 ? ThroughShift + through.OuterTrack(side, through.Reverse) :
+                    currentTrack.OuterTrack(side, Source.Reversed);
+                double trackOffset = line - connector.OuterTrack(side, connector.Reverse);
+                var at = Position;
+                Pose = new LanePose(at.x + physicalRight.x * trackOffset, -at.z - physicalRight.y * trackOffset,
+                    at.y, Pose.Tx, Pose.Ty);
+                return null;
+            }
             string id = Outgoing ? "A" : "B";
-            if (Existing && align)
+            if (Existing && !Source.CanChangeLanes && align)
             {
                 var change = Source.Transition;
                 ThroughShift = change.Correction(RightSide);
@@ -342,9 +386,12 @@ namespace Noodle.Mod
                 adjusted = change.Aligned((float)ThroughShift, holdFar, em.GetComponentData<Node>(change.Far).m_Position);
                 return null;
             }
-            if (!Interior) return null;
-            if (delta == 0)
+            if (!Interior && !Source.CanChangeLanes) return null;
+            changeApproach = HighwayLanes.ChangeApproach(Outgoing, delta);
+            var original = Replacement?.Type ?? Prefab;
+            if (delta == 0 && (choice == 0 || catalog.At(choice)?.Prefab == original))
             {
+                if (Existing) return null;
                 // Even a shared exit starts at the actual outside lane. The
                 // node itself stays at the network's logical centre.
                 if (connector.Back == 0)
@@ -359,32 +406,56 @@ namespace Noodle.Mod
                 }
                 return null;
             }
-            if (Source.Count + delta < 1) return $"Keep at least one through lane after {id}.";
-            After = catalog.Variant(Prefab, Source.Count + delta, Source.Opposite, choice);
+            string location = changeApproach ? "before" : "after";
+            if (Source.Count + delta < 1) return $"Keep at least one through lane {location} {id}.";
+            After = catalog.Variant(original, Source.Count + delta, Source.Opposite, choice);
             if (After == null || !HighwayCatalog.Available(em, After.Prefab))
-                return $"Choose a compatible road with {Source.Count + delta} through lanes after {id}.";
+                return $"Choose a compatible road with {Source.Count + delta} through lanes {location} {id}.";
             ThroughShift = After.ShiftFrom(catalog.Find(Prefab), em.GetComponentData<NetGeometryData>(Prefab).m_DefaultWidth,
                 Source.Reversed, After.Reverse, RightSide);
+            if (Existing)
+            {
+                AdjustDeparture(em);
+                if (connector.Back > 0) return null;
+            }
             // At a lane gain the wide end of the merge reaches farther
             // into the arriving connector than the original road did.
             if (!Outgoing && delta > 0) mergeMargin = (float)Math.Abs(ThroughShift);
             var p = Position;
             var forward = math.normalize(MathUtils.Tangent(Centre.xz, T)) * (Source.Reversed ? -1 : 1);
             var normal = MathUtils.Right(forward);
-            // A takes the outside lane of the original road. B receives
-            // traffic on the replacement road, measured from its new axis.
-            // Allow for the connector's own shoulder and outer lane too.
+            // At A the connector takes lanes from the approach. At B it
+            // feeds the departure. Either can be the widened replacement.
             var current = Source.Pose(Lane);
             double oldLane = math.dot(new float2((float)current.X, -(float)current.Y) - p.xz, normal);
-            double lane = Outgoing ? oldLane : ThroughShift + ParallelFork.OutsideLane(After.DrivingOffsets, RightSide);
+            double lane = Outgoing == changeApproach ?
+                ThroughShift + ParallelFork.OutsideLane(After.DrivingOffsets, RightSide) : oldLane;
             double shift = ParallelFork.ConnectorOffset(lane, connector.DrivingOffsets, RightSide);
             Contact = p + new float3(normal.x, 0, normal.y) * (float)lane;
             Pose = new LanePose(p.x + normal.x * shift, -p.z - normal.y * shift, p.y, Pose.Tx, Pose.Ty);
             return null;
         }
 
+        // Reuse both nodes and replace only the selected arm.
+        private void AdjustDeparture(EntityManager em)
+        {
+            var section = Replacement;
+            bool invert = (section.Ends.m_End == Node) != AfterReverse;
+            var c = invert ? MathUtils.Invert(section.Axis) : section.Axis;
+            var start = invert ? section.Ends.m_End : section.Ends.m_Start;
+            var end = invert ? section.Ends.m_Start : section.Ends.m_End;
+            adjusted = RoadPlan.Course(c, start, end, 0, 1);
+            RoadPlan.PreserveJunctions(ref adjusted);
+            adjusted.m_StartPosition.m_Position = em.GetComponentData<Node>(start).m_Position;
+            adjusted.m_EndPosition.m_Position = em.GetComponentData<Node>(end).m_Position;
+            ShiftReplacement(em, ref adjusted);
+            ElevationProfile.KeepOffsets(em, ref adjusted, section.Id);
+            if (invert) adjusted.m_Elevation = adjusted.m_Elevation.yx;
+        }
+
         internal void PrepareCuts(EntityManager em, ref TerrainHeightData terrain)
         {
+            if (!Interior && After != null) return;
             if (Realigned)
             {
                 ElevationProfile.SetOffsets(ref terrain, ref adjusted,
@@ -398,10 +469,18 @@ namespace Noodle.Mod
                 return;
             }
             if (After == null) return;
-            RoadPlan.Cut(Centre, parents, T, Position, Source.Reversed, After.Reverse, out beforeCut, out afterCut);
-            OffsetThrough(em, ref afterCut, After.Reverse, ThroughShift);
+            RoadPlan.Cut(Centre, parents, T, Position, CutReverse, AfterReverse, out beforeCut, out afterCut);
+            ShiftReplacement(em, ref afterCut);
             ElevationProfile.SetOffsets(ref terrain, ref beforeCut, em.GetComponentData<NetGeometryData>(Prefab).m_ElevationLimit);
             ElevationProfile.SetOffsets(ref terrain, ref afterCut, em.GetComponentData<NetGeometryData>(After.Prefab).m_ElevationLimit);
+        }
+
+        // The offset is measured along the picked direction. If the changed
+        // arm is behind the junction, its outward normal points the other way.
+        private void ShiftReplacement(EntityManager em, ref NetCourse arm)
+        {
+            if (ThroughShift != 0)
+                OffsetThrough(em, ref arm, AfterReverse, changeApproach ? -ThroughShift : ThroughShift);
         }
 
         // CoursePos is the logical junction. Non-strict road prefabs permit
@@ -425,6 +504,14 @@ namespace Noodle.Mod
 
         internal void SubmitTrim(EntityManager em, EntityCommandBuffer output)
         {
+            if (!Interior && After != null)
+            {
+                var section = Replacement;
+                var flags = CreationFlags.Relocate;
+                if (adjusted.m_StartPosition.m_Entity == section.Ends.m_End) flags |= CreationFlags.Invert;
+                RoadPlan.Define(output, adjusted, After.Prefab, section.Id, flags);
+                return;
+            }
             if (Realigned)
             {
                 var narrow = Source.Transition.Narrow;
@@ -463,10 +550,10 @@ namespace Noodle.Mod
 
         internal bool MatchRemoval(EntityManager em, Entity entity, Temp temp)
         {
-            if (After == null || removed || temp.m_Original != Source.Edge ||
+            if (!Interior || After == null || removed || temp.m_Original != Source.Edge ||
                 (temp.m_Flags & (TempFlags.Delete | TempFlags.Combine | TempFlags.Cancel)) != TempFlags.Delete ||
-                !em.HasComponent<Road>(entity) || !em.HasComponent<Edge>(entity) ||
-                !HighwayCatalog.Available(em, After.Prefab) ||
+                !Source.Rail && !em.HasComponent<Road>(entity) || !em.HasComponent<Edge>(entity) ||
+                !HighwayCatalog.Available(em, After.Prefab, Source.Rail) ||
                 em.GetComponentData<PrefabRef>(entity).m_Prefab != Prefab ||
                 !em.GetComponentData<Edge>(Source.Edge).Equals(parents) ||
                 !em.GetComponentData<Curve>(Source.Edge).m_Bezier.Equals(Centre)) return false;
@@ -476,11 +563,13 @@ namespace Noodle.Mod
 
         internal bool MatchCut(EntityManager em, Entity road, Temp temp)
         {
-            if (After == null || temp.m_Original != Entity.Null) return false;
+            if (!Interior || After == null || temp.m_Original != Entity.Null) return false;
             var type = em.GetComponentData<PrefabRef>(road).m_Prefab;
-            var axis = em.GetComponentData<Curve>(road).m_Bezier;
             var ends = em.GetComponentData<Edge>(road);
-            bool Match(NetCourse expected) => Same(axis, expected.m_Curve) &&
+            // At a lane or track change the game may realign the mouth
+            // and its controls. Each half has one original anchor and one
+            // new node. ConfirmCut checks that both meet the connector.
+            bool Match(NetCourse expected) =>
                 EndsAt(em, ends.m_Start, expected.m_StartPosition.m_Entity) &&
                 EndsAt(em, ends.m_End, expected.m_EndPosition.m_Entity);
             if (type == Prefab && Entering == Entity.Null && Match(beforeCut)) Entering = road;
@@ -502,7 +591,7 @@ namespace Noodle.Mod
             if (!AtJunction && !Existing && !Interior && math.distance(centre, Position) > .025f)
             {
                 // The two physical ends straddle the logical node on an
-                // outer-lane loop. Accept recentering only on the short
+                // offset connector. Accept recentering only on the short
                 // segment joining those exact mouths, with no length drift.
                 if (!Contact.HasValue) return false;
                 var delta = new float3((float)Pose.X, (float)Pose.Z, -(float)Pose.Y) - Position;
@@ -519,7 +608,7 @@ namespace Noodle.Mod
         // connector. For a lane gain its node can be off the original axis.
         internal bool ConfirmCut(EntityManager em, Entity connector, bool reverse)
         {
-            if (Existing || Interior && After == null)
+            if (Existing || AtJunction && After != null || Interior && After == null)
             {
                 if (!Complete || Entering == Entity.Null || Leaving == Entity.Null) return false;
                 var link = em.GetComponentData<Edge>(connector);
@@ -536,15 +625,17 @@ namespace Noodle.Mod
                 if (!Complete) return false;
                 var parent = em.GetComponentData<Edge>(Outgoing ? Entering : Leaving);
                 var link = em.GetComponentData<Edge>(connector);
-                return (Outgoing != Source.Reversed ? parent.m_End : parent.m_Start) == Junction &&
+                // A one-way arm may face either way at a junction. The
+                // picked station identifies the physical end regardless.
+                return (Source.Station == 1 ? parent.m_End : parent.m_Start) == Junction &&
                     (Outgoing != reverse ? link.m_Start : link.m_End) == Junction;
             }
             if (!removed || Entering == Entity.Null || Leaving == Entity.Null) return false;
             var incoming = em.GetComponentData<Edge>(Entering);
             var outgoing = em.GetComponentData<Edge>(Leaving);
             var ramp = em.GetComponentData<Edge>(connector);
-            var node = Source.Reversed ? incoming.m_Start : incoming.m_End;
-            if (node != (After.Reverse ? outgoing.m_End : outgoing.m_Start) ||
+            var node = CutReverse ? incoming.m_Start : incoming.m_End;
+            if (node != (AfterReverse ? outgoing.m_End : outgoing.m_Start) ||
                 node != (Outgoing != reverse ? ramp.m_Start : ramp.m_End) ||
                 !em.HasComponent<Temp>(node) || em.GetComponentData<Temp>(node).m_Original != Entity.Null ||
                 !em.HasComponent<Node>(node)) return false;
@@ -557,19 +648,33 @@ namespace Noodle.Mod
             if (AtJunction && em.HasComponent<Edge>(temp.m_Original))
             {
                 var old = em.GetComponentData<Edge>(temp.m_Original);
-                if (old.m_Start == Node || old.m_End == Node) Arms[temp.m_Original] = road;
+                if (old.m_Start == Node || old.m_End == Node)
+                {
+                    Arms[temp.m_Original] = road;
+                    if (After != null)
+                    {
+                        if (temp.m_Original == Replacement.Id)
+                        {
+                            if (em.GetComponentData<PrefabRef>(road).m_Prefab != After.Prefab) return false;
+                            Leaving = road;
+                        }
+                        else Entering = road;
+                        return true;
+                    }
+                }
             }
             if (Existing)
             {
                 var change = Source.Transition;
                 bool wide = temp.m_Original == Source.Edge;
                 var saved = wide ? change.Wide : change.Narrow;
-                if (temp.m_Original != saved.Id || em.GetComponentData<PrefabRef>(road).m_Prefab != saved.Type ||
-                    !Same(em.GetComponentData<Curve>(road).m_Bezier, wide ? saved.Axis : NarrowCurve)) return false;
+                bool replaced = After != null && saved == Replacement;
+                if (temp.m_Original != saved.Id || em.GetComponentData<PrefabRef>(road).m_Prefab != (replaced ? After.Prefab : saved.Type) ||
+                    !SameHorizontal(em.GetComponentData<Curve>(road).m_Bezier, replaced ? adjusted.m_Curve : wide ? saved.Axis : NarrowCurve)) return false;
                 if (!wide && Realigned && holdFar != (HighwaySection.Degree(em, change.Far) != 1)) return false;
                 var actualEnds = em.GetComponentData<Edge>(road);
-                if (!EndsAt(em, actualEnds.m_Start, saved.Ends.m_Start) ||
-                    !EndsAt(em, actualEnds.m_End, saved.Ends.m_End)) return false;
+                if (!EndsAt(em, actualEnds.m_Start, replaced ? adjusted.m_StartPosition.m_Entity : saved.Ends.m_Start) ||
+                    !EndsAt(em, actualEnds.m_End, replaced ? adjusted.m_EndPosition.m_Entity : saved.Ends.m_End)) return false;
                 if ((wide == Outgoing ? Entering : Leaving) != Entity.Null) return false;
                 if (wide == Outgoing) Entering = road;
                 else Leaving = road;
@@ -587,7 +692,7 @@ namespace Noodle.Mod
                 bool last = EndsAt(em, ends.m_Start, Anchor) && EndsAt(em, ends.m_End, before.m_End);
                 if (!first && !last) return false;
                 var expected = MathUtils.Cut(Centre, first ? new float2(0, T) : new float2(T, 1));
-                if (!Same(actual, expected)) return false;
+                if (!SameHorizontal(actual, expected)) return false;
                 incoming = first != Source.Reversed;
             }
             else
@@ -602,12 +707,18 @@ namespace Noodle.Mod
             return true;
         }
 
-        internal bool Complete => (After == null || removed) && Junction != Entity.Null && (Entering != Entity.Null || (!Interior && !Outgoing))
+        internal bool Complete => (!Interior || After == null || removed) && Junction != Entity.Null && (Entering != Entity.Null || (!Interior && !Outgoing))
             && (Leaving != Entity.Null || (!Interior && Outgoing));
 
         internal static bool Same(Bezier4x3 actual, Bezier4x3 expected) =>
             math.distance(actual.a, expected.a) < .025f && math.distance(actual.d, expected.d) < .025f &&
             math.distance(actual.b, expected.b) < .05f && math.distance(actual.c, expected.c) < .05f;
+
+        // The native preview refits heights when it splices a new junction.
+        // Match the intended alignment in plan view and the actual end nodes.
+        internal static bool SameHorizontal(Bezier4x3 actual, Bezier4x3 expected) =>
+            math.distance(actual.a.xz, expected.a.xz) < .025f && math.distance(actual.d.xz, expected.d.xz) < .025f &&
+            math.distance(actual.b.xz, expected.b.xz) < .05f && math.distance(actual.c.xz, expected.c.xz) < .05f;
 
         internal static bool EndsAt(EntityManager em, Entity actual, Entity requested) =>
             actual == requested || em.HasComponent<Temp>(actual) &&

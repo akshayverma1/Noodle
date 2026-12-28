@@ -4,6 +4,7 @@ using Game.Net;
 using Game.Prefabs;
 using Game.Tools;
 using Unity.Entities;
+using Unity.Mathematics;
 
 namespace Noodle.Mod
 {
@@ -23,7 +24,7 @@ namespace Noodle.Mod
             return false;
         }
 
-        private static CompositionFlags Flags(EntityManager em, Entity edge) =>
+        internal static CompositionFlags Flags(EntityManager em, Entity edge) =>
             em.HasComponent<Upgraded>(edge) ? em.GetComponentData<Upgraded>(edge).m_Flags : default;
 
         private static CompositionFlags Orient(CompositionFlags flags, bool reverse) =>
@@ -121,17 +122,9 @@ namespace Noodle.Mod
         private const CompositionFlags.Side Planting = CompositionFlags.Side.PrimaryBeautification |
             CompositionFlags.Side.SecondaryBeautification;
 
-        // Only known decorative flags and custom tree replacements may
-        // fall back to a warning. A missing stop, track, barrier or lane
-        // restriction must still prevent the edit.
-        internal static bool KeepsFunctionalUpgrades(EntityManager em, Entity source, Entity preview, bool reverse)
-        {
-            var wanted = Orient(Flags(em, source), reverse);
-            var actual = Flags(em, preview);
-            return (wanted.m_General & ~actual.m_General & ~Decoration) == 0 &&
-                (wanted.m_Left & ~actual.m_Left & ~Planting) == 0 &&
-                (wanted.m_Right & ~actual.m_Right & ~Planting) == 0;
-        }
+        internal static bool HasUpgrades(EntityManager em, Entity edge) =>
+            Flags(em, edge) != default || em.HasBuffer<SubReplacement>(edge) && em.GetBuffer<SubReplacement>(edge, true).Length > 0 ||
+            math.any(ElevationProfile.Stored(em, edge) != 0);
 
         // Compare the native result, including upgrades made after the first
         // preview. Do not ask players to strip the road before editing.

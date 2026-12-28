@@ -120,13 +120,16 @@ namespace Noodle.Mod
             MoveNote = "";
         }
 
-        private bool HistoryTool => Design.Mode == WorkMode.Move || Design.Mode == WorkMode.Smooth || Design.Mode == WorkMode.Slope;
+        private bool HistoryTool => Design.Mode == WorkMode.Connect || Design.Mode == WorkMode.Move ||
+            Design.Mode == WorkMode.Smooth || Design.Mode == WorkMode.Slope;
 
         private void ReplayEdit(bool redo)
         {
             if (!HistoryTool || Design.Mode == WorkMode.Move && Design.Placed || Dragging || Editing ||
                 !(redo ? CanRedo : CanUndo)) return;
             var record = history[redo ? historyIndex : historyIndex - 1];
+            Replacing = Repick.None;
+            Session.Reset();
             if (Design.Mode != record.Mode)
             {
                 Design.Switch(record.Mode);
@@ -159,7 +162,9 @@ namespace Noodle.Mod
         private void DiscardMove()
         {
             dragging = default;
-            Design.DiscardMove();
+            nodePress = nodeHover = null;
+            if (Design.NodeEdit != NodeAction.Move) Design.Clear();
+            else Design.DiscardMove();
             MoveNote = "";
             RefreshDesign();
         }
@@ -178,7 +183,8 @@ namespace Noodle.Mod
         {
             if (replay != null) FrameHistoryEdit(plan);
             pendingMove = plan.Moves;
-            confirming = replay ?? (pendingMove == null ? (EditRecord)new RunRecord(EntityManager, plan) : new MoveRecord(plan));
+            confirming = replay ?? (plan.Start != null ? (EditRecord)new ConnectRecord(EntityManager, plan, geometry) :
+                pendingMove == null ? (EditRecord)new RunRecord(EntityManager, plan) : new MoveRecord(plan));
             confirmDirection = replay == null ? 0 : replayForward ? 1 : -1;
         }
 
@@ -203,6 +209,19 @@ namespace Noodle.Mod
                 }
             }
 
+            if (pending is ConnectRecord connection)
+            {
+                retuneLast = false;
+                if (!connection.Capture(EntityManager, confirmDirection >= 0, Rebind))
+                {
+                    MoveNote = "The built connection changed. Noodle couldn’t record it for undo.";
+                    Mod.Log.Warn(MoveNote);
+                    return;
+                }
+                Advance();
+                MoveNote = "";
+                return;
+            }
             if (pending is RunRecord route)
             {
                 retuneLast = false;
@@ -275,9 +294,9 @@ namespace Noodle.Mod
                 }
             }
             Advance();
-            retuneLast = selected.Count > 0 && historyIndex > 0 && history[historyIndex - 1] is MoveRecord previous &&
+            retuneLast = !edits[0].Seed.NodeOnly && selected.Count > 0 && historyIndex > 0 && history[historyIndex - 1] is MoveRecord previous &&
                 ReferenceEquals(previous.Parts[0].Seed, record.Parts[0].Seed);
-            if (Design.Mode == WorkMode.Move)
+            if (Design.Mode == WorkMode.Move && !edits[0].Seed.NodeOnly)
             {
                 Design.Whole = edits[0].Seed.Whole;
                 Design.Spread = !Design.Whole && !edits[0].Seed.Single;

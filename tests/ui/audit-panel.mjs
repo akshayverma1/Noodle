@@ -64,7 +64,7 @@ export function report() {
     const literals = new Set(readdirSync(folder).filter(file => file.endsWith(".cs"))
         .flatMap(file => [...read(file).matchAll(/"([^"\n]*)"/g)].map(m => m[1])));
     const keys = new Set([...commands].map(cmd => cmd.replace(/^set-(\w+):.*$/, "$1")
-        .replace(/^(visit-|road-|confirm-).+$/, "$1")));
+        .replace(/^(visit-|road-|favourite-|confirm-).+$/, "$1")));
     console.log("  Observed " + bindings.size + " bindings, " + keys.size + " command keys and " + glyphs.size + " icons");
     missing("Commands without a matching C# literal", keys, literals);
 }

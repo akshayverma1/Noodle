@@ -19,7 +19,7 @@ namespace Noodle.Mod
         {
             plan = null;
             CopyReverse = null;
-            Chain = Route.Between(em, EndPick);
+            Chain = SelectedRun(em);
             if (Chain == null) return "Choose both ends of one continuous road, path or track.";
             // Maintain a constant offset and leave the requested clearance
             // at the widest point, regardless of the order of the picks.

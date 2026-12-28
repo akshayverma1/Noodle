@@ -29,15 +29,25 @@ namespace Noodle.Mod
         internal Entity To(int i) => Reverse[i] ? Sections[i].Ends.m_Start : Sections[i].Ends.m_End;
         internal Bezier4x3 Axis(int i) => Reverse[i] ? MathUtils.Invert(Sections[i].Axis) : Sections[i].Axis;
 
-        internal Bezier4x3[] SurveyMedians(EntityManager em, HighwayCatalog catalog, out float[] offsets)
+        internal bool MixedWidths { get; private set; }
+        internal Bezier4x3[] SurveyMedians(EntityManager em, HighwayCatalog catalog, out float[] offsets,
+            LaneAlignment alignment = LaneAlignment.Keep)
         {
             offsets = new float[Count];
             var axes = new Bezier4x3[Count];
             for (int i = 0; i < Count; ++i)
             {
-                offsets[i] = MedianOffset(em, Sections[i], Reverse[i], catalog);
                 axes[i] = Axis(i);
+                if (i > 0 && !Sections[i].Rail && !Sections[i].Path &&
+                    (math.abs(Sections[i].Width - Sections[i-1].Width) > .01f ||
+                     catalog.Find(Sections[i].Type)?.Offsets.Length != catalog.Find(Sections[i-1].Type)?.Offsets.Length))
+                    MixedWidths = true;
             }
+            bool explicitAlignment = MixedWidths && alignment != LaneAlignment.Keep;
+            for (int i = 0; i < Count; i++)
+                offsets[i] = explicitAlignment ? GuideOffset(LaneOffsets(em, Sections[i], Reverse[i], catalog), alignment) :
+                    MixedWidths && i > 0 ? offsets[i-1] + Stagger(axes[i-1], axes[i]) :
+                    MedianOffset(em, Sections[i], Reverse[i], catalog);
             if (Degrees != null && !Sections[0].Path)
             {
                 int anchor = 0, narrowest = int.MaxValue;
@@ -52,7 +62,7 @@ namespace Noodle.Mod
                         narrowest = lanes;
                     }
                 }
-                if (forks != null) FollowForks(offsets, forks, anchor);
+                if (forks != null && !explicitAlignment && !MixedWidths) FollowForks(offsets, forks, anchor);
             }
             CenterMedians(axes, offsets);
             return axes;
@@ -235,16 +245,30 @@ namespace Noodle.Mod
                 for (int i = 1; i < Count; ++i)
                 {
                     var fork = forks[i];
-                    if (fork.Side == arm.Id)
-                        c = fork.AlignSide(fitted[fork.TrunkFirst ? i - 1 : i], c, arm.Ends.m_Start == NodeAt(i));
+                    if (fork.Side != arm.Id) continue;
+                    bool start = arm.Ends.m_Start == NodeAt(i);
+                    int selected = fork.TrunkFirst ? i : i - 1;
+                    if (arm.Rail)
+                        c = fork.AlignSide(fitted[fork.TrunkFirst ? i - 1 : i], c, start);
+                    else
+                    {
+                        // TranslateEnds already moved this end with the node.
+                        // Apply the same translation to its reference frame.
+                        var delta = Change(NodeAt(i));
+                        c = fork.FollowRoad(TranslateEnds(Axis(selected), delta, delta), fitted[selected], c, start);
+                    }
                 }
                 return c;
             }
-            for (int i = 1; i < Count; ++i)
+            for (int i = 0; i <= Count; ++i)
             {
+                // At a moved endpoint even a two-edge node has an outside
+                // section that must follow the change in height.
+                bool endpoint = i == 0 || i == Count;
+                if (Degrees[i] <= (endpoint ? 1 : 2)) continue;
                 var node = NodeAt(i);
-                if (Degrees[i] <= 2 || math.lengthsq(Change(node)) < 1e-8f &&
-                    (forks == null || forks[i].Side == Entity.Null)) continue;
+                if (math.lengthsq(Change(node)) < 1e-8f &&
+                    (endpoint || forks == null || forks[i].Side == Entity.Null)) continue;
                 var connected = em.GetBuffer<ConnectedEdge>(node, true);
                 for (int j = 0; j < connected.Length; ++j)
                 {
@@ -307,10 +331,10 @@ namespace Noodle.Mod
         private string PrepareRun(EntityManager em, HighwayCatalog catalog, out RoadPlan plan)
         {
             plan = null;
-            Chain = Route.Between(em, EndPick);
+            Chain = SelectedRun(em);
             if (Chain == null) return "Select connected nodes with at least one node between them.";
             int count = Chain.Count;
-            var axes = Chain.SurveyMedians(em, catalog, out var medians);
+            var axes = Chain.SurveyMedians(em, catalog, out var medians, Alignment);
             var knots = new LanePose[count + 1];
             for (int i = 0; i <= count; ++i)
             {

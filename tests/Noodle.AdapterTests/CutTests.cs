@@ -50,6 +50,15 @@ namespace Noodle.AdapterTests
             // arbitrary map positions, both travel directions and different
             // storage orders for each replacement prefab, including live B.
             var axis = NetUtils.StraightCurve(new float3(3605, 460.132f, -2350), new float3(3795, 460.132f, -2350));
+            var mouth = axis;
+            mouth.a.z += 6;
+            mouth.b.z += 4;
+            Check(CourseSlice.Fork(axis, mouth, 16, 0) && !CourseSlice.Fork(axis, mouth, 0, 24) &&
+                !CourseSlice.Fork(axis, mouth, 0, 0), "Balanced exit can recenter at A without moving the far end");
+            mouth.d.x += 4;
+            mouth.d.y += .1f;
+            Check(!CourseSlice.Fork(axis, mouth, 16, 0) && CourseSlice.Fork(axis, mouth, 16, 24),
+                "Only a balanced merge can recenter the other end too");
             foreach (bool back in new[] { false, true })
             foreach (float shift in new[] { -2f, 2f })
             {
@@ -89,6 +98,8 @@ namespace Noodle.AdapterTests
                     var second = after ? outgoing.m_EndPosition : outgoing.m_StartPosition;
                     var near = before ? incoming.m_EndPosition : incoming.m_StartPosition;
                     var far = after ? outgoing.m_StartPosition : outgoing.m_EndPosition;
+                    if ((near.m_Flags & far.m_Flags & first.m_Flags & second.m_Flags & Game.Tools.CoursePosFlags.DisableMerge) == 0)
+                        throw new Exception("The game can absorb a neighbour at this cut");
                     if (!first.m_Position.Equals(pos) || !second.m_Position.Equals(pos) ||
                         first.m_Entity != Entity.Null || second.m_Entity != Entity.Null ||
                         near.m_Entity != (before ? ends.m_End : ends.m_Start) ||

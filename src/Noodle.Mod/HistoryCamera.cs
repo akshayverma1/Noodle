@@ -46,7 +46,13 @@ namespace Noodle.Mod
             }
             else
             {
-                int count = edit.Design.Chain?.Count ?? edit.Courses.Length;
+                if (edit.Remove != null)
+                    foreach (var road in edit.Remove)
+                    {
+                        Include(road.Course.m_Curve.a);
+                        Include(road.Course.m_Curve.d);
+                    }
+                int count = edit.Design?.Chain?.Count ?? edit.Courses.Length;
                 for (int i = 0; i < count; ++i)
                 {
                     var c = edit.Courses[i].m_Curve;
