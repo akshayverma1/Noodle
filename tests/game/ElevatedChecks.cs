@@ -41,6 +41,9 @@ namespace Noodle.Mod
             var wideStart = P(-686, -645, 0);
             var laneDrop = P(-586, -645, 0);
             var narrowEnd = P(-486, -641, 0);
+            var kinkStart = P(-700, -582, 0);
+            var kink = P(-595, -576, 0);
+            var kinkEnd = P(-490, -582, 0);
             var design = tool.Design;
             void Need(bool ok, string why)
             {
@@ -89,6 +92,8 @@ namespace Noodle.Mod
                 Line(ground, ground + east, highway);
                 Line(wideStart, laneDrop, tool.Highways.Stock(4));
                 Line(laneDrop + new float3(0, 0, 4), narrowEnd, highway, laneDrop);
+                Line(kinkStart, kink, highway);
+                Line(kink + new float3(0, 0, 1), kinkEnd, highway, kink);
                 Line(divide, divide + north, street);
                 Line(west, west + east, street);
                 Line(tunnel, tunnel + east, street);
@@ -211,6 +216,35 @@ namespace Noodle.Mod
                             math.all(c.m_StartPosition.m_Elevation == ElevationProfile.Stored(em, source.Ends.m_End).yx) &&
                             math.all(c.m_EndPosition.m_Elevation == ElevationProfile.Stored(em, source.Ends.m_Start).yx),
                             "Copy lost the source type, direction or side elevations at " + i);
+                    }
+                    tool.Command("reset");
+                }));
+            }
+
+            foreach (bool change in new[] { false, true })
+            {
+                editorChecks.Enqueue(("Parallel across a same-width kink with Nodes " + (change ? "Change" : "Keep"), 20, step =>
+                {
+                    if (step == 0)
+                    {
+                        Mode("parallel", false);
+                        PickRun(kinkStart, true);
+                        PickRun(kinkEnd, false);
+                        tool.Command(change ? "nodes-slide" : "nodes-keep");
+                        tool.Command("copySame");
+                        tool.Command("right");
+                        tool.Command("set-gap:12.5");
+                    }
+                    if (step != 20) return;
+                    var copy = tool.Pending;
+                    Need(tool.CanBuild && copy?.CopySources != null && design.ChangeNodes == change &&
+                        design.Chain.Count >= 2 && copy.Courses.Length >= 2, "Missing joined kink preview");
+                    for (int i = 1; i < copy.Courses.Length; ++i)
+                    {
+                        var a = copy.Courses[i - 1];
+                        var b = copy.Courses[i];
+                        Need(a.m_EndPosition.m_Position.Equals(b.m_StartPosition.m_Position) &&
+                            a.m_Curve.d.Equals(b.m_Curve.a), "Separated kink at " + i);
                     }
                     tool.Command("reset");
                 }));

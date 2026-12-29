@@ -45,6 +45,23 @@ namespace Noodle.Mod
         internal bool MixedWidths { get; private set; }
         internal bool HasDedicatedFork { get; private set; }
         private bool alignForks;
+        internal bool KeepAlignedFork()
+        {
+            if (!alignForks || !HasDedicatedFork || MixedWidths) return false;
+            for (int i = 1; i < Count; ++i)
+            {
+                if (forks[i].Aligned) continue;
+                var a = Axis(i - 1);
+                var b = Axis(i);
+                if (Degrees[i] != 2 || math.distance(a.d.xz, b.a.xz) > .05f ||
+                    math.dot(math.normalizesafe(a.d.xz - a.c.xz), math.normalizesafe(b.b.xz - b.a.xz))
+                        < math.cos(math.radians(.1f))) return false;
+            }
+            // The trunk and the sibling both stay in place.
+            forks = null;
+            alignForks = false;
+            return true;
+        }
         internal bool AdjustsBranch(Entity edge)
         {
             if (!alignForks || !HasDedicatedFork) return false;
@@ -518,10 +535,12 @@ namespace Noodle.Mod
             }
             double? initial = Chain.BoundaryGrade(em, true);
             double? final = Chain.BoundaryGrade(em, false);
-            NativeSegment[] fitted;
+            bool keepShape = Bend == 0 && Smoothing == DefaultSmoothing && !EvenGrade &&
+                Alignment == LaneAlignment.Keep && Chain.KeepAlignedFork();
+            NativeSegment[] fitted = null;
             var survey = new LanePose[count][];
             for (int i = 0; i < count; i++) survey[i] = Points(axes[i]);
-            if (!ThroughSolver.TrySmooth(knots, Bend, Eased, EvenGrade, initial, final, out fitted, out _, survey, Smoothing))
+            if (!keepShape && !ThroughSolver.TrySmooth(knots, Bend, Eased, EvenGrade, initial, final, out fitted, out _, survey, Smoothing))
                 return "This section doubles back too sharply. Pick a shorter stretch or reduce the bend.";
             var positions = new Dictionary<Entity, float3>();
             positions.Add(Chain.End, em.GetComponentData<Node>(Chain.End).m_Position);
@@ -529,7 +548,7 @@ namespace Noodle.Mod
             SmoothGuide = new Bezier4x3[count];
             for (int i = 0; i < count; ++i)
             {
-                var curve = SmoothGuide[i] = RoadPlan.Cubic(fitted[i], false);
+                var curve = SmoothGuide[i] = keepShape ? axes[i] : RoadPlan.Cubic(fitted[i], false);
                 if (!EvenGrade)
                 {
                     // A new horizontal fit normally recomputes both grade handles.
@@ -544,7 +563,8 @@ namespace Noodle.Mod
                 curves[i] = Points(curve);
             }
             var physical = new Bezier4x3[count];
-            for (int i = 0; i < count; ++i) physical[i] = RoadPlan.OffsetAxis(SmoothGuide[i], -medians[i]);
+            for (int i = 0; i < count; ++i)
+                physical[i] = keepShape ? Chain.Axis(i) : RoadPlan.OffsetAxis(SmoothGuide[i], -medians[i]);
             for (int i = 0; i < count; ++i)
             {
                 // At a fork the logical node follows the trunk, even when

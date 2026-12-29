@@ -208,6 +208,14 @@ namespace Noodle.Mod
             var edits = pendingMove;
             confirming = null;
             pendingMove = null;
+            void RestoreRunPreview()
+            {
+                ApplyPreferences();
+                BuildStatus = "";
+                // Undo restores the selected geometry, but the replay plan is
+                // gone. Validate a new Smooth proposal against the live edges.
+                if (confirmDirection < 0 && Design.Mode == WorkMode.Smooth) RefreshDesign();
+            }
             void Advance()
             {
                 if (confirmDirection != 0)
@@ -243,8 +251,7 @@ namespace Noodle.Mod
                 if (change is RunCutRecord changedRun && confirmDirection != 0 && Design.Mode == change.Mode)
                 {
                     changedRun.Select(EntityManager, Design, confirmDirection > 0, Highways);
-                    ApplyPreferences();
-                    BuildStatus = "";
+                    RestoreRunPreview();
                 }
                 MoveNote = "";
                 return;
@@ -262,11 +269,8 @@ namespace Noodle.Mod
                 Advance();
                 if (confirmDirection != 0 && Design.Mode == route.Mode)
                 {
-                    // Highlight the actual result until the next edit. A
-                    // fresh solve here would immediately obscure the undo.
                     route.Select(EntityManager, Design, run, Highways);
-                    ApplyPreferences();
-                    BuildStatus = "";
+                    RestoreRunPreview();
                 }
                 MoveNote = "";
                 return;

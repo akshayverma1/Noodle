@@ -158,6 +158,8 @@ namespace Noodle.Mod
                 {
                     if (!tool.CanRedo || record.Read(em, false) == null || tool.Design.Chain?.Count != 2)
                         throw new Exception("Undo did not restore the fork and selection " + tool.MoveNote);
+                    if (tool.Pending == null || !tool.CanBuild)
+                        throw new Exception("Cannot reapply Smooth after undoing a fork edit " + tool.BuildStatus);
                     tool.Command("redoMove");
                 }
             }));

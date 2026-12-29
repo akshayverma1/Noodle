@@ -28,7 +28,8 @@ namespace Noodle.Mod
             var survey = new LanePose[Chain.Count][];
             var staggered = new bool[Chain.Count];
             for (int i = 1; i < Chain.Count; ++i)
-                staggered[i] = math.abs(RoadRun.Stagger(Chain.Axis(i - 1), Chain.Axis(i))) > .01f;
+                staggered[i] = RoadRun.KeepCopyOffset(Chain.Sections[i - 1], Chain.Sections[i],
+                    Chain.Degrees[i], Chain.Axis(i - 1), Chain.Axis(i));
             for (int i = 0; i < survey.Length; ++i)
             {
                 width = math.max(width, Chain.Sections[i].Width);

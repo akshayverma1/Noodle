@@ -117,16 +117,17 @@ namespace Noodle.Mod
         internal readonly struct Fork
         {
             internal readonly Entity Side;
-            internal readonly bool TrunkFirst, Dedicated;
+            internal readonly bool TrunkFirst, Dedicated, Aligned;
             internal readonly float SelectedShift, SideShift;
 
-            private Fork(Entity side, bool trunkFirst, float selected, float other, bool dedicated)
+            private Fork(Entity side, bool trunkFirst, float selected, float other, bool dedicated, bool aligned)
             {
                 Side = side;
                 TrunkFirst = trunkFirst;
                 SelectedShift = selected;
                 SideShift = other;
                 Dedicated = dedicated;
+                Aligned = aligned;
             }
 
             internal static bool TryMatch(Entity side, bool trunkFirst, Bezier4x3 trunk,
@@ -163,8 +164,20 @@ namespace Noodle.Mod
                     for (int i = 0; i < arm.Length; ++i) sum += lanes[start + i] - arm[i];
                     return sum / arm.Length;
                 }
-                fork = new Fork(side, trunkFirst, Shift(branch, across > 0), Shift(sibling, across < 0),
-                    oneWay && branch.Length + sibling.Length == lanes.Length);
+                // Divide lets each arm fan out by up to five degrees from
+                // its lane group. Don't mistake that separation for a kink.
+                bool Fits(Bezier4x3 arm, float shift, bool right)
+                {
+                    var mouth = trunkFirst ? arm.a.xz - trunk.d.xz : arm.d.xz - trunk.a.xz;
+                    var direction = Direction(arm);
+                    float outward = math.dot(direction, normal) * (right == trunkFirst ? 1 : -1);
+                    return math.distance(mouth, normal * shift) <= .05f &&
+                        math.dot(direction, tangent) >= math.cos(math.radians(5.1f)) && outward >= -.002f;
+                }
+                float mainShift = Shift(branch, across > 0), otherShift = Shift(sibling, across < 0);
+                bool dedicated = oneWay && branch.Length + sibling.Length == lanes.Length;
+                fork = new Fork(side, trunkFirst, mainShift, otherShift, dedicated,
+                    dedicated && Fits(selected, mainShift, across > 0) && Fits(other, otherShift, across < 0));
                 return true;
             }
 
@@ -228,6 +241,16 @@ namespace Noodle.Mod
             lanes.Length == 0 ? 0 : alignment == LaneAlignment.Left ? lanes[0] :
             alignment == LaneAlignment.Right ? lanes[lanes.Length - 1] :
             (lanes[0] + lanes[lanes.Length - 1]) * .5f;
+
+        // At a kink the two mouths can sit slightly apart even on an
+        // unchanged road. Fit through the shared node in that case.
+        internal static bool KeepCopyOffset(HighwaySection incoming, HighwaySection outgoing,
+            int degree, Bezier4x3 a, Bezier4x3 b)
+        {
+            if (degree == 2 && incoming.Type == outgoing.Type && !incoming.Rail && !incoming.Path &&
+                math.abs(incoming.Width - outgoing.Width) < .01f) return false;
+            return math.abs(Stagger(a, b)) > .01f;
+        }
 
         // Measure the stagger perpendicular to the join, so an existing
         // off-centre width change survives fitting in either pick order.

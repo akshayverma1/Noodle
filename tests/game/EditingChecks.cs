@@ -178,6 +178,15 @@ namespace Noodle.Mod
                         foreach (var link in EntityManager.GetBuffer<Game.Net.ConnectedEdge>(junction, true))
                         {
                             if (link.m_Edge == parent) continue;
+                            var smooth = new NetworkDesign();
+                            smooth.Switch(WorkMode.Smooth);
+                            smooth.Select(ForkEnd(parent, junction));
+                            smooth.Select(ForkEnd(link.m_Edge, junction));
+                            string status = smooth.Prepare(EntityManager, null, tool.Highways, out var preview);
+                            Need(preview?.Courses.Length == 2, "Smooth disturbed the opposite Divide arm " + status);
+                            for (int j = 0; j < 2; ++j)
+                                Need(JoinPoint.Same(EntityManager.GetComponentData<Game.Net.Curve>(preview.OriginalAt(j)).m_Bezier,
+                                    preview.Courses[j].m_Curve), "Smooth reshaped a clean Divide taper");
                             CheckSmoothFork(parent, junction, link.m_Edge);
                             ++checkedArms;
                         }
@@ -942,7 +951,12 @@ namespace Noodle.Mod
                 {
                     Need(GradeEdge(a, true) != GradeEdge(b, false) && tool.CanRedo, "Undo did not restore the node");
                     if (step == 70) Select("smooth", WorkMode.Smooth);
-                    else tool.Command("redoMove");
+                    else
+                    {
+                        Need(tool.Pending?.RunCuts?.Count == 1 && tool.CanBuild,
+                            "Cannot reapply Smooth after restoring a removed node " + tool.BuildStatus);
+                        tool.Command("redoMove");
+                    }
                 }
                 if (step == 74)
                 {

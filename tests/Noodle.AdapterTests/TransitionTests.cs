@@ -407,6 +407,12 @@ namespace Noodle.AdapterTests
                 var axes = new[] { RoadPlan.OffsetAxis(first, -offset), RoadPlan.OffsetAxis(last, offset) };
                 var offsets = new[] { offset, -offset };
                 if (math.distance(axes[0].d, axes[1].a) < 3.99f) throw new Exception("Expected offset mouths");
+                var road = new HighwaySection { Width = 16 };
+                var wider = new HighwaySection { Width = 24 };
+                if (RoadRun.KeepCopyOffset(road, road, 2, axes[0], axes[1]) ||
+                    !RoadRun.KeepCopyOffset(road, wider, 2, axes[0], axes[1]) ||
+                    !RoadRun.KeepCopyOffset(road, road, 3, axes[0], axes[1]))
+                    throw new Exception("Parallel confused a bend with a lane change or junction");
                 RoadRun.CenterMedians(axes, offsets);
                 if (math.distance(axes[0].a, curve.a) > .001f || math.distance(axes[1].d, curve.d) > .001f ||
                     !axes[0].d.Equals(axes[1].a) || math.distance(axes[0].d, first.d) > .001f)
@@ -466,6 +472,26 @@ namespace Noodle.AdapterTests
                 if (!RoadRun.Fork.TryMatch(id, first, trunk, pick, side, lanes, branch, other, out var fork, oneWay: !rail))
                     throw new Exception("Did not recognize a tangential split or merge");
                 if (fork.Dedicated == rail) throw new Exception("Wrong fork treatment for roads or tracks");
+                if (!rail)
+                {
+                    Bezier4x3 Arm(float shift, float angle)
+                    {
+                        var arm = NetUtils.StraightCurve(Point(0, shift),
+                            Point(80, shift + 80 * math.tan(math.radians(angle))));
+                        return first ? arm : MathUtils.Invert(arm);
+                    }
+                    foreach (float angle in new[] { 0f, 2f, 5f, 8f, -2f })
+                    {
+                        var upper = Arm(sign * 1.75f, sign * angle);
+                        var lower = Arm(-sign * 3.5f, -sign * 2f);
+                        bool clean = angle >= 0 && angle <= 5;
+                        if (!RoadRun.Fork.TryMatch(id, first, trunk, upper, lower, lanes, branch, other,
+                                out var split, true) || split.Aligned != clean ||
+                            !RoadRun.Fork.TryMatch(id, first, trunk, lower, upper, lanes, other, branch,
+                                out var merge, true) || merge.Aligned != clean || fork.Aligned)
+                            throw new Exception("Smooth misclassified a divided highway at " + angle);
+                    }
+                }
                 if (!rail && (!RoadRun.Fork.TryMatch(id, first, trunk, pick, side, lanes, branch, branch,
                     out var shared, oneWay: true) || shared.Dedicated))
                     throw new Exception("A shared lane was assigned to two dedicated branches");
