@@ -8,5 +8,7 @@
 - UI copywriting: Keep labels, warnings and errors user friendly. Avoid jargon.
 - Release notes: Simple, scannable and easy to understand bullet-list of what changed.
 - Before publishing release notes or updating the README or other outside-facing copy, point out what you're changing and ask for approval.
+- Feature lists are selling points. Don't add technical details in them.
+- GitHub tagged releases already have a title, so don't add one to the description.
 - The game is very slow to load. Write code first and the batch-test changes in-game later.
 - Install the mod locally when you're done so that it can be tested.
