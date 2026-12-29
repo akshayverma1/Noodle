@@ -63,6 +63,7 @@ namespace Noodle.Mod
         private void SetBearing(double angle) =>
             Bearing = Mode == WorkMode.Divide ? Math.Max(-90, Math.Min(90, angle)) : angle;
         internal bool TangentRamp;
+        internal bool SeparateBarriers;
         private double chosenGap, chosenAngle;
         private void SetRampAngle(double angle)
         {
@@ -176,6 +177,7 @@ namespace Noodle.Mod
 
         internal void Clear(string message = "")
         {
+            SeparateBarriers = false;
             Pick = EndPick = null;
             NodeEdit = NodeAction.Move;
             ClearRoutes();
@@ -630,6 +632,11 @@ namespace Noodle.Mod
                 GapFloor = track || path ? 0 : Math.Min(-source.Width * .5, TangentGap);
                 Gap = TangentRamp ? TangentGap : Math.Max(GapFloor, Gap);
                 SecondOffset = TangentRamp ? start : ParallelFork.BranchOffset(source.Width, first.Width, second.Width, Gap, armRight, FirstOffset);
+                // Bridge and quay barriers follow the outside of each physical
+                // deck, even inside the fork. Both mouths can use the same
+                // logical node while their decks start clear of one another.
+                if (SeparateBarriers && !track && !path && !TangentRamp)
+                    start = ParallelFork.SeparateMouth(start, FirstOffset, SecondOffset, first.Width, second.Width, armRight);
             }
             // The incoming carriageway's offset is measured in the opposite
             // direction to the construction axis.
@@ -749,6 +756,22 @@ namespace Noodle.Mod
                 if (problem != null) return problem;
             }
             SecondPart = courses.Count;
+            // A split can replace the approach or both halves of a cut.
+            // Recomputing their offsets from the centreline alone can turn a
+            // one-sided quay into two raised sides. Keep the physical wall.
+            if (split)
+            for (int i = 0; i < SecondPart; ++i)
+            {
+                var old = Pick.Interior ? source.Id : originals[i];
+                if (old == Entity.Null || !PreviewGeometry.QuayLeft(PreviewGeometry.EdgeFlags(em, old)).HasValue) continue;
+                var course = courses[i];
+                bool flip = RoadAttachments.Reversed(em, old, course);
+                bool cutStart = course.m_StartPosition.m_Entity == Entity.Null;
+                bool cutEnd = course.m_EndPosition.m_Entity == Entity.Null;
+                ElevationProfile.Read(em, old).Apply(ref course, em.GetComponentData<NetGeometryData>(types[i]),
+                    flip ? cutEnd : cutStart, flip ? cutStart : cutEnd, flip);
+                courses[i] = course;
+            }
             problem = Trace(split ? main : other, second, SecondInward);
             if (problem != null) return problem;
             plan = new RoadPlan(first.Prefab, courses.ToArray(), types: types.ToArray(), originals: originals.ToArray())

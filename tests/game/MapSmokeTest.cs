@@ -49,7 +49,7 @@ namespace Noodle.Mod
                 throw new Exception("Noodle missed a change to global Anarchy.");
         }
         private bool Crossing => Has("Flyover") || Has("Underpass");
-        private bool roundTrip, loadingTestCopy;
+        private bool roundTrip, loadingTestCopy, plannerReloaded;
         private ILocalAssetDatabase scratch;
         private SaveGameData testCopy;
         private Task writing;
@@ -144,7 +144,30 @@ namespace Noodle.Mod
             {
                 // Hands-on practice has no frame limit. Once the initial
                 // preview is ready, never dispatch another scripted action.
-                if (frame == 500) return;
+                if (frame == 500)
+                {
+                    if (Has("Planner"))
+                    {
+                        string stop = Environment.GetEnvironmentVariable("NOODLE_TEST_COPY");
+                        if (System.IO.File.Exists(stop)) quitAt = 0;
+                        else if (!tool.Active && plannerReloaded && System.IO.File.Exists(stop + ".drive"))
+                            CheckPlannerTraffic();
+                        else if (!tool.Active && !plannerReloaded && System.IO.File.Exists(stop + ".reload"))
+                        {
+                            // Use the existing transient database only. No export,
+                            // player save slot, autosave or last-save metadata.
+                            tool.PreparingTestMap = true;
+                            plannerReloaded = true;
+                            frame = 364;
+                        }
+                        else if (globalAnarchy != null && !tool.Active)
+                        {
+                            bool enabled = !System.IO.File.Exists(stop + ".vanilla");
+                            if (globalAnarchy.Enabled != enabled) SetTestAnarchy(enabled);
+                        }
+                    }
+                    return;
+                }
                 if (Has("Logo")) { RunLogoPictures(); return; }
                 if (Has("Gallery")) { RunGallery(); return; }
                 if (Has("Junctions")) { RunJunctions(); return; }
@@ -157,6 +180,16 @@ namespace Noodle.Mod
                     SetTestAnarchy(globalAnarchy.Initial);
                     SetTestAnarchy(true);
                     Mod.Log.Info($"PASS Noodle observed global Anarchy on and off. Initial state {globalAnarchy.Initial}.");
+                }
+                if (frame == 65 && Has("Planner"))
+                {
+                    plannerSite = PracticeGround.Level(World, roads, origin);
+                    tool.Command("cancel");
+                    tool.PreparingTestMap = false;
+                    Mod.Log.Info($"Planner city ready {origin} {plannerSite}");
+                    frame = 500;
+                    quitAt = UnityEngine.Time.realtimeSinceStartup + 1800;
+                    return;
                 }
                 if (frame == 65 && Has("Interactions")) { RunInteractions(); return; }
                 if (frame == 65 && Has("Asymmetric")) { RunAsymmetric(); return; }
@@ -211,7 +244,7 @@ namespace Noodle.Mod
                         Mod.Log.Info("PASS unlocked stock 1–5 lane highways");
                         if (interactive || Has("Examples"))
                             pad = PracticeGround.Examples(World, tool.Highways, pad, origin, left);
-                        if (!Has("Interactions") && !Has("Asymmetric") && !Has("Tracks") && !Has("TrackForks")) tool.TestPlan = pad;
+                        if (!Has("Planner") && !Has("Interactions") && !Has("Asymmetric") && !Has("Tracks") && !Has("TrackForks")) tool.TestPlan = pad;
                         break;
                     case 105:
                         Apply("two separate approaches");
@@ -444,7 +477,7 @@ namespace Noodle.Mod
                         writing.GetAwaiter().GetResult();
                         if (testCopy.GetAsyncReadDescriptor() == AsyncReadDescriptor.Invalid)
                             throw new Exception("Temporary save has no read descriptor");
-                        ExportTestCopy();
+                        if (!Has("Planner")) ExportTestCopy();
                         loadingTestCopy = true;
                         reloading = game.Load(GameMode.Game, Purpose.LoadGame, testCopy);
                         break;
@@ -454,6 +487,15 @@ namespace Noodle.Mod
                             throw new Exception("Temporary reload failed");
                         break;
                     case 440:
+                        if (Has("Planner"))
+                        {
+                            scratch.Dispose();
+                            scratch = null;
+                            tool.PreparingTestMap = false;
+                            Mod.Log.Info("PASS Planner temporary reload");
+                            frame = 500;
+                            break;
+                        }
                         if (Has("Works")) { VerifySuite(); VerifyEditorSuite(); VerifyDesignSuite(); VerifyRefinements(); VerifyGrades();
                             for (int i = 0; i < elastic.Length; i++) VerifyElastic(i,true);
                             foreach (var test in offsets) VerifyCopy(test,true);
@@ -480,6 +522,11 @@ namespace Noodle.Mod
             }
             catch (Exception e)
             {
+                if (trips != null)
+                {
+                    stoppedDriving = true;
+                    World.GetExistingSystemManaged<SimulationSystem>().selectedSpeed = 0;
+                }
                 tool.PreparingTestMap = false;
                 Mod.Log.Warn("Smoke failed: " + e);
                 frame = 500;

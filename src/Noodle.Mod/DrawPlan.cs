@@ -69,6 +69,20 @@ namespace Noodle.Mod
             var data = terrain.GetHeightData(true);
             bool flip = road.Reverse != draft.Reverse;
             var courses = RoadPlan.Fitted(em, ref data, road.Prefab, path, fit, flip, drawing.Ground);
+            if (draft.QuayLeft.HasValue)
+            {
+                // A shared node would apply a height hint to both sides.
+                // Put the raised side on the edge, in storage direction.
+                bool left = draft.QuayLeft.Value != flip;
+                for (int i = 0; i < courses.Length; ++i)
+                {
+                    ref var wall = ref courses[i];
+                    float height = math.max(wall.m_StartPosition.m_Elevation.x, wall.m_EndPosition.m_Elevation.x);
+                    if (height <= 0) continue;
+                    wall.m_Elevation = left ? new float2(height, 0) : new float2(0, height);
+                    wall.m_StartPosition.m_Elevation = wall.m_EndPosition.m_Elevation = default;
+                }
+            }
             courses[0].m_StartPosition.m_Entity = flip ? draft.Last.Node : draft.First.Node;
             courses[courses.Length - 1].m_EndPosition.m_Entity = flip ? draft.First.Node : draft.Last.Node;
             if (draft.Closed)

@@ -1,18 +1,22 @@
-// Smoke only. Charlotte I-85 / I-485. The reference gives plan-view
+// Charlotte I-85 / I-485. The reference gives plan-view
 // stations, not traffic counts or grades. One unit in the survey is 0.63 m.
 using System;
 using Colossal.Mathematics;
-using Game.Tools;
+
 using Noodle.Core;
 using Unity.Mathematics;
 
 namespace Noodle.Mod
 {
-    public sealed partial class MapSmokeTest
+    internal static class Turbine
     {
-        private void GalleryTurbine()
+        internal const double Reach = 874;
+
+        internal static void Fit(float3 centre, HighwayCatalog catalog,
+            Action<int, Bezier4x3, float3, float3> emit, Action<Bezier4x3> parallel = null,
+            double reach = Reach)
         {
-            var centre = GalleryPoint(1, 480, 270);
+
             // Clockwise in the map plane, starting with I-485 southeast.
             var a = math.normalize(new float2(694, 1000));
             var b = math.normalize(new float2(-807, 1000));
@@ -22,18 +26,12 @@ namespace Noodle.Mod
             float3 Point(LanePose p) => new float3((float)p.X, (float)p.Z, -(float)p.Y);
             void Add(int lanes, Bezier4x3 curve, float3? start = null, float3? end = null)
             {
-                GalleryAdd(lanes, curve);
-                var c = courses[courses.Count - 1];
-                c.m_StartPosition.m_Position = start ?? curve.a;
-                c.m_EndPosition.m_Position = end ?? curve.d;
-                c.m_StartPosition.m_Flags |= CoursePosFlags.DisableMerge;
-                c.m_EndPosition.m_Flags |= CoursePosFlags.DisableMerge;
-                courses[courses.Count - 1] = c;
+                emit(lanes, curve, start ?? curve.a, end ?? curve.d);
             }
             var outgoing = new LanePose[4];
             var returning = new LanePose[4];
-            var wide = tool.Highways.Stock(4);
-            var half = tool.Highways.Stock(2);
+            var wide = catalog.Stock(4);
+            var half = catalog.Stock(2);
             // The first exit carries both turns. Keep the inner two lanes
             // straight and peel the outer pair away on a short parallel ramp.
             for (int i = 0; i < 4; i++)
@@ -57,8 +55,10 @@ namespace Noodle.Mod
                         Add(n, RoadPlan.Cubic(fit.Segments[j], false), j == 0 ? from : null,
                             j == fit.Segments.Count - 1 ? to : null);
                 }
-                Straight(4, Main(-874, median), Main(lo, median));
-                Straight(4, Main(hi, median), Main(874, median));
+                if (reach <= Math.Max(-lo, hi))
+                    throw new InvalidOperationException("Lengthen the approaches to leave room for the outermost fork.");
+                Straight(4, Main(-reach, median), Main(lo, median));
+                Straight(4, Main(hi, median), Main(reach, median));
                 double deck = (i & 1) == 0 ? 11 : 0;
                 double[] stations = { lo, -340, -194, -143, -88, -32, 32, 88, 143, 194, 340, hi };
                 LanePose Through(double s) => Main(s, through, Math.Abs(s) <= 194 ? deck : 0);
@@ -81,7 +81,7 @@ namespace Noodle.Mod
                     for (int j = 0; j < fork.Segments.Count; j++)
                         Add(2, RoadPlan.Cubic(fork.Segments[j], on),
                             j == 0 && !on ? node : (float3?)null, j == 0 && on ? node : (float3?)null);
-                    parallelRuns.Add(courses[courses.Count - 1].m_Curve);
+                    parallel?.Invoke(RoadPlan.Cubic(fork.Segments[fork.Segments.Count - 1], on));
                     var end = fork.Path.At(fork.Path.Length);
                     return new LanePose(end.X, end.Y, end.Z, d.x, d.y);
                 }

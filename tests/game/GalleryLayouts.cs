@@ -32,7 +32,15 @@ namespace Noodle.Mod
             }
             switch (shot)
             {
-                case 1: GalleryTurbine(); break;
+                case 1:
+                    Turbine.Fit(P(480, 270), tool.Highways, (lanes, curve, start, end) =>
+                    {
+                        GalleryAdd(lanes, curve);
+                        var c = courses[courses.Count - 1];
+                        RoadPlan.SetJunctions(ref c, start, end);
+                        courses[courses.Count - 1] = c;
+                    }, parallelRuns.Add);
+                    break;
                 case 2:
                     Line(2, P(-165,429), GalleryPath(2,0)[0]);
                     Follow(0, 2, 0, 0, 45, 80, 115, 152, 194);

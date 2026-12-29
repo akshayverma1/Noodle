@@ -92,30 +92,8 @@ namespace Noodle.Mod
             FramePicture(centre, angles, width, initial);
         }
 
-        private void FramePicture(float3 centre, float2 angles, float width, bool initial)
-        {
-            var cameras = World.GetExistingSystemManaged<CameraUpdateSystem>();
-            var rig = cameras.gamePlayController;
-            if (initial)
-            {
-                rig.angle = angles;
-                rig.zoom = width * .82f;
-                rig.pivot = centre;
-                return;
-            }
-            // Calibrate using the rendered view, including its off-axis pivot.
-            if (!cameras.TryGetViewer(out var viewer)) return;
-            float3 Ground(float u)
-            {
-                var ray = viewer.camera.ViewportPointToRay(new Vector3(u, .5f, 0));
-                return (float3)ray.origin + (float3)ray.direction * ((centre.y - ray.origin.y) / ray.direction.y);
-            }
-            float span = math.distance(Ground(1), Ground(0));
-            var shift = centre - Ground(.5f);
-            if (math.length(shift) > width || span < 1) return;
-            rig.pivot += (Vector3)shift;
-            rig.zoom *= math.clamp(width / span, .70f, 1.30f);
-        }
+        private void FramePicture(float3 centre, float2 angles, float width, bool initial) =>
+            CapturedView.Frame(World.GetExistingSystemManaged<CameraUpdateSystem>(), centre, angles, width, initial);
 
         private void CaptureGallery(int shot, string suffix = "")
         {

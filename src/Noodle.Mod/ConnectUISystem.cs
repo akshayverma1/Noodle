@@ -469,6 +469,7 @@ namespace Noodle.Mod
         protected override void OnUpdate()
         {
             tool.StreetNames.Update(EntityManager);
+            tool.PollPlanner();
             // The UI can skip a game frame. Hold Return or Escape until the
             // field acknowledges it by ending or renewing its focus token.
             if (!tool.Active || !UnityEngine.Application.isFocused ||

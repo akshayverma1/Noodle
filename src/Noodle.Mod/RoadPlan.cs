@@ -39,6 +39,13 @@ namespace Noodle.Mod
         internal bool CopyFlipped;
         internal HeightEdits Heights;
         internal int NativeCount;
+        internal bool Layout;
+        internal static void SetJunctions(ref NetCourse course, float3 start, float3 end)
+        {
+            course.m_StartPosition.m_Position = start;
+            course.m_EndPosition.m_Position = end;
+            PreserveJunctions(ref course);
+        }
         internal Entity TypeAt(int i) => Types == null ? Prefab : Types[i];
         internal Entity OriginalAt(int i) => Originals == null ? Entity.Null : Originals[i];
 

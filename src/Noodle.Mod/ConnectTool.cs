@@ -181,6 +181,7 @@ namespace Noodle.Mod
             config = World.GetOrCreateSystemManaged<Game.City.CityConfigurationSystem>();
             CreateModifiedClick();
             CreateSlopeOverlay();
+            CreateSurvey();
         }
 
         private void ActivateEditor()
@@ -208,6 +209,7 @@ namespace Noodle.Mod
 
         internal void Command(string command)
         {
+            if (plannerOwnsTool && !plannerCommand && command != "cancel") return;
             if (m_ToolSystem.actionMode != GameMode.Game) return;
             if (command == "open")
             {
@@ -575,6 +577,7 @@ namespace Noodle.Mod
         protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
+            ResetPlanner();
             StreetNames.Clear();
             ChangeView(false);
             // An ECS entity is only meaningful in the city that supplied it.
@@ -645,6 +648,7 @@ namespace Noodle.Mod
 
         protected override void OnStopRunning()
         {
+            plannerOwnsTool = false;
             Replacing = Repick.None;
             ReleaseTargets();
             FlushSettings();
@@ -711,6 +715,7 @@ namespace Noodle.Mod
         internal bool HandleCancel(bool escape)
         {
             if (!Active || Editing || cancelRequested || escape && AboutToken != 0) return false;
+            if (plannerOwnsTool) { Command("cancel"); return false; }
             if (PickingHeight && (escape || m_HasFocus)) Command("back");
             else if (replay != null && (escape || m_HasFocus)) RefreshDesign();
             else if (Replacing != Repick.None && (escape || m_HasFocus)) Command("back");
@@ -751,6 +756,11 @@ namespace Noodle.Mod
                 initialClear = false;
                 applyMode = ApplyMode.Clear;
                 return DestroyDefinitions(definitions, output, inputDeps);
+            }
+            if (plannerOwnsTool)
+            {
+                if (!mailbox.Current) { buildRequested = commitOnValidation = false; return inputDeps; }
+                return siteEdit != null ? UpdateSiteEdit(inputDeps) : UpdatePlan(inputDeps);
             }
             // Panel edits can arrive while the map is unfocused.
             // Drop stale picks before either path can prepare a preview.
@@ -1255,7 +1265,8 @@ namespace Noodle.Mod
                 // Keep the draft intact for cancellation. While choosing a
                 // replacement only the hover preview belongs on the map.
                 if (Replacing != Repick.None) return inputDeps;
-                if (recorded != null)
+                if (plannerOwnsTool && layout != null) plan = layout;
+                else if (recorded != null)
                 {
                     BuildStatus = recorded.Prepare(EntityManager, replayForward, Anarchy.Enabled, out plan);
                     if (plan != null) replay = recorded;
@@ -1267,7 +1278,7 @@ namespace Noodle.Mod
                     if (Draft.Count >= 2)
                         BuildStatus = DrawPlan.Prepare(EntityManager, terrain, Draft, DrawRoad, out plan, Snap);
                 }
-                else if (!commit && autoCreateRoads && Builder.Available && RequestMissingRoad())
+                else if (!plannerOwnsTool && !commit && autoCreateRoads && Builder.Available && RequestMissingRoad())
                 {
                     BuildStatus = RoadBuilderNote;
                     return inputDeps;
@@ -1323,6 +1334,7 @@ namespace Noodle.Mod
             }
             BuildCost = cost;
             BuildStatus = status;
+            ++validationNumber;
             if (replay != null && CanBuild &&
                 (deferred ? NeedsReview : !request || approved != ReviewRevision))
             {
@@ -1347,6 +1359,7 @@ namespace Noodle.Mod
             }
 
             StreetNames.Capture(EntityManager, temporary, plan, geometry);
+            ++applicationNumber;
             applyMode = ApplyMode.Apply;
             Mod.Log.Info($"Apply {plan.NativeCount} courses, cost {cost}");
             inputDeps = DestroyDefinitions(definitions, output, inputDeps);
@@ -1630,6 +1643,20 @@ namespace Noodle.Mod
             return true;
         }
 
+        private bool PreviewError(Entity id, out Entity owner, out ErrorType error)
+        {
+            owner = EntityManager.GetComponentData<Owner>(id).m_Owner;
+            error = default;
+            if (!EntityManager.HasComponent<Temp>(owner) || !EntityManager.HasComponent<Game.Tools.Error>(owner) ||
+                EntityManager.HasComponent<Deleted>(owner) ||
+                (EntityManager.GetComponentData<Temp>(owner).m_Flags & TempFlags.Cancel) != 0 ||
+                EntityManager.GetComponentData<Game.Notifications.Icon>(id).m_Priority != Game.Notifications.IconPriority.Error) return false;
+            var icon = EntityManager.GetComponentData<PrefabRef>(id);
+            if (!EntityManager.HasComponent<ToolErrorData>(icon.m_Prefab)) return false;
+            error = EntityManager.GetComponentData<ToolErrorData>(icon.m_Prefab).m_Error;
+            return true;
+        }
+
         private string ExplainError(out bool retryGeometry, out bool invalidFork)
         {
             retryGeometry = true;
@@ -1637,14 +1664,7 @@ namespace Noodle.Mod
             using (var errors = toolErrors.ToEntityArray(Allocator.Temp))
             foreach (var id in errors)
             {
-                var owner = EntityManager.GetComponentData<Owner>(id).m_Owner;
-                if (!EntityManager.HasComponent<Temp>(owner) || !EntityManager.HasComponent<Game.Tools.Error>(owner) ||
-                    EntityManager.HasComponent<Deleted>(owner) ||
-                    (EntityManager.GetComponentData<Temp>(owner).m_Flags & TempFlags.Cancel) != 0 ||
-                    EntityManager.GetComponentData<Game.Notifications.Icon>(id).m_Priority != Game.Notifications.IconPriority.Error) continue;
-                var icon = EntityManager.GetComponentData<PrefabRef>(id);
-                if (!EntityManager.HasComponent<ToolErrorData>(icon.m_Prefab)) continue;
-                var error = EntityManager.GetComponentData<ToolErrorData>(icon.m_Prefab).m_Error;
+                if (!PreviewError(id, out _, out var error)) continue;
                 if (Design.Mode == WorkMode.Split || Design.Mode == WorkMode.Divide)
                 {
                     // The game can report an overlap before the shape error

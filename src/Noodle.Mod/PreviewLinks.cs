@@ -208,6 +208,14 @@ namespace Noodle.Mod
             Warning = null;
         }
 
+        internal bool CanDrive(EntityManager manager, Entity incoming, Entity node, Entity outgoing)
+        {
+            em = manager;
+            safeOnly = false;
+            ReadJunction(node);
+            return Pass(incoming, node, outgoing);
+        }
+
         internal string Check(EntityManager manager, RoadPlan plan, PreviewGeometry geometry)
         {
             Reset();

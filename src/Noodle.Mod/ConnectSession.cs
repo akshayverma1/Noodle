@@ -39,6 +39,11 @@ namespace Noodle.Mod
         // either preference, even when the candidate is a different family.
         private int highwayChoice, streetChoice, pendingChoice, draftChoice;
         internal bool HasConnectorChoices => highwayChoice != 0 || streetChoice != 0;
+        internal (int highway, int street, int pending) ConnectorChoices
+        {
+            get => (highwayChoice, streetChoice, pendingChoice);
+            set => (highwayChoice, streetChoice, pendingChoice) = value;
+        }
 
         internal void ChooseConnector(HighwayCatalog.Entry choice, HighwayCatalog.Entry a, HighwayCatalog.Entry b)
         {

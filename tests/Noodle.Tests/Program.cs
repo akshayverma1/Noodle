@@ -294,6 +294,10 @@ namespace Noodle.Tests
                     Near("Inverse shoulder gap", ParallelFork.TangentGap(23.5, 20.25, 7, centre, right), gap);
                 }
                 Near("5 to 4 through centre", ParallelFork.ThroughOffset(24, 20, right), -sign * 2);
+                Near("Separate bridge mouths", ParallelFork.SeparateMouth(sign * 4, -sign * 2, sign * 20,
+                    12, 8, right), sign * 8.5);
+                Near("Respect narrow ramp", ParallelFork.SeparateMouth(sign * 4, -sign * 2, sign * 6,
+                    12, 8, right), sign * 6);
                 Near("5 to 4 exit", ParallelFork.ConnectorOffset(entry, one, right), sign * 8);
                 Near("5 to 3 exit", ParallelFork.ConnectorOffset(entry, two, right), sign * 6);
                 double receive = ParallelFork.ThroughOffset(16, 20, right) + ParallelFork.OutsideLane(four, right);

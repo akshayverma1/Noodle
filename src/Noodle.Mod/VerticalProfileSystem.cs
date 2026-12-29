@@ -70,6 +70,13 @@ namespace Noodle.Mod
                     }
                 }
                 if (!matched) continue;
+                // CourseSplit also resamples a new one-sided wall. Keep its
+                // explicit edge profile even when no source is being copied.
+                if (index >= 0 && index < plan.Courses.Length)
+                {
+                    var sides = plan.Courses[index].m_Elevation;
+                    preserve |= sides.x != sides.y;
+                }
                 // CourseSplit recalculates the left and right elevation from
                 // terrain on every new definition, including a Move grip.
                 // Restore the source metadata before GenerateNodes reads it.

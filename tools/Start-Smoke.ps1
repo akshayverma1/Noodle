@@ -1,6 +1,8 @@
 # Run from this workspace after dotnet build src/Noodle.Mod -c Smoke.
 # Requires the installed Steam build and an empty local Mods folder.
-param([switch]$Interactive, [switch]$Interactions, [switch]$Loop, [switch]$RoundTrip, [string]$CheckCopy, [switch]$WithRelease,
+# For the MCP batch, run npm ci --prefix tools/mcp once and use -Planner.
+# Add -Interactive to leave the disposable city open for manual MCP requests.
+param([switch]$Planner, [switch]$Interactive, [switch]$Interactions, [switch]$Loop, [switch]$RoundTrip, [string]$CheckCopy, [switch]$WithRelease,
     [switch]$Left, [switch]$Finite, [switch]$Ramp, [switch]$Branch, [switch]$Development, [switch]$CustomRamp, [switch]$Traffic,
     [switch]$DriveJunctions, [switch]$PreviewLoops, [switch]$BuildLoop, [switch]$CheckRail, [switch]$Asymmetric, [switch]$Tracks, [switch]$TrackForks,
     [switch]$Slide, [switch]$LoopUnder, [switch]$ReturnLoop, [switch]$Eased, [switch]$Flat, [switch]$Scan, [switch]$Mirror,
@@ -9,6 +11,12 @@ param([switch]$Interactive, [switch]$Interactions, [switch]$Loop, [switch]$Round
     [ValidateRange(0,1800)][int]$Seconds = 0, [switch]$Gallery, [switch]$Logo, [string]$TrackPack,
     [switch]$RecolorShortcuts, [ValidateSet('Grade','Steep','Deck','Spacing','Boundary')][string]$Junctions)
 $ErrorActionPreference = 'Stop'
+if ($Planner -and @($PSBoundParameters.Keys | Where-Object { $_ -notin 'Planner','Development','Left','Interactive' }).Count) {
+    throw 'Run Planner on a fresh map, optionally with Development, Left or Interactive.'
+}
+if ($Planner -and !$Interactive -and !(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'mcp\node_modules\@modelcontextprotocol\sdk'))) {
+    throw 'Run npm ci --prefix tools/mcp before the planner batch.'
+}
 if ($RecolorShortcuts) {
     if ($PSBoundParameters.Count -ne 1) { throw 'Run RecolorShortcuts alone.' }
     $Development = $true
@@ -100,7 +108,7 @@ if ($Development) {
     $extraMods = @()
     if ($RecolorShortcuts) { $extraMods += '84638' }
     $loadout = @(Get-NoodleDevelopmentMods $userData -ExtraMods $extraMods)
-    if ($Gallery -or $Junctions) {
+    if ($Gallery -or $Junctions -or $Planner) {
         # Only the installed Anarchy integration is needed to let the
         # shoulders touch. Leave other tools out of the gallery city.
         $loadout = @($loadout | Where-Object { $_.Name -in 'Anarchy','Unified Icon Library' })
@@ -179,7 +187,11 @@ body * { visibility: hidden !important; }
 .noodle-workspace, .noodle-workspace * { visibility: visible !important; }
 '@
     }
-    if ($Interactive) { $arguments += ' --noodleInteractive' }
+    if ($Interactive -and !$Planner) { $arguments += ' --noodleInteractive' }
+    if ($Planner) {
+        $arguments += ' --noodlePlanner --noodleFlat'
+        $env:NOODLE_TEST_COPY = Join-Path $out 'finish'
+    }
     if ($Interactions) { $arguments += ' --noodleInteractions' }
     if ($RecolorShortcuts) { $arguments += ' --noodleRecolorShortcuts' }
     if ($Asymmetric) { $arguments += ' --noodleAsymmetric' }
@@ -226,16 +238,40 @@ body * { visibility: hidden !important; }
         if ($BuildLoop) { $arguments += ' --noodleBuildLoop' }
     }
     $started = [DateTime]::UtcNow
-    $window = if (($Interactive -and !$Seconds) -or $Inspect) { 'Normal' } else { 'Hidden' }
+    $window = if (($Interactive -and !$Planner -and !$Seconds) -or $Inspect) { 'Normal' } else { 'Hidden' }
     $game = Start-Process -FilePath (Join-Path $gameFolder 'Cities2.exe') -WorkingDirectory $gameFolder -ArgumentList $arguments -WindowStyle $window -PassThru
     Write-Output "Running Cities II $($game.Id)"
-    $game.WaitForExit()
-    Write-Output "Cities II exit code $($game.ExitCode)"
     $log = Join-Path (Join-Path $userData 'Logs') $logName
+    $plannerFailed = $false
+    if ($Planner -and !$Interactive) {
+        try {
+            while (!$game.WaitForExit(1000)) {
+                if (!(Test-Path -LiteralPath $log) -or (Get-Item -LiteralPath $log).LastWriteTimeUtc -lt $started) { continue }
+                if (Select-String -LiteralPath $log -SimpleMatch 'Smoke failed' -Quiet) { break }
+                if (!(Select-String -LiteralPath $log -SimpleMatch 'Planner city ready' -Quiet)) { continue }
+                & node (Join-Path $PSScriptRoot 'mcp\smoke.mjs') | Tee-Object -FilePath (Join-Path $out 'Planner.log')
+                $plannerFailed = $LASTEXITCODE -ne 0
+                break
+            }
+        } finally {
+            if (!$game.HasExited) { [IO.File]::WriteAllText((Join-Path $out 'finish'), '') }
+            $game.WaitForExit()
+        }
+    } else { $game.WaitForExit() }
+    Write-Output "Cities II exit code $($game.ExitCode)"
     if (!(Test-Path -LiteralPath $log) -or (Get-Item -LiteralPath $log).LastWriteTimeUtc -lt $started) {
         throw 'No new Noodle log. Check Logs\Modding.log and Logs\SceneFlow.log.'
     }
     Copy-Item -LiteralPath $log -Destination $out
+    if ($Planner) {
+        if ($plannerFailed -or $game.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'Planner city ready' -Quiet) -or
+            (!$Interactive -and !(Select-String -LiteralPath $log -SimpleMatch 'PASS Planner 12 cars' -Quiet)) -or
+            (Select-String -LiteralPath $log -SimpleMatch 'Smoke failed' -Quiet)) {
+            throw "Planner city failed. See $out\Noodle.log"
+        }
+        Write-Output "Planner session in $out"
+        return
+    }
     if ($Logo) {
         $logoFolder = Join-Path $out 'Logo'
         if ($game.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -Pattern '\] +PASS logo\s*$' -Quiet) -or

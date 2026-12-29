@@ -58,6 +58,15 @@ namespace Noodle.Core
                 grade, rise, out fork, approachDegrees, clearJunction, turnDegrees);
         }
 
+        public static double SeparateMouth(double mouth, double through, double branch, double throughWidth,
+            double branchWidth, bool right)
+        {
+            double side = right ? 1 : -1;
+            double needed = (throughWidth + branchWidth) / 2 + .5;
+            // Never go wider than the requested run, or pull a wider mouth in.
+            return through + side * Max(side * (mouth - through), Min(needed, side * (branch - through)));
+        }
+
         private ParallelFork(ConnectPath path, List<NativeSegment> segments, double taper, double grade, double rise)
         {
             Path = path;

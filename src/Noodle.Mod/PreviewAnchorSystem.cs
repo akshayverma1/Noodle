@@ -62,7 +62,9 @@ namespace Noodle.Mod
                     !EntityManager.HasComponent<Fixed>(p.Node);
             }
             picks.Clear();
-            if (plan.Originals != null)
+            // A multi-route layout can attach to more than two existing
+            // ends. Keep all those contacts during the node reduction pass.
+            if (plan.Originals != null || plan.Layout)
             {
                 foreach (var course in plan.Courses)
                 {

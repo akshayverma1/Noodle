@@ -37,6 +37,11 @@ try {
         'Core' = @('dotnet', 'run', '--project', 'tests/Noodle.Tests', '-c', 'Release')
         'Adapter' = @('dotnet', 'run', '--project', 'tests/Noodle.AdapterTests', '-c', 'Release')
     }
+    # The optional local client has its own dependencies. Core and game
+    # development still work on machines without an MCP installation.
+    if (Test-Path -LiteralPath 'tools/mcp/node_modules/@modelcontextprotocol/sdk') {
+        $checks['MCP'] = @('node', '--test', 'tools/mcp/mailbox.test.mjs', 'tools/mcp/planning.test.mjs')
+    }
     foreach ($name in $checks.Keys) {
         $command = $checks[$name]
         try { Invoke-NoodleCheck $name $command[0] $command[1..($command.Length - 1)] }

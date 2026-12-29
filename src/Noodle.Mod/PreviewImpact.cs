@@ -19,6 +19,7 @@ namespace Noodle.Mod
         private HashSet<(Entity Id, Change Kind)> previous = new HashSet<(Entity, Change)>();
         internal int Revision { get; private set; }
         internal bool RequiresConsent => current.Count > 0;
+        internal IEnumerable<(Entity Id, Change Kind)> Changes => current;
         internal string UpgradeNote;
         internal bool Upgrades => UpgradeNote != null;
 

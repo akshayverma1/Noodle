@@ -77,7 +77,7 @@ namespace Noodle.Mod
                 // Cities fits vertical handles to the adjoining network. A
                 // drawing, normal connection and its history still describe
                 // the same road after that fit. Keep loop crossings distinct.
-                bool nativeHeight = plan.Drawing != null || plan.Restore != null && plan.RunCuts == null ||
+                bool nativeHeight = plan.Layout || plan.Drawing != null || plan.Restore != null && plan.RunCuts == null ||
                     plan.Start != null && plan.Reference?.Crossing == null;
                 bool same = nativeHeight ? JoinPoint.SameHorizontal(curve, reference) : JoinPoint.Same(curve, reference);
                 if (!same && !MatchesFork(plan, i, curve))
@@ -200,12 +200,23 @@ namespace Noodle.Mod
                 i == plan.Courses.Length - 1 ? MouthWidth(end) : 0);
         }
 
+        internal static CompositionFlags EdgeFlags(EntityManager em, Entity road)
+        {
+            if (!em.HasComponent<Composition>(road)) return default;
+            var data = em.GetComponentData<Composition>(road).m_Edge;
+            return em.HasComponent<NetCompositionData>(data) ? em.GetComponentData<NetCompositionData>(data).m_Flags : default;
+        }
+
+        internal static bool? QuayLeft(CompositionFlags flags)
+        {
+            bool left = (flags.m_Left & CompositionFlags.Side.Raised) != 0;
+            bool right = (flags.m_Right & CompositionFlags.Side.Raised) != 0;
+            return left == right ? (bool?)null : left;
+        }
+
         internal static bool OpenBridge(EntityManager em, Entity road)
         {
-            if (!em.HasComponent<Composition>(road)) return false;
-            var data = em.GetComponentData<Composition>(road).m_Edge;
-            if (!em.HasComponent<NetCompositionData>(data)) return false;
-            var flags = em.GetComponentData<NetCompositionData>(data).m_Flags;
+            var flags = EdgeFlags(em, road);
             return (flags.m_General & CompositionFlags.General.Elevated) != 0 &&
                 ((flags.m_Left | flags.m_Right) & CompositionFlags.Side.Raised) == 0;
         }

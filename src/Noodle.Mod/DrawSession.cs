@@ -148,6 +148,8 @@ namespace Noodle.Mod
         internal bool CanClose => !Review && Count >= 3 && !First.Attached && !Last.Attached;
         internal double Step = 10;
         internal bool Eased, Reverse, ByHeight, AutoGrade = true, Intersections = true;
+        internal bool FollowTerrain = true;
+        internal bool? QuayLeft;
         private bool manualDirection;
         internal double Grade, Rise, Height;
         internal ConnectPath Path { get; private set; }
@@ -157,6 +159,8 @@ namespace Noodle.Mod
         {
             points.Clear();
             straight.Clear();
+            FollowTerrain = true;
+            QuayLeft = null;
             Closed = Review = false;
             Path = null;
             Message = message;
@@ -432,7 +436,7 @@ namespace Noodle.Mod
                     var b = points[(i + 1) % Count];
                     double from = stations[stations.Count - 1];
                     double to = curve.EndStation(i);
-                    int steps = ground == null ? 1 : (int)Math.Ceiling((to - from) / 12);
+                    int steps = ground == null || !FollowTerrain ? 1 : (int)Math.Ceiling((to - from) / 12);
                     if (steps > 1)
                     {
                         // Carry the actual offset above the ground out of
@@ -475,7 +479,7 @@ namespace Noodle.Mod
         // The dense terrain profile is for picking, crossings and the graph.
         // Let Cities fit ground heights between the horizontal curve's nodes.
         // Retain precision for manual offsets, bridges and tunnel approaches.
-        internal bool GroundDrawing => AutoGrade && !points.Exists(p => p.Attached || p.Offset != 0);
+        internal bool GroundDrawing => FollowTerrain && AutoGrade && !points.Exists(p => p.Attached || p.Offset != 0);
 
         internal bool FitDrawing(double minSpan, out NativeFit fit, Func<LanePose, bool> clear = null,
             IReadOnlyList<double> required = null)
