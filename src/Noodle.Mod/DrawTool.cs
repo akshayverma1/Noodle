@@ -290,11 +290,19 @@ namespace Noodle.Mod
                 {
                     bool end = Draft.FinishOnRelease(drawGrip, drawTravel, over);
                     bool close = Draft.CloseOnRelease(drawGrip, drawTravel, over);
+                    bool resume = !drawTravel && over && Draft.Resume(drawGrip);
                     drawGrip = -1;
-                    if (close) PlaceDrawPoint(Draft.First, closeStraight);
+                    if (resume)
+                    {
+                        drawMagnet = default;
+                        FollowDrawDepth();
+                        RefreshDesign();
+                    }
+                    else if (close) PlaceDrawPoint(Draft.First, closeStraight);
                     else if (end) Command("finish");
                 }
             }
+            else if (Draft.CanResume(hot)) Hint = "Click to continue from this end or drag to move it.";
             else if (hot == 0 && Draft.CanClose) Hint = line ? "Click to close with a straight section." :
                 "Click to join the ends or drag to move the first point.";
             else if (hot >= 0) Hint = last && Draft.Count >= 2 && !Draft.Review

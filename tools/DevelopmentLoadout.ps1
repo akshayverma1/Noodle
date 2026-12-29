@@ -1,7 +1,7 @@
 # Exercise the installed Development Playset locally. No subscription, active
 # playset, launch profile or installed mod is edited. Only files from the local
 # PDX cache are read. The game still runs with its subscription database off.
-function Get-NoodleDevelopmentMods([string]$UserData) {
+function Get-NoodleDevelopmentMods([string]$UserData, [string[]]$ExtraMods = @()) {
     $cache = (Resolve-Path -LiteralPath (Join-Path $UserData '.cache\Mods')).Path
     $config = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $cache 'playset_config.json') | ConvertFrom-Json
     $dev = @($config.playsets | Where-Object { $_.presentation.name -eq 'Development Playset' })
@@ -12,7 +12,9 @@ function Get-NoodleDevelopmentMods([string]$UserData) {
     }
     $pdx = Join-Path $cache 'pdx_mods'
     $items = (Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $cache 'pdx_mods_cache.json') | ConvertFrom-Json).items
-    foreach ($modId in ($enabled | Select-Object -ExpandProperty sourceId -Unique)) {
+    $ids = @($enabled | Select-Object -ExpandProperty sourceId) + $ExtraMods
+    foreach ($modId in ($ids | Select-Object -Unique)) {
+        if ($modId -notmatch '^\d+$') { throw 'Expected a numeric mod ID.' }
         $entry = $items | Where-Object {
             $_.id -eq $modId -and $_.version -match '^\d+$' -and
             (Test-Path -LiteralPath (Join-Path $pdx "${modId}_$($_.version)") -PathType Container)

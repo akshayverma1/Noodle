@@ -38,7 +38,7 @@ namespace Noodle.Mod
         protected override void OnUpdate()
         {
             var plan = tool.Submitted;
-            if (plan == null) return;
+            if (plan == null || plan.Drawing?.Ground == true) return;
             List<Cut> cuts = null;
             using (var definitions = pending.ToEntityArray(Allocator.Temp))
             foreach (var entity in definitions)
@@ -61,7 +61,7 @@ namespace Noodle.Mod
                     {
                         if (plan.TypeAt(i) != creation.m_Prefab || plan.OriginalAt(i) != Entity.Null ||
                             !CourseSlice.Match(plan.Courses[i].m_Curve, current, out var span, out var piece)) continue;
-                        if (span.x == 0 && span.y == 1) continue;
+                        if (span.x == 0 && span.y == 1 && plan.Move?.Added != 1) continue;
                         index = i;
                         interval = span;
                         requested = piece;
@@ -94,6 +94,15 @@ namespace Noodle.Mod
                     course.m_Curve.a.y = course.m_StartPosition.m_Position.y = requested.a.y;
                 if ((interval.y < 1 || preserve) && course.m_EndPosition.m_Entity == Entity.Null)
                     course.m_Curve.d.y = course.m_EndPosition.m_Position.y = requested.d.y;
+                if (preserve && plan.Move?.Added == 1 && interval.x == 0 && interval.y == 1 &&
+                    course.m_StartPosition.m_Entity == plan.Courses[index].m_StartPosition.m_Entity &&
+                    course.m_EndPosition.m_Entity == plan.Courses[index].m_EndPosition.m_Entity)
+                {
+                    // Recreating one section can have different mouth and
+                    // node heights. Keep both when undoing a split.
+                    course.m_Curve.a.y = requested.a.y;
+                    course.m_Curve.d.y = requested.d.y;
+                }
                 if (math.abs(course.m_Curve.a.y - requested.a.y) > .025f ||
                     math.abs(course.m_Curve.d.y - requested.d.y) > .025f) continue;
                 course.m_Curve.b.y = requested.b.y;
@@ -127,6 +136,11 @@ namespace Noodle.Mod
                 if (parts.Count < 2 || !EntityManager.HasComponent<PlannedCurve>(parts[0].Id)) continue;
                 var course = plan.Courses[i];
                 int seed = (int)math.hash(course.m_Curve.a);
+                // Undoing Add restores a previously single native edge.
+                // Only remove automatic cuts, never real junctions.
+                bool undoSplit = plan.Move?.Added == 1 && plan.Move.Seed.Before.Count == plan.Move.Target.Count;
+                bool Automatic(CoursePos at) => StructureProfile.TerrainCut(at) ||
+                    undoSplit && at.m_Entity == Entity.Null && (at.m_Flags & CoursePosFlags.FreeHeight) != 0;
                 bool Complete()
                 {
                     float t = 0;
@@ -138,9 +152,9 @@ namespace Noodle.Mod
                         if (creation.m_RandomSeed != unchecked(seed + j) || creation.m_Owner != Entity.Null ||
                             math.abs(t - part.Interval.x) > .0002f) return false;
                         if (j == 0 ? piece.m_StartPosition.m_Entity != course.m_StartPosition.m_Entity :
-                            !StructureProfile.TerrainCut(piece.m_StartPosition)) return false;
+                            !Automatic(piece.m_StartPosition)) return false;
                         if (j == parts.Count - 1 ? piece.m_EndPosition.m_Entity != course.m_EndPosition.m_Entity :
-                            !StructureProfile.TerrainCut(piece.m_EndPosition)) return false;
+                            !Automatic(piece.m_EndPosition)) return false;
                         t = part.Interval.y;
                     }
                     return t == 1;

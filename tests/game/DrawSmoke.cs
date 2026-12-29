@@ -35,7 +35,9 @@ namespace Noodle.Mod
                     Set(tool.Highways.Stock(2));
                     P(-215, 310); P(-100, 353); P(15, 338); P(130, 295);
                     tool.Command("back");
-                    if (tool.Draft.Count != 3) throw new Exception("Back discarded a Draw point");
+                    if (!tool.Draft.Review || tool.Draft.Count != 4) throw new Exception("First Back should pause Draw");
+                    tool.Command("back");
+                    if (tool.Draft.Review || tool.Draft.Count != 3) throw new Exception("Second Back should remove one point");
                     P(130, 295);
                     tool.Command("set-grade:2.13");
                     tool.Command("grade+");

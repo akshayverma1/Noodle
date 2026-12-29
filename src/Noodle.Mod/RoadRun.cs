@@ -43,31 +43,34 @@ namespace Noodle.Mod
         }
 
         internal bool MixedWidths { get; private set; }
-        internal Bezier4x3[] SurveyMedians(EntityManager em, HighwayCatalog catalog, out float[] offsets,
-            LaneAlignment alignment = LaneAlignment.Keep)
+        internal bool HasDedicatedFork { get; private set; }
+        private bool alignForks;
+        internal bool AdjustsBranch(Entity edge)
         {
+            if (!alignForks || !HasDedicatedFork) return false;
+            foreach (var fork in forks)
+                if (fork.Dedicated && fork.Side == edge) return true;
+            return false;
+        }
+
+        internal Bezier4x3[] SurveyMedians(EntityManager em, HighwayCatalog catalog, out float[] offsets,
+            LaneAlignment alignment = LaneAlignment.Keep, bool alignBoth = true)
+        {
+            alignForks = alignBoth;
+            HasDedicatedFork = MixedWidths = false;
+            forks = null;
             offsets = new float[Count];
             var axes = new Bezier4x3[Count];
-            for (int i = 0; i < Count; ++i)
-            {
-                axes[i] = Axis(i);
-                if (i > 0 && !Sections[i].Rail && !Sections[i].Path &&
-                    (math.abs(Sections[i].Width - Sections[i-1].Width) > .01f ||
-                     catalog.Find(Sections[i].Type)?.Offsets.Length != catalog.Find(Sections[i-1].Type)?.Offsets.Length))
-                    MixedWidths = true;
-            }
-            bool explicitAlignment = MixedWidths && alignment != LaneAlignment.Keep;
-            for (int i = 0; i < Count; i++)
-                offsets[i] = explicitAlignment ? GuideOffset(LaneOffsets(em, Sections[i], Reverse[i], catalog), alignment) :
-                    MixedWidths && i > 0 ? offsets[i-1] + Stagger(axes[i-1], axes[i]) :
-                    MedianOffset(em, Sections[i], Reverse[i], catalog);
+            for (int i = 0; i < Count; ++i) axes[i] = Axis(i);
+            int anchor = 0, narrowest = int.MaxValue;
             if (Degrees != null && !Sections[0].Path)
             {
-                int anchor = 0, narrowest = int.MaxValue;
                 for (int i = 1; i < Count; ++i)
                 {
                     if (Degrees[i] < 3 || !MatchFork(em, catalog, axes, i, out var fork, out int lanes)) continue;
                     (forks ??= new Fork[Count])[i] = fork;
+                    HasDedicatedFork |= fork.Dedicated;
+                    if (!Sections[i].Rail && !fork.Dedicated) continue;
                     int branch = fork.TrunkFirst ? i : i - 1;
                     if (lanes < narrowest || lanes == narrowest && Sections[branch].Id.Index < Sections[anchor].Id.Index)
                     {
@@ -75,8 +78,23 @@ namespace Noodle.Mod
                         narrowest = lanes;
                     }
                 }
-                if (forks != null && !explicitAlignment && !MixedWidths) FollowForks(offsets, forks, anchor);
             }
+            // Align lanes still controls ordinary width changes elsewhere in
+            // the selection. The fork owns only the step at its shared node.
+            for (int i = 1; i < Count; ++i)
+            {
+                if (Sections[i].Rail || Sections[i].Path || alignBoth && forks?[i].Dedicated == true) continue;
+                if (math.abs(Sections[i].Width - Sections[i-1].Width) > .01f ||
+                    catalog.Find(Sections[i].Type)?.Offsets.Length != catalog.Find(Sections[i-1].Type)?.Offsets.Length)
+                    MixedWidths = true;
+            }
+            bool explicitAlignment = MixedWidths && alignment != LaneAlignment.Keep;
+            for (int i = 0; i < Count; i++)
+                offsets[i] = explicitAlignment ? GuideOffset(LaneOffsets(em, Sections[i], Reverse[i], catalog), alignment) :
+                    MixedWidths && i > 0 ? offsets[i-1] + Stagger(axes[i-1], axes[i]) :
+                    MedianOffset(em, Sections[i], Reverse[i], catalog);
+            if (forks != null && Sections[0].Rail) FollowForks(offsets, forks, anchor);
+            else if (HasDedicatedFork && alignBoth) FollowForks(offsets, forks, anchor, dedicatedOnly: true);
             CenterMedians(axes, offsets);
             return axes;
         }
@@ -100,16 +118,17 @@ namespace Noodle.Mod
                 side = candidate;
             }
             if (side == null) return false;
-            var left = LaneOffsets(em, before, Reverse[i - 1], catalog);
-            var right = LaneOffsets(em, after, Reverse[i], catalog);
+            var left = LaneOffsets(em, before, Reverse[i - 1], catalog, out int leftFlow);
+            var right = LaneOffsets(em, after, Reverse[i], catalog, out int rightFlow);
             lanes = math.min(left.Length, right.Length);
             bool Try(bool trunkFirst, out Fork match)
             {
                 bool reverse = (side.Ends.m_End == node) == trunkFirst;
-                var other = LaneOffsets(em, side, reverse, catalog);
+                var other = LaneOffsets(em, side, reverse, catalog, out int sideFlow);
+                bool oneWay = !before.Rail && leftFlow != 0 && leftFlow == rightFlow && leftFlow == sideFlow;
                 return Fork.TryMatch(side.Id, trunkFirst, axes[trunkFirst ? i - 1 : i],
                     axes[trunkFirst ? i : i - 1], reverse ? MathUtils.Invert(side.Axis) : side.Axis,
-                    trunkFirst ? left : right, trunkFirst ? right : left, other, out match);
+                    trunkFirst ? left : right, trunkFirst ? right : left, other, out match, oneWay);
             }
             return left.Length >= right.Length && Try(true, out fork) ||
                 right.Length >= left.Length && Try(false, out fork);
@@ -325,7 +344,7 @@ namespace Noodle.Mod
                     bool start = arm.Ends.m_Start == NodeAt(i);
                     int selected = fork.TrunkFirst ? i : i - 1;
                     int at = nodeIndices?[i] ?? i;
-                    if (arm.Rail)
+                    if (arm.Rail || alignForks && fork.Dedicated)
                         c = fork.AlignSide(fitted[fork.TrunkFirst ? at - 1 : at], c, start);
                     else
                     {
@@ -488,7 +507,7 @@ namespace Noodle.Mod
             Chain = SelectedRun(em);
             if (Chain == null) return "Select connected nodes with at least one node between them.";
             int count = Chain.Count;
-            var axes = Chain.SurveyMedians(em, catalog, out var medians, Alignment);
+            var axes = Chain.SurveyMedians(em, catalog, out var medians, Alignment, AlignForks);
             var knots = new LanePose[count + 1];
             for (int i = 0; i <= count; ++i)
             {
@@ -511,6 +530,17 @@ namespace Noodle.Mod
             for (int i = 0; i < count; ++i)
             {
                 var curve = SmoothGuide[i] = RoadPlan.Cubic(fitted[i], false);
+                if (!EvenGrade)
+                {
+                    // A new horizontal fit normally recomputes both grade handles.
+                    // Retain all four original elevations, including at a fork.
+                    var old = Chain.Axis(i);
+                    curve.a.y = old.a.y;
+                    curve.b.y = old.b.y;
+                    curve.c.y = old.c.y;
+                    curve.d.y = old.d.y;
+                    SmoothGuide[i] = curve;
+                }
                 curves[i] = Points(curve);
             }
             var physical = new Bezier4x3[count];
@@ -521,10 +551,18 @@ namespace Noodle.Mod
                 // its fitted guide is several tracks away from the middle.
                 var node = Chain.NodeAt(i);
                 var position = em.GetComponentData<Node>(node).m_Position;
-                if (i > 0) position += Chain.SmoothDisplacement(i, physical, SmoothGuide[i].a - axes[i].a);
+                if (i > 0)
+                {
+                    var delta = Chain.SmoothDisplacement(i, physical, SmoothGuide[i].a - axes[i].a);
+                    if (!EvenGrade) delta.y = 0;
+                    position += delta;
+                }
                 positions.Add(node, position);
             }
-            if (!ConnectPath.TryFromBeziers(curves, out Path)) return "Choose a shorter stretch to edit.";
+            // The guide is for the chart. At a shared junction each physical
+            // approach can retain a different elevation. Validate the actual
+            // fitted sections below, independently of the chart.
+            Path = ConnectPath.ExistingProfile(curves);
             int[] indices = null;
             physical = ReduceRun(em, physical, ref indices, i => medians[i - 1] != medians[i]);
             var result = Relocate(em, positions, physical, indices);

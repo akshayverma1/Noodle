@@ -190,13 +190,7 @@ namespace Noodle.Mod
                 releaseEvent = Game.Input.InputManager.instance.mousePosition;
         }
 
-        // Unity can report the physical Windows key for a remapped Ctrl.
-        // Ask Windows for the logical modifier while this tool has focus.
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        private static extern short GetAsyncKeyState(int key);
-        private bool ControlDown => Application.platform == RuntimePlatform.WindowsPlayer
-            ? m_HasFocus && GetAsyncKeyState(0x11) < 0 // VK_CONTROL, either side
-            : Keyboard.current?.ctrlKey.isPressed == true;
+        private bool ControlDown => m_HasFocus && ShortcutModifiers.Current.Control;
 
         // The game's Apply binding may exclude modified clicks. Capture
         // Shift, Alt and Ctrl at button-down, including taps between two simulation frames.

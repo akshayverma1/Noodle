@@ -113,6 +113,14 @@ namespace Noodle.AdapterTests
             Program.Check(closing.Closed && closing.LastStraight && !mixed.Closed && mixed.Add(mixed.First, line: true) &&
                 mixed.Closed && mixed.Back() && mixed.LastStraight && mixed.Back() && !mixed.LastStraight &&
                 mixed.Count == 3, "Closing preview and Back do not change earlier straight sections");
+            mixed.Edit("finish");
+            bool reverseBefore = mixed.Reverse;
+            Program.Check(!mixed.Resume(1) && mixed.Resume(0) && !mixed.Review && mixed.LastStraight &&
+                mixed.Reverse != reverseBefore && Near(mixed.Last.At.x, 0) && mixed.Add(P(-40, 0)),
+                "Draw can continue from the first point without flipping traffic or losing straight segments");
+            mixed.Edit("finish");
+            Program.Check(mixed.Resume(mixed.Count - 1) && !mixed.Review && Near(mixed.Last.At.x, -40),
+                "Draw can continue from the last point");
             mixed.Clear();
             mixed.Add(P(0, 0));
             mixed.Add(P(20, 0));
@@ -180,6 +188,15 @@ namespace Noodle.AdapterTests
             Program.Check(!s.CanResetValues && s.Count == 2 && s.Review && s.Eased && s.Intersections && !s.Reverse &&
                 s.AutoGrade && Near(s.Path.At(0).Z, 100) && Near(s.Path.At(96).Z, 105) && Near(s.Path.At(192).Z, 100),
                 "Draw reset restores terrain heights and keeps the reviewed points and curvature preference");
+            var ground = new DrawSession();
+            ground.Add(P(0, 0, 100));
+            ground.Add(P(384, 0, 100));
+            ground.Solve((x, z) => 100 + 4 * Math.Sin(Math.PI * x / 48));
+            if (!ground.FitDrawing(6, out var native) || !NativeFit.TryFitDrawing(ground.Path, out var dense, 6))
+                throw new Exception("Could not fit terrain comparison");
+            Program.Check(ground.GroundDrawing && native.Segments.Count <= 4 &&
+                native.Segments.Count < dense.Segments.Count && Near(ground.Path.At(24).Z, 104),
+                $"Ground Draw over 384 m of hills uses {native.Segments.Count} courses instead of {dense.Segments.Count} and keeps the sampled profile");
             int rings = 0;
             foreach (bool eased in new[] { false, true })
             foreach (int direction in new[] { -1, 1 })
@@ -319,6 +336,8 @@ namespace Noodle.AdapterTests
             deck.Edit("set-height:12.5");
             deck.Add(P(0, -80));
             deck.Add(new DrawPoint(new float3(0, 114.5f, 10), street, station: .25f));
+            Program.Check(deck.Resume(1) && deck.Add(P(0, 100)) && deck.HasInternalContact &&
+                deck[1].Junction && deck.Back(), "Resuming from a snapped end retains the contact inside the drawing");
             deck.Edit("intersections-off", _ => 102);
             deck.Solve((x, z) => 102);
             Program.Check(!deck.Last.Attached && Near(deck.Last.Offset, 12.5) &&

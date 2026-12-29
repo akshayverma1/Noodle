@@ -1,6 +1,6 @@
 /* Shared colours and spacing in game UI units. Fixed offsets align the map
    markers, plots and icons with their measured centres. */
-.noodle-workspace, .noodle-markers, .noodle-launcher {
+.noodle-workspace, .noodle-markers, .noodle-launcher, .noodle-tooltip-title {
     --noodle-muted-icon: #98adbd;
     --noodle-space-xxs: 2rem;
     --noodle-space-xs: 4rem;
@@ -131,7 +131,18 @@
 .noodle-tool { background-color: transparent; color: #c8d8e4; }
 .noodle-tool .noodle-icon { width: 22rem; height: 22rem; opacity: .9; }
 .noodle-tool.noodle-selected .noodle-icon, .noodle-tool:hover .noodle-icon { opacity: 1; }
-.noodle-tooltip-title { font-size: 16rem; font-weight: bold; color: #99e3ff; margin-bottom: var(--noodle-space-xs); }
+.noodle-tooltip-title { font-size: 16rem; font-weight: bold; color: #99e3ff; flex-wrap: wrap; }
+.noodle-tooltip .noodle-tooltip-title { margin-bottom: var(--noodle-space-xs); }
+.noodle-tooltip-title .noodle-keycaps { margin-left: var(--noodle-space-m); }
+.noodle-keycaps { flex-shrink: 0; }
+.noodle-key {
+    display: flex; align-items: center; justify-content: center;
+    min-width: 19rem; height: 19rem; padding-left: var(--noodle-space-xs); padding-right: var(--noodle-space-xs);
+    font-size: 12.5rem; font-weight: normal; color: #bacee0;
+    background-color: rgba(152, 173, 189, .12); border: 1rem solid rgba(152, 173, 189, .38); border-radius: 4rem;
+}
+.noodle-key + .noodle-key { margin-left: var(--noodle-space-xs); }
+.noodle-key .noodle-mask { width: 13rem; height: 13rem; background-color: #bacee0; }
 .noodle-selection, .noodle-prompt { font-size: 14rem; color: #bacee0; }
 .noodle-selection { min-height: 24rem; }
 .noodle-selection .noodle-button { height: 24rem; color: #91dbfa; }
@@ -231,7 +242,7 @@
     pointer-events: auto;
 }
 .noodle-input, .noodle-unit { height: 20rem; line-height: 20rem; font-size: 14rem; }
-.noodle-input, .noodle-footer .noodle-quiet, .noodle-node-tools .noodle-toggle .noodle-button, .noodle-slope-profile {
+.noodle-input, .noodle-node-tools .noodle-toggle .noodle-button, .noodle-slope-profile {
     padding-left: var(--noodle-space-xs);
     padding-right: var(--noodle-space-xs);
 }
@@ -239,6 +250,11 @@
 .noodle-unit { color: #bacee0; flex-shrink: 0; }
 .noodle-preset .noodle-input, .noodle-preset .noodle-unit { color: #97aebf; }
 .noodle-track { position: relative; height: 15rem; margin-top: 1rem; pointer-events: auto; }
+.noodle-line .noodle-pick-height {
+    padding-left: var(--noodle-space-xs);
+    padding-right: var(--noodle-space-xs);
+}
+.noodle-line .noodle-icon-eyedropper { margin-right: var(--noodle-space-xs); }
 .noodle-track > div, .noodle-grid > div, .noodle-segment, .noodle-dot { position: absolute; pointer-events: none; }
 .noodle-rail, .noodle-fill { top: 6rem; left: 0; height: 3rem; border-radius: 2rem; }
 .noodle-rail { width: 100%; }

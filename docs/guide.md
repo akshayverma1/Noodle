@@ -2,7 +2,7 @@
 
 [Online guide](https://github.com/akshayverma1/Noodle/wiki) · [What can I select?](#what-can-i-select) · [Move](#move) · [Draw](#draw) · [Connect](#connect) · [Paths](#paths) · [Tracks](#tracks) · [Loop](#loop) · [Ramp](#ramp) · [Divide and Merge](#divide-and-merge) · [Slope](#slope) · [Smooth](#smooth) · [Parallel](#parallel) · [Settings](#settings)
 
-Click the bowl at the top left or press **Ctrl + Shift + N** to show the toolbar. The launcher animates once when you first open the toolbar. The bowl in the panel stays still. Use the same button or shortcut to put Noodle away. Change the shortcut in **Options → Noodle → Keyboard shortcut**.
+Click the bowl at the top left or press **Ctrl + Shift + N** to show the toolbar. The launcher animates once when you first open the toolbar. The bowl in the panel stays still. Use the same button or shortcut to put Noodle away. Change the shortcut in **Options → Noodle → Keyboard shortcuts**.
 
 Hover over a tool to see what to pick. Click the bowl beside the tool name to open **About Noodle** for the installed version, documentation, feedback, credits and a link to support the project.
 
@@ -47,7 +47,7 @@ Use the second toolbar to switch between **Move**, **Add**, **Remove** and **Sli
 | --- | --- | --- |
 | Add | Click a section to insert a node on its curve. | Ctrl-click between nodes |
 | Remove | Click a node to join its two sections. | Ctrl-click a node |
-| Slide | Drag a node along the curve between its neighbours. | Shift-drag a node |
+| Slide | Drag a node or junction along a connected section. | Shift-drag a node |
 
 Release over the map to apply. Use **Ctrl + Z** to undo. When two curves came from a single section, Slide and Remove can reuse the original bend and grade. For other curves, Noodle fits the new span to the old alignment. This can change the shape slightly.
 
@@ -60,7 +60,7 @@ Click a node, then **Shift-click** more nodes to add them. Shift-click a selecte
 
 The dashed line marks the original alignment. The green line follows the proposed centre of each section. At a lane change the approaches keep their own widths and offsets.
 
-A sideways drag keeps the original heights, including crests and dips between nodes. The grade can change when you stretch a section. Ground roads shape the terrain as they move. Use the height control for an intentional vertical move.
+A sideways drag keeps the original heights, including crests and dips between nodes. The grade can change when you stretch a section. Ground roads shape the terrain as they move. The height beside **Height change** shows the new absolute height. Click the eyedropper and pick a node, road, track, path or object to match its height. For buildings and props, Move uses the base. With several nodes selected, the last one you selected matches the target and the others move by the same amount.
 
 In **Move** mode, a plain click between two nodes leaves the road alone. An elastic drag there adds a node. Release over the map to commit a valid drag. If you type an offset instead, review the preview and click **Move**.
 
@@ -74,7 +74,7 @@ In **Move** mode, a plain click between two nodes leaves the road alone. An elas
 
 ## Draw
 
-Choose a road, track or path. **Draw** follows terrain by default. Click to place points and drag them to reshape the curve. Use **[** and **]** to change the next point’s elevation. Click the first point to close a ring. Press **Enter** or click the last point to review. Choose **Extend** to continue or **Build** to place it.
+Choose a road, track or path. **Draw** follows terrain by default. Click to place points and drag them to reshape the curve. Use **[** and **]** to change the next point’s elevation. Click the first point to close a ring. Right-click or click the last point to pause. Click either endpoint to continue from there. Right-click again while paused to remove the last point. Choose **Build** or press **Enter** to place the drawing.
 
 **Shift-click** to draw a straight section from the last point. Release Shift to draw a bend, then Shift-click to go straight again. The straight sections stay straight as you drag their ends. Two straight sections can meet at a sharp corner. Hold Shift as you click the first point to close with a straight section.
 
@@ -265,7 +265,9 @@ Pick two endpoints with at least one node between them. Select the desired branc
 
 When road widths change, **Align lanes** defaults to **Keep**, which preserves the existing sideways offsets. **Left** and **Right** line up the outermost lane centers as you look from A to B. **Center** lines up the midpoint between the outer lanes.
 
-Smooth carries the ends of side roads with the junction. At a road fork, the unselected ramp keeps its angle and offset relative to the selected arm, including any overlap at the join. Its far end stays in place. At a four-track split, each double track follows its own pair of rails.
+Smooth carries the ends of side roads with the junction. At a fork, turn on **Adjust branches** to line up both branches with their lanes on the main road. Turn it off to keep the angle and offset of the other branch. Its far end stays in place. At a four-track split, each double track follows its own pair of rails.
+
+Choose **Smooth slope → No** to keep the existing heights and slope. Choose **Yes** to ease into a steady grade.
 
 **Smoothing length** removes smaller bends while keeping the larger ones. **Bend** moves the middle of the fit. Choose **Nodes → Keep** and set both distances to 0 m to pass through every node in plan. The end positions and directions stay fixed.
 
@@ -283,7 +285,11 @@ With **Anarchy** on, you can build a track copy even if Noodle can’t verify ev
 
 ## Settings
 
-To change the toolbar shortcut, open the game’s **Options → Noodle → Keyboard shortcut** and select **Toggle Noodle toolbar**. The default is **Ctrl + Shift + N**. The bowl tooltip and Help show your current shortcut. The bowl still works if you clear the shortcut.
+To change the toolbar shortcut, open the game’s **Options → Noodle → Keyboard shortcuts** and select **Toggle Noodle toolbar**. The default is **Ctrl + Shift + N**. The bowl tooltip and Help show your current shortcut. The bowl still works if you clear the shortcut.
+
+Press **Enter** to build or apply. You can change this shortcut, Undo, Redo and all nine tool shortcuts in the same settings. Hover over a tool to see its available shortcut.
+
+**Give Noodle shortcuts priority** is off by default. The game and other mods keep shared keys. Turn it on to use Noodle tool shortcuts while its toolbar is open.
 
 Open the sliders button from any editor. You can change all the shared preferences in one place, including settings for tools you have yet to open.
 

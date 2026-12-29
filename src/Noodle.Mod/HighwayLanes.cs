@@ -378,11 +378,11 @@ namespace Noodle.Mod
         // Keep the actual node and the chosen approach separate. The new
         // branch attaches to the node, without cutting or sliding any arm.
         internal static bool AtNode(HighwaySection section, Entity node, float3 position, int degree,
-            bool outgoing, out HighwayLanes result)
+            bool outgoing, out HighwayLanes result, bool continuedEnd = false)
         {
             bool end = section.Ends.m_End == node;
             result = null;
-            if (degree < 2 || !end && section.Ends.m_Start != node) return false;
+            if (degree < (continuedEnd ? 1 : 2) || !end && section.Ends.m_Start != node) return false;
             // A one-way road can face away from a new connection. Its real
             // lane end is still a valid anchor, just as at an open end.
             if (section.Rail || section.Path)

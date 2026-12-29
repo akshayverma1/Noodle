@@ -463,8 +463,12 @@ namespace Noodle.AdapterTests
                     pick = MathUtils.Invert(pick);
                     side = MathUtils.Invert(side);
                 }
-                if (!RoadRun.Fork.TryMatch(id, first, trunk, pick, side, lanes, branch, other, out var fork))
+                if (!RoadRun.Fork.TryMatch(id, first, trunk, pick, side, lanes, branch, other, out var fork, oneWay: !rail))
                     throw new Exception("Did not recognize a tangential split or merge");
+                if (fork.Dedicated == rail) throw new Exception("Wrong fork treatment for roads or tracks");
+                if (!rail && (!RoadRun.Fork.TryMatch(id, first, trunk, pick, side, lanes, branch, branch,
+                    out var shared, oneWay: true) || shared.Dedicated))
+                    throw new Exception("A shared lane was assigned to two dedicated branches");
                 float expected = (first ? sign : -sign) * (rail ? 5 : 1.75f);
                 if (math.abs(fork.SelectedShift - expected) > .001f) throw new Exception("Wrong branch lane group");
                 var shifts = new float[4];

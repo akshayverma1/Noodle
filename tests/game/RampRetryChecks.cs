@@ -79,10 +79,10 @@ namespace Noodle.Mod
                 em.GetBuffer<ConnectedBuilding>(edge).Add(new ConnectedBuilding { m_Building = other });
                 impact.Begin();
                 impact.UpgradeNote = RoadAttachments.UpgradeWarning(em, edge, preview, false);
-                impact.Access = RoadAttachments.HasAccess(em, edge);
                 impact.Finish();
-                if (!impact.Message().Contains("lighting") || !impact.Access || impact.RequiresConsent)
-                    throw new Exception("Upgrades and access must warn without a second click.");
+                if (!impact.Message().Contains("lighting") || !RoadAttachments.HasAccess(em, edge) ||
+                    impact.Message().Contains("Nearby buildings") || impact.RequiresConsent)
+                    throw new Exception("Only missing upgrades should warn here.");
                 impact.Begin();
                 impact.UpgradeNote = RoadAttachments.UpgradeWarning(em, edge, preview, false, true);
                 impact.Finish();

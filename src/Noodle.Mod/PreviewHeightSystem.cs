@@ -17,6 +17,7 @@ namespace Noodle.Mod
     {
         internal readonly Dictionary<Entity, CoursePos> Nodes = new Dictionary<Entity, CoursePos>();
         private readonly Dictionary<Entity, int> edges = new Dictionary<Entity, int>();
+        private HashSet<Entity> fixedBranches;
         private readonly RoadPlan plan;
 
         private HeightEdits(RoadPlan plan) => this.plan = plan;
@@ -36,8 +37,19 @@ namespace Noodle.Mod
                 var id = contact.m_Entity;
                 if (id == Entity.Null || result.Nodes.ContainsKey(id) || HighwaySection.Degree(em, id) < 1) return;
                 var adjacent = em.GetBuffer<ConnectedEdge>(id, true);
+                bool complete = true;
                 for (int j = 0; j < adjacent.Length; ++j)
-                    if (!selected.Contains(adjacent[j].m_Edge)) return;
+                {
+                    var edge = adjacent[j].m_Edge;
+                    if (selected.Contains(edge)) continue;
+                    complete = false;
+                    // Moving a single arm regenerates the other approaches
+                    // even though the shared junction itself is stationary.
+                    if (plan.Move != null && adjacent.Length >= 3 && em.HasComponent<Road>(edge) && em.HasComponent<Node>(id) &&
+                        math.distancesq(contact.m_Position, em.GetComponentData<Node>(id).m_Position) < .000001f)
+                        (result.fixedBranches ??= new HashSet<Entity>()).Add(edge);
+                }
+                if (!complete) return;
                 contact.m_Elevation = ElevationProfile.Stored(em, id);
                 result.Nodes.Add(id, contact);
             }
@@ -117,20 +129,66 @@ namespace Noodle.Mod
                     while (index < end && (plan.OriginalAt(index) != Entity.Null || !MatchesAxis(em, entity, index))) ++index;
                     if (index == end) continue;
                 }
-                else if (!Editing(temp) || !edges.TryGetValue(temp.m_Original, out index) ||
-                    !MatchesAxis(em, entity, index)) continue;
+                else if (!Editing(temp)) continue;
+                else if (!edges.TryGetValue(temp.m_Original, out index))
+                {
+                    if (fixedBranches?.Contains(temp.m_Original) == true)
+                        KeepBranchProfile(em, entity, temp.m_Original);
+                    continue;
+                }
+                else if (!MatchesAxis(em, entity, index)) continue;
                 var source = temp.m_Original != Entity.Null ? temp.m_Original : plan.SplitSource(index);
-                Offset(em, entity, plan.Courses[index].m_Elevation, source);
-                var curve = em.GetComponentData<Curve>(entity);
-                var wanted = plan.Courses[index].m_Curve;
-                if (math.all(curve.m_Bezier.y.abcd == wanted.y.abcd)) continue;
-                curve.m_Bezier.a.y = wanted.a.y;
-                curve.m_Bezier.b.y = wanted.b.y;
-                curve.m_Bezier.c.y = wanted.c.y;
-                curve.m_Bezier.d.y = wanted.d.y;
-                curve.m_Length = MathUtils.Length(curve.m_Bezier);
-                em.SetComponentData(entity, curve);
+                var course = plan.Courses[index];
+                SetProfile(em, entity, source, course.m_Elevation, course.m_Curve);
+                if (temp.m_Original == Entity.Null && plan.Move?.Added > 0)
+                {
+                    var ends = em.GetComponentData<Edge>(entity);
+                    KeepSplitOffset(em, ends.m_Start, course.m_StartPosition);
+                    KeepSplitOffset(em, ends.m_End, course.m_EndPosition);
+                }
             }
+        }
+
+        // The new midpoint has no original ID for PreviewNodes. Once the
+        // split edge matches, restore its planned left/right offsets and
+        // those of any regenerated boundary copy. Never edit a live node.
+        private static void KeepSplitOffset(EntityManager em, Entity node, CoursePos wanted)
+        {
+            if (!em.HasComponent<Temp>(node) || em.HasComponent<Deleted>(node) ||
+                em.HasComponent<Fixed>(node) || em.HasComponent<Owner>(node)) return;
+            var temp = em.GetComponentData<Temp>(node);
+            if (temp.m_Original != wanted.m_Entity || (temp.m_Flags & (Removed | TempFlags.Upgrade)) != 0 ||
+                math.distancesq(em.GetComponentData<Node>(node).m_Position, wanted.m_Position) > .000625f) return;
+            Offset(em, node, wanted.m_Elevation, temp.m_Original);
+        }
+
+        // Only restore a regenerated copy of the same complete road. Never
+        // transfer heights to a cut, a replacement, or another moving arm.
+        private static void KeepBranchProfile(EntityManager em, Entity entity, Entity source)
+        {
+            if (!em.HasComponent<Curve>(entity) || !em.HasComponent<PrefabRef>(entity)) return;
+            var original = HighwaySection.ReadHeight(em, source);
+            if (original == null || original.Type != em.GetComponentData<PrefabRef>(entity).m_Prefab) return;
+            var ends = em.GetComponentData<Edge>(entity);
+            bool FixedEnd(Entity node, Entity old) => JoinPoint.EndsAt(em, node, old) &&
+                em.HasComponent<Node>(old) && em.HasComponent<Node>(node) &&
+                math.distancesq(em.GetComponentData<Node>(node).m_Position, em.GetComponentData<Node>(old).m_Position) < .000001f;
+            if (!FixedEnd(ends.m_Start, original.Ends.m_Start) || !FixedEnd(ends.m_End, original.Ends.m_End) ||
+                !JoinPoint.SameHorizontal(em.GetComponentData<Curve>(entity).m_Bezier, original.Axis)) return;
+            SetProfile(em, entity, source, ElevationProfile.Stored(em, source), original.Axis);
+        }
+
+        private static void SetProfile(EntityManager em, Entity entity, Entity source, float2 offset, Bezier4x3 wanted)
+        {
+            Offset(em, entity, offset, source);
+            var curve = em.GetComponentData<Curve>(entity);
+            if (math.all(curve.m_Bezier.y.abcd == wanted.y.abcd)) return;
+            curve.m_Bezier.a.y = wanted.a.y;
+            curve.m_Bezier.b.y = wanted.b.y;
+            curve.m_Bezier.c.y = wanted.c.y;
+            curve.m_Bezier.d.y = wanted.d.y;
+            curve.m_Length = MathUtils.Length(curve.m_Bezier);
+            em.SetComponentData(entity, curve);
         }
 
         private bool MatchesAxis(EntityManager em, Entity entity, int i)
@@ -139,8 +197,12 @@ namespace Noodle.Mod
                 em.GetComponentData<PrefabRef>(entity).m_Prefab != plan.TypeAt(i)) return false;
             var course = plan.Courses[i];
             var ends = em.GetComponentData<Edge>(entity);
+            // At a lane drop the logical centre may be higher than the
+            // physical mouth. Restore the replacement curve independently.
+            // Check() still validates the node itself after alignment.
             bool End(Entity node, CoursePos wanted) => JoinPoint.EndsAt(em, node, wanted.m_Entity) &&
-                em.HasComponent<Node>(node) && math.abs(em.GetComponentData<Node>(node).m_Position.y - wanted.m_Position.y) < .01f;
+                em.HasComponent<Node>(node) && (plan.Move?.Added > 0 && wanted.m_Entity != Entity.Null ||
+                    math.abs(em.GetComponentData<Node>(node).m_Position.y - wanted.m_Position.y) < .01f);
             return End(ends.m_Start, course.m_StartPosition) && End(ends.m_End, course.m_EndPosition) &&
                 CourseSlice.Match(course.m_Curve, em.GetComponentData<Curve>(entity).m_Bezier, out var span, out _) &&
                 span.x == 0 && span.y == 1;

@@ -147,7 +147,7 @@ namespace Noodle.Mod
         // roll that plane almost upright on an otherwise straight road.
         // Follow the grade in short planar pieces, keeping the exact XZ curve.
         private static void SelectionStrip(Buffer buffer, Bezier4x3 curve, float width, Color outline, Color fill,
-            bool first = true, bool last = true)
+            bool first, bool last)
         {
             var chord = curve.d - curve.a;
             float spanSq = math.lengthsq(chord.xz);
@@ -171,7 +171,7 @@ namespace Noodle.Mod
             }
 
             // The built-in outline caps every piece. Only draw crossbars
-            // at the actual ends of the section, never at a display split.
+            // at the ends of the whole selection.
             float side = (width - stroke) * .5f;
             var near = RoadPlan.OffsetAxis(curve, -side);
             var far = RoadPlan.OffsetAxis(curve, side);
@@ -206,8 +206,11 @@ namespace Noodle.Mod
                 var outline = ghost ? new Color(.35f, .87f, 1, .92f) : Start;
                 var fill = outline;
                 fill.a = ghost ? .13f : .22f;
-                var proposal = plan?.Design == display ? plan : null;
+                // Smooth highlights the original selection under the new guide.
+                var proposal = display.Mode == WorkMode.Slope && plan?.Design == display ? plan : null;
                 int count = proposal?.RunCuts?.Count ?? chain.Count;
+                Bezier4x3 previous = default;
+                float previousWidth = 0;
                 for (int i = 0; i < count; i++)
                 {
                     int source = proposal?.RunCuts?.Source(i) ?? i;
@@ -215,20 +218,42 @@ namespace Noodle.Mod
                     if (chain.Reverse[source]) c = MathUtils.Invert(c);
                     float width = chain.Sections[source].Width;
                     var lifted = new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift);
-                    SelectionStrip(buffer, lifted, width, outline, fill);
+                    // A junction can trim the neighbouring road axes back
+                    // from their shared node. Span that space in the overlay
+                    // only, following the two travel tangents through the join.
+                    if (i > 0 && math.distancesq(previous.d.xz, lifted.a.xz) > .0001f)
+                    {
+                        var chord = lifted.a - previous.d;
+                        float handle = math.length(chord) / 3;
+                        var direction = math.normalize(chord);
+                        var incoming = math.normalizesafe(previous.d - previous.c, direction);
+                        var outgoing = math.normalizesafe(lifted.b - lifted.a, direction);
+                        var join = new Bezier4x3(previous.d, previous.d + incoming * handle,
+                            lifted.a - outgoing * handle, lifted.a);
+                        // A lateral step between lane groups at the same station
+                        // is already covered by the two adjoining strips.
+                        if (math.dot(chord.xz, incoming.xz + outgoing.xz) > .02f)
+                            SelectionStrip(buffer, join, math.min(previousWidth, width), outline, fill, false, false);
+                    }
+                    SelectionStrip(buffer, lifted, width, outline, fill, i == 0, i == count - 1);
+                    previous = lifted;
+                    previousWidth = width;
                     if (i == 0) start = c.a;
                     else Ring(c.a, outline, width * .7f);
                     end = c.d;
                 }
                 if (chain.Branches != null && plan?.Design == display)
                 {
+                    int branchStart = plan.RunCuts?.Count ?? chain.Count;
                     var branchTint = outline;
                     branchTint.a = .55f;
                     for (int i = 0; i < chain.Branches.Count; ++i)
                     {
-                        if (display.Mode == WorkMode.Slope && !chain.IsDirectBranch(chain.Branches[i])) continue;
-                        var c = plan.Courses[count + i].m_Curve;
-                        buffer.DrawCurve(branchTint, new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), 1.2f);
+                        bool smooth = display.Mode == WorkMode.Smooth;
+                        if (smooth ? !chain.AdjustsBranch(chain.Branches[i].Id) : !chain.IsDirectBranch(chain.Branches[i])) continue;
+                        var c = plan.Courses[branchStart + i].m_Curve;
+                        buffer.DrawCurve(smooth ? Route : branchTint,
+                            new Bezier4x3(c.a + lift, c.b + lift, c.c + lift, c.d + lift), 1.2f);
                     }
                 }
                 // Smooth changes an existing alignment. Keep the translucent

@@ -28,12 +28,76 @@ namespace Noodle.Mod
             return pick;
         }
 
+        private void QueueMoveBesideFork()
+        {
+            var em = EntityManager;
+            Entity sibling = Entity.Null;
+            Bezier4x3 original = default;
+            EdgeGeometry surface = default;
+            float2 offset = default;
+            editorChecks.Enqueue(("Move the first ramp node sideways without lifting the through road", 48, step =>
+            {
+                if (step == 0)
+                {
+                    SetTestAnarchy(true);
+                    tool.Command("move");
+                    tool.Command("reset");
+                    tool.Command("single");
+                    sibling = rampJoin.Second.Id;
+                    original = em.GetComponentData<Curve>(sibling).m_Bezier;
+                    surface = em.GetComponentData<EdgeGeometry>(sibling);
+                    offset = ElevationProfile.Stored(em, sibling);
+                    Entity grip = Entity.Null;
+                    foreach (var link in em.GetBuffer<ConnectedEdge>(rampJoin.Node, true))
+                    {
+                        if (link.m_Edge == sibling || link.m_Edge == rampJoin.First.Id) continue;
+                        var edge = em.GetComponentData<Edge>(link.m_Edge);
+                        grip = edge.m_Start == rampJoin.Node ? edge.m_End : edge.m_Start;
+                    }
+                    var at = em.GetComponentData<Node>(grip).m_Position;
+                    if (!HighwayPick.TryPick(em, grip, at, WorkMode.Move, left, out var pick, out var reason))
+                        throw new Exception(reason);
+                    MathUtils.Distance(original.xz, at.xz, out float t);
+                    var away = math.normalize(at.xz - MathUtils.Position(original.xz, t));
+                    tool.PickNetwork(pick);
+                    tool.PlaceNetwork(at + new float3(away.x, 0, away.y) * 6f);
+                }
+                if (step == 16)
+                {
+                    if (tool.Pending?.Move == null || !tool.CanBuild) throw new Exception(tool.BuildStatus);
+                    for (int i = 0; i < tool.Pending.Courses.Length; ++i)
+                        if (tool.Pending.OriginalAt(i) == sibling) throw new Exception("Move selected the other arm");
+                    Apply("Move away from the through road");
+                }
+                if (step != 32 && step != 48) return;
+                var current = em.GetComponentData<Curve>(sibling).m_Bezier;
+                if (math.cmax(math.abs(current.y.abcd - original.y.abcd)) > .001f ||
+                    !ElevationProfile.Stored(em, sibling).Equals(offset))
+                    throw new Exception("Sideways drag changed the neighbouring road's height");
+                var geometry = em.GetComponentData<EdgeGeometry>(sibling);
+                // The cut can move along a flat approach, but the surface must stay flat.
+                void CheckSurface(Bezier4x3 before, Bezier4x3 after)
+                {
+                    if (math.cmax(math.abs(before.y.abcd - after.y.abcd)) > .05f)
+                        throw new Exception("The fork surface rose despite an unchanged road profile");
+                }
+                CheckSurface(surface.m_Start.m_Left, geometry.m_Start.m_Left);
+                CheckSurface(surface.m_Start.m_Right, geometry.m_Start.m_Right);
+                CheckSurface(surface.m_End.m_Left, geometry.m_End.m_Left);
+                CheckSurface(surface.m_End.m_Right, geometry.m_End.m_Right);
+                if (step == 32) tool.Command("undoMove");
+                else SetTestAnarchy(false);
+            }));
+        }
+
         private void QueueSmoothForkHistory()
         {
             var em = EntityManager;
             RunRecord record = null;
             RoadPlan proposed = null;
-            editorChecks.Enqueue(("Apply, undo and redo Smooth across a three-lane highway fork", 64, step =>
+            foreach (bool offset in new[] { false, true })
+            editorChecks.Enqueue((offset ? "Smooth across a fork with different approach heights, undo and redo" :
+                "Apply, undo and redo Smooth across a three-lane highway fork", 64, step =>
             {
                 if (step == 0)
                 {
@@ -42,6 +106,24 @@ namespace Noodle.Mod
                     SetTestAnarchy(true);
                     tool.Command("smooth");
                     tool.Command("reset");
+                    if (offset)
+                    {
+                        // Keep the logical centre at the same height while
+                        // the selected approaches meet it at different levels.
+                        void RaiseMouth(Entity edge, float delta)
+                        {
+                            var curve = em.GetComponentData<Curve>(edge);
+                            ref var c = ref curve.m_Bezier;
+                            if (em.GetComponentData<Edge>(edge).m_Start == rampJoin.Node)
+                            { c.a.y += delta; c.b.y += delta; }
+                            else { c.d.y += delta; c.c.y += delta; }
+                            curve.m_Length = MathUtils.Length(c);
+                            em.SetComponentData(edge, curve);
+                        }
+                        RaiseMouth(rampJoin.First.Id, .125f);
+                        RaiseMouth(rampJoin.Second.Id, -.125f);
+                        tool.Command("preserve");
+                    }
                     tool.PickNetwork(ForkEnd(rampJoin.First.Id, rampJoin.Node));
                     tool.PickNetwork(ForkEnd(rampJoin.Second.Id, rampJoin.Node));
                     tool.Command("set-bend:1");
@@ -50,6 +132,16 @@ namespace Noodle.Mod
                 {
                     proposed = tool.Pending;
                     if (proposed?.Courses.Length != 3) throw new Exception("Incomplete fork preview " + tool.BuildStatus);
+                    if (offset)
+                    {
+                        if (proposed.Design.Path == null) throw new Exception("Missing Smooth height chart");
+                        for (int i = 0; i < proposed.Courses.Length; ++i)
+                        {
+                            var old = em.GetComponentData<Curve>(proposed.OriginalAt(i)).m_Bezier;
+                            if (math.cmax(math.abs(old.y.abcd - proposed.Courses[i].m_Curve.y.abcd)) > .001f)
+                                throw new Exception("Smooth changed the original approach heights");
+                        }
+                    }
                     record = new RunRecord(em, proposed);
                     Apply("Smooth highway fork");
                 }
@@ -98,7 +190,7 @@ namespace Noodle.Mod
                 var arm = invert ? MathUtils.Invert(c.m_Curve) : c.m_Curve;
                 var section = i == 1 ? design.Chain.Sections[1] : design.Chain.Branches[0];
                 var expected = f;
-                if (i == 2 && !section.Rail)
+                if (i == 2 && !section.Rail && !design.Chain.AdjustsBranch(section.Id))
                 {
                     var prior = design.Chain.Axis(1);
                     var oldDir = math.normalize(prior.b.xz - prior.a.xz);

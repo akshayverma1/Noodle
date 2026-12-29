@@ -4,6 +4,7 @@
 
 | Version | Notes | Checks | Design |
 | --- | --- | --- | --- |
+| 0.9.9 beta | [Changes](0.9.9/notes.md) | [Checks](../testing.md#checks-in-cities-ii) | [Tool guide](../guide.md) |
 | 0.9.8 beta | [Changes](0.9.8/notes.md) | [Checks](../testing.md#checks-in-cities-ii) | [Tool guide](../guide.md) |
 | 0.9.7 beta | [Changes](0.9.7/notes.md) | | |
 | 0.9.0 beta | [Changes](0.9.0/notes.md) | [Verification](../testing.md#what-we-checked-in-090) | [Tool guide](../guide.md) |

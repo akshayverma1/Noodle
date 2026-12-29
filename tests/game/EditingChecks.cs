@@ -172,10 +172,21 @@ namespace Noodle.Mod
                         Need(PathProbe.Check(World, parent, arm, out var info, both: true), info);
                         Need(PathProbe.Check(World, oneWay ? parent : side, oneWay ? side : parent, out info, both: true), info);
                         if (!oneWay) return;
+                        // Either choice of branch should align all four lanes in a single pass.
+                        var junction = EntityManager.GetComponentData<Game.Net.Edge>(parent).m_End;
+                        int checkedArms = 0;
+                        foreach (var link in EntityManager.GetBuffer<Game.Net.ConnectedEdge>(junction, true))
+                        {
+                            if (link.m_Edge == parent) continue;
+                            CheckSmoothFork(parent, junction, link.m_Edge);
+                            ++checkedArms;
+                        }
+                        Need(checkedArms == 2, "Expected two arms at the divided highway");
                         tool.Command("smooth");
                         tool.Command("reset");
                         Pick(far, true);
                         Pick(second, backwards);
+                        tool.Command("fork-preserve");
                         tool.Command("set-bend:3");
                     }
                     if (step == 64)
@@ -184,6 +195,7 @@ namespace Noodle.Mod
                         {
                             var run = d.Chain;
                             Need(tool.CanBuild && run?.Branches?.Count == 1, "Smooth lost the side arm");
+                            Need(run.HasDedicatedFork && !d.AlignForks, "Smooth did not keep the custom fork option");
                             var oldSide = run.Branches[0].Axis;
                             var newSide = tool.Pending.Courses[run.Count].m_Curve;
                             float2 Local(Colossal.Mathematics.Bezier4x3 road, float2 p)
@@ -1106,6 +1118,30 @@ namespace Noodle.Mod
                 }
             }));
 
+            HighwayPick[] raisedPair = null;
+            editorChecks.Enqueue(("Move two selected nodes vertically and undo", 48, step =>
+            {
+                if (step == 0)
+                {
+                    tool.Command("move");
+                    tool.Command("reset");
+                    raisedPair = new[] { NodeAt(Row(1, 0), WorkMode.Move), NodeAt(Row(3, 0), WorkMode.Move) };
+                    d.SelectNodes(raisedPair);
+                    tool.Command("set-height:2.5");
+                }
+                if (step == 16) Apply("Raise a pair of nodes");
+                if (step == 32 || step == 48)
+                {
+                    foreach (var pick in raisedPair)
+                    {
+                        var position = EntityManager.GetComponentData<Node>(pick.Node).m_Position;
+                        Need(math.distance(position, pick.Position + new float3(0, step == 32 ? 2.5f : 0, 0)) < .015f,
+                            "Wrong pair height " + position + " " + tool.MoveNote);
+                    }
+                    if (step == 32) tool.Command("undoMove");
+                    else Need(tool.CanRedo, "Pair undo did not advance history");
+                }
+            }));
             editorChecks.Enqueue(("Retain the rest of a drawing and Move selection after a road changes", 6, step =>
             {
                 if (step == 0)
@@ -1156,6 +1192,8 @@ namespace Noodle.Mod
                         tool.Command("finish");
                         Need(tool.Draft.Review, "About swallowed the Draw action");
                         tool.Command("extend");
+                        tool.Command("back");
+                        Need(tool.Draft.Review && tool.Draft.Count == 2, "First right-click did not pause Draw");
                         tool.Command("back");
                     }
                     finally { tool.AboutToken = 0; }
@@ -1400,6 +1438,31 @@ namespace Noodle.Mod
 
             // These fixtures are also used by Smooth and Slope. Undo the
             // redo as well, so those checks see the original layout.
+            editorChecks.Enqueue(("Slide a four-way junction and undo", 48, step =>
+            {
+                var at = P(155, 520);
+                var to = at + new float3(6, 0, 1);
+                if (step == 0)
+                {
+                    Anarchy(false);
+                    tool.Command("move");
+                    tool.Command("reset");
+                    tool.Command("node-slide");
+                    tool.PlaceNode(NodeAt(at, WorkMode.Move), NodeAction.Slide, to);
+                }
+                if (step == 16)
+                {
+                    Need(tool.CanBuild && tool.Pending?.Moves?.Length == 4 &&
+                        math.distance(d.Target, at + new float3(6, 0, 0)) < .05f, "Slide missed the guide or an approach");
+                    Apply("Slide the junction");
+                }
+                if (step == 32 || step == 48)
+                {
+                    Need(!tool.MoveBusy && NodeAt(step == 32 ? at + new float3(6, 0, 0) : at, WorkMode.Move).BoundaryDegree == 4,
+                        "Slide lost an approach");
+                    tool.Command(step == 32 ? "undoMove" : "reset");
+                }
+            }));
             foreach (bool junction in new[] { true, false })
             {
                 MoveEdit[] edits = null;
@@ -1415,6 +1478,11 @@ namespace Noodle.Mod
                         moveGrip = NodeAt(junction ? P(155, 520) : P(-440, -315), WorkMode.Move);
                         Need(moveGrip.BoundaryDegree == (junction ? 4 : 2), "Wrong Move grip");
                         tool.PickNetwork(moveGrip);
+                        tool.Command("pickHeight");
+                        Need(tool.PickingHeight && tool.HeightSource(moveGrip.Node, moveGrip.Position + new float3(0, 5, 0),
+                            out var sample) && sample.y == moveGrip.Position.y, "Height picker used the hit instead of the node");
+                        tool.Command("back");
+                        Need(!tool.PickingHeight && d.Pick == moveGrip && !d.Placed, "Cancelling height pick lost the selection");
                         tool.PlaceNetwork(moveGrip.Position + new float3(0, 0, 3));
                     }
                     if (step == 16)
@@ -1714,7 +1782,11 @@ namespace Noodle.Mod
                 }
             }));
             QueuePathChecks();
-            if (globalAnarchy != null) QueueSmoothForkHistory();
+            if (globalAnarchy != null)
+            {
+                QueueMoveBesideFork();
+                QueueSmoothForkHistory();
+            }
         }
     }
 }

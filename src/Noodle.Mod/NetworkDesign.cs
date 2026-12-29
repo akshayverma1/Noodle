@@ -38,6 +38,7 @@ namespace Noodle.Mod
         private const double DefaultSmoothing = 160, DefaultStiffness = 45;
         internal double Reach, Bend, Smoothing = DefaultSmoothing, ElevationStep = 10;
         internal LaneAlignment Alignment;
+        internal bool AlignForks = true;
         internal bool Spread = true, EvenGrade, Eased;
         internal bool Right, ByHeight, Anarchy, Entry;
         internal double Run, Taper, Gap, Grade, Rise;
@@ -108,7 +109,8 @@ namespace Noodle.Mod
         {
             WorkMode.Move => !Spread || Whole || Stiffness != DefaultStiffness || Adjusting ||
                 Along != 0 || Across != 0 || Height != 0 || CanMark && Sharp != Corners.Contains(Pick.Node),
-            WorkMode.Smooth => !ChangeNodes || Smoothing != DefaultSmoothing || Bend != 0 || EvenGrade || Alignment != LaneAlignment.Keep,
+            WorkMode.Smooth => !ChangeNodes || Smoothing != DefaultSmoothing || Bend != 0 || EvenGrade ||
+                Alignment != LaneAlignment.Keep || !AlignForks,
             WorkMode.Slope => SlopeValuesChanged,
             WorkMode.Parallel => ChangeNodes || Gap != DefaultGap || Right != DefaultRight || FlipCopy,
             WorkMode.Split => ArmValuesChanged || Gap != DefaultGap || Right != DefaultRight ||
@@ -135,6 +137,7 @@ namespace Noodle.Mod
             Spread = true;
             Smoothing = DefaultSmoothing;
             Alignment = LaneAlignment.Keep;
+            AlignForks = true;
             Bearing = Bend = 0;
             Run = DefaultRun;
             Taper = DefaultTaper;
@@ -307,6 +310,12 @@ namespace Noodle.Mod
             Placed = true;
         }
 
+        internal void SetMoveHeight(float change)
+        {
+            Height = change;
+            Placed = true;
+        }
+
         internal void Edit(string command, HighwayCatalog catalog)
         {
             if (Mode == WorkMode.Slope && EditSlope(command)) return;
@@ -333,7 +342,7 @@ namespace Noodle.Mod
                     case "rise": Rise = number; ByHeight = true; break;
                     case "along" when Pick != null: Along = (float)number; Placed = true; break;
                     case "across" when Pick != null: Across = (float)number; Placed = true; break;
-                    case "height" when Pick != null: Height = (float)number; Placed = true; break;
+                    case "height" when Pick != null: SetMoveHeight((float)number); break;
                     case "lanes" when Pick != null:
                         SplitLanes = DesignValue.Whole(number, 1, RampLimit);
                         FirstChoice = SecondChoice = 0;
@@ -372,6 +381,8 @@ namespace Noodle.Mod
                 case "bend+": Bend += 2; break;
                 case "copySame": FlipCopy = false; break;
                 case "copyOpposite": FlipCopy = true; break;
+                case "fork-align": AlignForks = true; break;
+                case "fork-preserve": AlignForks = false; break;
                 case "even": EvenGrade = true; break;
                 case "preserve": EvenGrade = false; break;
                 case "g2": case "g3": Eased = command == "g3"; break;
@@ -422,7 +433,7 @@ namespace Noodle.Mod
                 case "across-": Across -= 2; Placed = true; break;
                 case "across+": Across += 2; Placed = true; break;
                 case "height-": case "height+":
-                    Height = (float)DesignValue.Step(Height, command == "height+", ElevationStep); Placed = true; break;
+                    SetMoveHeight((float)DesignValue.Step(Height, command == "height+", ElevationStep)); break;
                 case "defaults": Defaults(); break;
             }
         }

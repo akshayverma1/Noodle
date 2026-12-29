@@ -7,8 +7,12 @@ param([switch]$Interactive, [switch]$Interactions, [switch]$Loop, [switch]$Round
     [switch]$Flyover, [switch]$Underpass, [switch]$Examples, [switch]$Works, [switch]$Tour, [switch]$Pictures, [switch]$Inspect, [switch]$ReviewRoads, [switch]$ReviewGrades,
     [double]$Radius = 0, [ValidateRange(10,125)][int]$Spiral, [ValidateRange(0,89.99)][double]$Angle,
     [ValidateRange(0,1800)][int]$Seconds = 0, [switch]$Gallery, [switch]$Logo, [string]$TrackPack,
-    [ValidateSet('Grade','Steep','Deck','Spacing','Boundary')][string]$Junctions)
+    [switch]$RecolorShortcuts, [ValidateSet('Grade','Steep','Deck','Spacing','Boundary')][string]$Junctions)
 $ErrorActionPreference = 'Stop'
+if ($RecolorShortcuts) {
+    if ($PSBoundParameters.Count -ne 1) { throw 'Run RecolorShortcuts alone.' }
+    $Development = $true
+}
 if ($TrackPack -and (!$Development -or !$Interactions -or [IO.Path]::GetExtension($TrackPack) -ne '.cok')) {
     throw 'Use a .cok asset pack with -Development -Interactions.'
 }
@@ -23,6 +27,7 @@ $suite = if ($Interactions) { 'interaction' } elseif ($Asymmetric) { 'asymmetric
 if ($suite -and ($Interactive -or $Works -or $Tour -or $CheckCopy -or $RoundTrip -or $Traffic -or (@($Interactions, $Asymmetric, $Tracks, $TrackForks).Where({ $_ }).Count -gt 1))) {
     throw 'Run each test suite separately on a fresh map.'
 }
+if ($RecolorShortcuts) { $suite = 'shortcut' }
 if ($suite) { $Flat = $true }
 if ($Interactive -and $RoundTrip) { throw 'Choose either hands-on testing or the automated reload check.' }
 if ($WithRelease -and !$CheckCopy) { throw 'WithRelease requires a CheckCopy scratch file.' }
@@ -92,7 +97,9 @@ if (Get-ChildItem -LiteralPath $mods -Force) { throw 'Local Mods is occupied. No
 if (Test-Path -LiteralPath $once) { throw 'The game already has a pending runOnce.txt.' }
 if ($Development) {
     . (Join-Path $PSScriptRoot 'DevelopmentLoadout.ps1')
-    $loadout = @(Get-NoodleDevelopmentMods $userData)
+    $extraMods = @()
+    if ($RecolorShortcuts) { $extraMods += '84638' }
+    $loadout = @(Get-NoodleDevelopmentMods $userData -ExtraMods $extraMods)
     if ($Gallery -or $Junctions) {
         # Only the installed Anarchy integration is needed to let the
         # shoulders touch. Leave other tools out of the gallery city.
@@ -174,6 +181,7 @@ body * { visibility: hidden !important; }
     }
     if ($Interactive) { $arguments += ' --noodleInteractive' }
     if ($Interactions) { $arguments += ' --noodleInteractions' }
+    if ($RecolorShortcuts) { $arguments += ' --noodleRecolorShortcuts' }
     if ($Asymmetric) { $arguments += ' --noodleAsymmetric' }
     if ($Tracks) { $arguments += ' --noodleTracks' }
     if ($TrackForks) { $arguments += ' --noodleTrackForks' }

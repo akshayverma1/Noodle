@@ -14,7 +14,7 @@ namespace Noodle.Mod
     internal sealed partial class DrawPlan
     {
         internal DrawPoint Start, End;
-        internal bool Closed;
+        internal bool Closed, Ground;
         internal Entity Approach, Departure;
 
         internal bool MatchParent(EntityManager em, Entity road, Entity original)
@@ -53,13 +53,14 @@ namespace Noodle.Mod
             var drawing = new DrawPlan
             {
                 Closed = draft.Closed,
+                Ground = draft.GroundDrawing,
                 Start = start.Junction ? default : start,
                 End = finish.Junction ? default : finish
             };
             double minSpan = NativeFit.PreferredSpan(road.Width);
-            if (!NativeFit.TryFitDrawing(path, out var fit, minSpan))
+            if (!draft.FitDrawing(minSpan, out var fit))
                 return "The curve misses a point. Widen the tightest bend.";
-            if (draft.Intersections && (!road.Rail || draft.First.Junction || draft.Last.Junction))
+            if (draft.HasInternalContact || draft.Intersections && (!road.Rail || draft.First.Junction || draft.Last.Junction))
             {
                 string issue = drawing.Intersect(em, terrain, draft, road, minSpan, snap, ref fit);
                 if (issue != null) return issue;
@@ -67,7 +68,7 @@ namespace Noodle.Mod
             }
             var data = terrain.GetHeightData(true);
             bool flip = road.Reverse != draft.Reverse;
-            var courses = RoadPlan.Fitted(em, ref data, road.Prefab, path, fit, flip);
+            var courses = RoadPlan.Fitted(em, ref data, road.Prefab, path, fit, flip, drawing.Ground);
             courses[0].m_StartPosition.m_Entity = flip ? draft.Last.Node : draft.First.Node;
             courses[courses.Length - 1].m_EndPosition.m_Entity = flip ? draft.First.Node : draft.Last.Node;
             if (draft.Closed)

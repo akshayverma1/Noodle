@@ -30,6 +30,17 @@ const lanes = n => n + (n === 1 ? " lane" : " lanes");
 const tracks = n => n + (n === 1 ? " track" : " tracks");
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const help = (text, title) => ({ "data-noodle-tip": text || undefined, "data-noodle-title": title || undefined });
+const keySymbols = { Enter: "↵", Return: "↵", Escape: "Esc",
+    "Left Arrow": "←", "Right Arrow": "→", "Up Arrow": "↑", "Down Arrow": "↓" };
+const keyIcons = { Shift: "key-shift", Backspace: "key-backspace" };
+function keycaps(binding) {
+    if (!binding) return div("noodle-secondary", "Unassigned");
+    return h("div", { className: "noodle-row noodle-keycaps", "aria-label": binding },
+        ...binding.split(" + ").map((key, i) => h("div", { key: i, className: "noodle-key" },
+            keyIcons[key] ? h("div", { role: "img", "aria-label": key }, icon(keyIcons[key], 0, true)) : keySymbols[key] || key)));
+}
+const tipHeading = (title, binding) => div("noodle-row noodle-tooltip-title",
+    h("span", null, title), binding ? keycaps(binding) : null);
 const confirmEdit = e => e.key === "Enter" || e.key === "Return" || e.code === "NumpadEnter" ||
     e.keyCode === 13 || e.which === 13 || e.nativeEvent?.keyCode === 13;
 const cancelEdit = e => e.key === "Escape" || e.key === "Esc" || e.keyCode === 27 ||
@@ -47,8 +58,8 @@ function pressButton(label, action, active, classes, tip, disabled = false, attr
     return button(label, action, classes + (active ? " noodle-selected" : ""), disabled, tip,
         { "aria-pressed": !!active, ...attrs });
 }
-function fieldButton(label, action, active, tip, disabled = false, title) {
-    return pressButton(label, action, active, "noodle-quiet noodle-fit", tip, disabled,
+function fieldButton(label, action, active, tip, disabled = false, title, classes = "") {
+    return pressButton(label, action, active, ("noodle-quiet noodle-fit " + classes).trim(), tip, disabled,
         title ? { "aria-label": title } : {});
 }
 function checkbox(label, checked, action, tip, disabled = false) {
@@ -72,13 +83,14 @@ const badge = (id, pending = false) => h("div", {
 const modes = ["Connect", "Ramp", "Divide", "Move", "Draw", "Smooth", "Merge", "Slope", "Parallel"];
 const toolbarOrder = [3, 4, 0, 1, 2, 6, 7, 5, 8];
 const shortcut = bindValue("noodle", "shortcut", "");
+const supportsHistory = mode => !mode || mode === 3 || mode === 5 || mode === 7;
 const version = bindValue("noodle", "version", "");
 const instructions = [
     "Pick two points on roads, tracks or paths. You can use existing junctions. Join them with a straight, a curve or a loop.",
     "Choose where traffic leaves or joins the main road. Pick a track or path to make a branch.",
     "Divide a road into two one-way roads, split a two-way track or fork a path.",
     "Drag a node or a section between nodes. Shift-click to move several nodes together. Alt-click a node to switch between sharp and smooth.",
-    "Click to place points and drag to adjust the curve. Press Enter to pause or Build to place the road, track or path.",
+    "Click to place points and drag to adjust the curve. Right-click to pause or Build to place the road, track or path.",
     "Pick two nodes to smooth out the bends between them. Both ends stay in place.",
     "Join two one-way roads, two opposing tracks or two open paths.",
     "Pick the first node, then hover to preview the route through junctions and road changes. Click to set the other end.",
@@ -309,10 +321,12 @@ function field(id, label, value, options = {}) {
         h(NumberField, { key: id, id, label, unit, value, min, max, whole, restore: options.restore, preset: options.preset }),
         adjust(true));
     const glyph = options.icon || ({run: "run", taper: "taper", radius: "radius", gap: "gap", bend: "bend", grade: "grade"})[id];
+    const slider = range && range[1] > range[0] ?
+        h(Slider, { key: id, id, label, value, range, max, precision, preset: options.preset }) : null;
     return h("div", { key: id, className: "noodle-field noodle-row" + (range ? " noodle-has-range" : ""), ...help(tip, label) },
         div("noodle-field-label", div("noodle-row noodle-line", glyph && (!prefix || id === "gap") ? icon(glyph) : null,
             h("div", { className: "noodle-label", onDoubleClick: options.reset }, label), prefix),
-            range && range[1] > range[0] ? h(Slider, { key: id, id, label, value, range, max, precision, preset: options.preset }) : null), controls);
+            slider), controls);
 }
 // Fixed game UI units keep the traces crisp at any UI scale. Draw ordinary
 // Cohtml boxes instead of relying on browser canvas or SVG support.
@@ -1128,7 +1142,7 @@ const nodeTools = [
     ["move", "Move", "Drag a node or a section. Shift-click to select several nodes."],
     ["plus", "Add", "Click between nodes to add a node. You can also Ctrl-click a section."],
     ["minus", "Remove", "Click a node to join its two sections. You can also Ctrl-click a node."],
-    ["slide", "Slide", "Drag a node along its two sections. You can also Shift-drag a node."]
+    ["slide", "Slide", "Drag a node or junction along a connected section. You can also Shift-drag."]
 ];
 
 function nodeToolbar(s) {
@@ -1154,6 +1168,12 @@ function network(s, c, open) {
         if (s.mode === 5) return stack("noodle-network",
             nodeChoice(s, "Keep the same number of nodes as you smooth the curve.",
                 "Move nodes and remove extras where the curve stays smooth."),
+            row("Smooth slope", toggle(
+                option("Yes", "even", s.evenGrade, "Ease into a steady slope and match the grade at each connected end."),
+                option("No", "preserve", !s.evenGrade, "Keep the existing heights and slope as you smooth the bend."))),
+            s.hasFork ? row("Adjust branches", toggle(
+                option("Yes", "fork-align", s.alignForks, "Line up both branches with their lanes on the main road. The far end of the other branch stays in place."),
+                option("No", "fork-preserve", !s.alignForks, "Keep the other branch’s angle and offset as the junction moves."))) : null,
             s.mixedWidths ? row("Align lanes", toggle(...["Keep", "Left", "Center", "Right"].map((label, i) =>
                 option(label, "set-alignment:" + i, (s.alignment || 0) === i,
                     ["Keep the current offset at each width change.", "Line up the leftmost lanes looking from A to B.",
@@ -1161,9 +1181,7 @@ function network(s, c, open) {
             field("smoothing", "Smoothing length", s.smoothing, { min: 0, range: [0, Math.max(400, s.smoothing)], precision: 1,
                 tip: "Increase this to smooth out longer bends. Set 0 to pass through every node." }),
             field("bend", "Bend", s.bend, { range: amount(s.bend, 60),
-                tip: "Move the middle of the curve sideways. Both ends stay in place." }),
-            row("Heights", toggle(option("Original", "preserve", !s.evenGrade, "Keep each remaining node at its original height."),
-                option("Smooth", "even", s.evenGrade, "Ease into a steady slope and match the grade at each connected end."))));
+                tip: "Move the middle of the curve sideways. Both ends stay in place." }));
         return stack("noodle-network",
             roadControl(s, c, "firstRoad", open),
             roadBuilderNote(s),
@@ -1206,7 +1224,13 @@ function network(s, c, open) {
         field("across", "Side offset", s.across, { tip: "Use a negative value to move left or a positive one to move right." }),
         stepField(false, s.elevationStep),
         field("height", "Height change", s.height, { range: amount(s.height),
-            tip: "Raise or lower the node relative to its original height." })));
+            prefix: fieldButton(div("noodle-row", icon("eyedropper"), format(s.moveElevation) + " m"), "pickHeight", s.pickingHeight,
+                s.pickingHeight ? "Cancel height picking and keep the current preview." :
+                    s.selectedNodes > 1 ? "Match the last selected node to the height you pick. The others move by the same amount." :
+                    "Click a node, road, track, path or object to match its height. Buildings and props use their base height.",
+                s.dragging || s.moveBusy, "Pick height", "noodle-pick-height"),
+            tip: s.selectedNodes > 1 ? "The height shown is for the active node. All selected nodes move by the same amount." :
+                "Raise or lower the node. The value beside the label shows its new absolute height." })));
     const n = s.splitLanes, through = s.throughLanes, wide = s.commonLanes;
     const main = s.onRamp ? through + " → " + wide : wide + " → " + through;
     const action = s.rampChange, laneCount = n === 1 ? "a lane" : lanes(n);
@@ -1348,7 +1372,7 @@ function AboutPanel({ close }) {
 function HelpPanel({ state: s, mode, close }) {
     const toggleShortcut = useValue(shortcut);
     const note = [
-        "Green arrows show which way traffic can travel on the new connection. Use Switch to swap the start and destination. Ctrl+Z undoes a built connection. " +
+        "Green arrows show which way traffic can travel on the new connection. Use Switch to swap the start and destination. " +
             (s.canReverseA || s.canReverseB ? "Use Flip A or Flip B to curve toward the other approach at that end. " : "") +
             (s.rail ? "Choose a connector of the same track family. At an interior pick, Split narrows the main line and Combine widens it. Keep shares the existing tracks." :
             "For a loop, drag the rim to resize it or the centre to move it. Brackets around A or B mark the centre of an extra bend."),
@@ -1357,10 +1381,10 @@ function HelpPanel({ state: s, mode, close }) {
         (s.path ? "Each arm starts with the original path type." : s.rail ? "The two tracks carry traffic in opposite directions." :
             "A zero gap brings the road edges together.") +
             " Drag the curved arrow to turn both arms or the double chevrons to shift them sideways. Use the gap handle to change their spacing.",
-        "Ctrl-click a section to add a node or Ctrl-click a node to remove it. Shift-click to change the selection or Shift-drag to slide a node. Alt-click a node to switch between sharp and smooth. In Elastic mode, raise Stiffness to move fewer neighbours. Esc cancels a drag. Ctrl+Z undoes one edit and Ctrl+Y redoes it.",
+        "Ctrl-click a section to add a node or Ctrl-click a node to remove it. Shift-click to change the selection or Shift-drag to slide a node. Alt-click a node to switch between sharp and smooth. In Elastic mode, raise Stiffness to move fewer neighbours. Esc cancels a drag.",
         (s.path ? "Use Create intersections to join paths at the same height." : s.rail ? "Snap a point to add a track junction. Crossing without a snap keeps the tracks separate." :
             "Check Create intersections to join a road at its side or cross it at the same height. Uncheck it to keep the roads separate.") +
-            " Shift-click to draw a straight section from the previous point. Press Enter or click the last point to pause. Choose Extend to keep drawing. Use [ and ] for the next point’s elevation.",
+            " Shift-click for a straight section. Right-click or click the last point to pause. Click either end to continue, or right-click again to remove the last point. Use [ and ] for the next point’s elevation.",
         "Leave a node between A and B. Drag the middle to adjust the bend. At a width change, Keep preserves the current alignment. Left and Right follow the direction from A to B.",
         s.path ? "Choose two open path ends. For one-way bicycle paths, choose one incoming and one outgoing end." :
             s.rail ? "Choose two open track ends of the same kind. Auto merges two double tracks into four running lines when available. Otherwise they can share a double track." : "Each side keeps its lane count. Use Turn and Side offset to line up the new road with the rest of your network.",
@@ -1372,9 +1396,16 @@ function HelpPanel({ state: s, mode, close }) {
         div("noodle-content",
             div("noodle-guide", instructions[mode]), div("noodle-explain", note[mode]),
             div("noodle-block noodle-shortcuts",
-                row((mode ? s.picked : s.a) ? "Undo last pick" : "Return to toolbar", div("noodle-secondary", "Right-click")),
-                row("Keep draft in toolbar", div("noodle-secondary", "Esc")),
-                row("Toggle Noodle", div("noodle-secondary", toggleShortcut || "Unassigned"))),
+                row(mode === 4 && s.pointCount ? s.closed ? "Reopen" :
+                    s.review || s.pointCount === 1 ? "Remove last point" : "Pause drawing" :
+                    (mode ? s.picked : s.a) ? "Undo last pick" : "Return to toolbar", div("noodle-secondary", "Right-click")),
+                row("Keep draft in toolbar", keycaps("Esc")),
+                row("Build or apply", keycaps(s.buildShortcut)),
+                ...(supportsHistory(mode) ? [
+                    row("Undo", keycaps(s.undoShortcut)),
+                    row("Redo", keycaps(s.redoShortcut))
+                ] : []),
+                row("Toggle Noodle", keycaps(toggleShortcut))),
             s.practice ? examples(s.inspect, close) : null));
 }
 
@@ -1408,29 +1439,19 @@ function Workspace({ state: s, catalog: c }) {
     }, [s.status]);
     useEffect(() => { setMenu(""); setTip(null); }, [mode, picked, complete, s.repick, s.toolbarOnly]);
     useEffect(() => { setTip(null); }, [s.balanced, s.changeA, s.changeB, s.road, s.byHeight]);
-    // Cohtml sometimes receives a key before Unity. Numeric and search
-    // fields own their keys. Finishing a drawing never builds it.
-    const drawing = mode === 4 && !s.review && !s.dragging && (!menu || menu === "about") && s.pointCount >= 2;
+    // Unity owns the configurable shortcuts. Keep Escape local to open panels.
     useEffect(() => {
-        function finish(e) {
-            if (e.defaultPrevented || e.isComposing || e.repeat ||
+        function escape(e) {
+            if (!cancelEdit(e) || s.toolbarOnly || e.defaultPrevented || e.isComposing || e.repeat ||
                 e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.target?.isContentEditable ||
                 /^(input|textarea|select)$/i.test(e.target?.tagName)) return;
-            if (cancelEdit(e)) {
-                if (s.toolbarOnly) return;
-                e.preventDefault();
-                if (menu === "about") { close(); return; }
-                // Let Unity cancel a pending edit once, without also closing the tool.
-                if (!s.repick && mode !== 3 && !s.moveBusy && !s.historyReview) command("collapse");
-                return;
-            }
-            if (!drawing || !confirmEdit(e) || /^button$/i.test(e.target?.tagName)) return;
             e.preventDefault();
-            command("finish");
+            if (menu === "about") { close(); return; }
+            if (!s.repick && mode !== 3 && !s.moveBusy && !s.historyReview) command("collapse");
         }
-        document.addEventListener("keydown", finish);
-        return () => document.removeEventListener("keydown", finish);
-    }, [drawing, mode, menu, s.toolbarOnly, s.repick, s.moveBusy, s.historyReview]);
+        document.addEventListener("keydown", escape);
+        return () => document.removeEventListener("keydown", escape);
+    }, [mode, menu, s.toolbarOnly, s.repick, s.moveBusy, s.historyReview]);
     function open(id) { setMenu(menu === id ? "" : id); setTip(null); }
     function close() { setMenu(""); setTip(null); }
     useAboutEscape(menu === "about" && !s.toolbarOnly, close);
@@ -1441,42 +1462,43 @@ function Workspace({ state: s, catalog: c }) {
             if (text) {
                 const rect = node.getBoundingClientRect();
                 const panel = node.closest?.(".noodle-panel");
-                // Anchor outside the open panels, even when changing tools
-                // with the picker open. Leave room above low controls.
-                const parent = panel?.parentNode?.querySelector?.(".noodle-picker") ||
-                    (panel?.classList?.contains("noodle-tools") ? panel.parentNode?.querySelector?.(".noodle-editor") : panel);
+                const parent = panel?.classList?.contains("noodle-tools") ? panel :
+                    panel?.parentNode?.querySelector?.(".noodle-picker") || panel;
                 const bounds = parent?.getBoundingClientRect() || rect;
                 const right = bounds.left > window.innerWidth * .5 && !parent?.classList?.contains("noodle-picker");
                 const anchor = right ? { left: "auto", right: (window.innerWidth - bounds.left + 12) + "px" } :
                     { left: (bounds.right + 12) + "px" };
                 const title = node.getAttribute?.("data-noodle-title");
+                const binding = node.getAttribute?.("data-noodle-shortcut");
                 const below = rect.top > window.innerHeight * .65 && rect.bottom;
                 const top = below ? "auto" : Math.max(8, rect.top) + "px";
                 const bottom = below ? Math.max(8, window.innerHeight - rect.bottom) + "px" : "auto";
-                if (tip?.text !== text || tip.title !== title || tip.style.top !== top || tip.style.bottom !== bottom ||
+                if (tip?.text !== text || tip.title !== title || tip.binding !== binding || tip.style.top !== top || tip.style.bottom !== bottom ||
                     tip.style.left !== anchor.left || tip.style.right !== anchor.right)
-                    setTip({ text, title, style: { ...anchor, top, bottom } });
+                    setTip({ text, title, binding, style: { ...anchor, top, bottom } });
                 return;
             }
             node = node.parentNode;
         }
         setTip(null);
     }
-    const shown = tip?.text || notice || (!menu && s.hint) || "";
+    const shown = s.historyNotice || tip?.text || notice || (!menu && s.hint) || "";
 
     const tab = i => {
         const id = modes[i].toLowerCase(), label = modes[i];
         const selected = !s.toolbarOnly && mode === i;
         return pressButton(icon(id), selected ? "collapse" : i === 1 ? "split" : id,
-            selected, "noodle-tool", instructions[i], false, { "aria-label": label, "data-noodle-title": label });
+            selected, "noodle-tool", instructions[i], false, { "aria-label": label, "data-noodle-title": label,
+                "data-noodle-shortcut": s.toolShortcuts?.[i] || undefined });
     };
     const workspace = { className: "noodle-workspace", onMouseOver: hover, onMouseMove: hover,
         onMouseLeave: () => setTip(null), onFocus: hover, onBlur: () => setTip(null),
         onWheel: () => setTip(null), onMouseDown: () => setTip(null) };
     const toolbar = h("div", { className: "noodle-panel noodle-tools", role: "toolbar", "aria-label": "Noodle tools",
         "aria-orientation": "vertical" }, ...toolbarOrder.map(tab));
-    const tooltip = shown ? h("div", { className: "noodle-tooltip", role: "tooltip", style: tip?.style },
-        tip?.title ? div("noodle-tooltip-title", tip.title) : null, shown) : null;
+    const tooltip = shown ? h("div", { className: "noodle-tooltip", role: s.historyNotice ? "status" : "tooltip",
+        style: s.historyNotice ? undefined : tip?.style },
+        !s.historyNotice && tip?.title ? tipHeading(tip.title, tip.binding) : null, shown) : null;
     if (s.toolbarOnly) return h("div", workspace, toolbar, tooltip);
     const prompt = !complete && pickPrompt(s);
     const controls = mode === 4 ? drawControls(s, c, open) : mode ? network(s, c, open) : stack("noodle-connect",
@@ -1487,12 +1509,13 @@ function Workspace({ state: s, catalog: c }) {
     const settingsOpen = details && !menu;
     const build = () => button(named(s.needsReview || s.exceedsGrade ? "warning" : mode === 3 ? "move" : "build", action),
         apply, "noodle-build" + (s.needsReview ? " noodle-review" : s.exceedsGrade ? " noodle-over-limit" : ""),
-        !canBuild, buildTip, { "aria-label": action === "Move" ? "Apply move" : action });
+        !canBuild, buildTip, { "aria-label": action === "Move" ? "Apply move" : action,
+            "data-noodle-shortcut": s.buildShortcut || undefined });
     const pendingMove = mode === 3 && complete;
     const showBuild = s.historyReview || mode === 4 || complete && (mode !== 3 || !s.dragging && !s.moveBusy);
     // Move, Parallel and Loop expose editable values before a full selection.
     const editable = showBuild || mode === 3 || mode === 8 || !mode && (s.a || s.loop);
-    const reset = editable && !s.nodeMode && s.canReset && !s.historyReview && !s.dragging && !s.moveBusy ?
+    const reset = editable && !pendingMove && !s.nodeMode && s.canReset && !s.historyReview && !s.dragging && !s.moveBusy ?
         button("Reset", "resetValues", "", false, "Restore the tool’s default values and keep your selection.") : null;
     const secondary = s.historyReview ? button("Cancel", "cancelHistory", "noodle-quiet", false,
         "Keep the current network and history position.") :
@@ -1501,7 +1524,7 @@ function Workspace({ state: s, catalog: c }) {
             "Join the last point to the first. You can also click the first point.") :
         mode === 4 && s.review && !s.tiedEnd ? button(s.closed ? "Reopen" : "Extend", "extend", "noodle-quiet", false,
             "Continue drawing from the last point.") : null;
-    const historyTool = !mode || mode === 3 || mode === 5 || mode === 7;
+    const historyTool = supportsHistory(mode);
     const drawIssue = mode === 4 && complete && !s.dragging && !s.canBuild && !issue.startsWith("Checking ") && issue;
     const note = !s.historyReview && (drawIssue || historyTool &&
         (s.moveNote || (pendingMove && showBuild && !canBuild && (s.status || s.error) ? info : "")));
@@ -1509,8 +1532,8 @@ function Workspace({ state: s, catalog: c }) {
         ...["Undo", "Redo"].map((label, i) => button(icon(i ? "redo" : "undo"),
             i ? "redoMove" : "undoMove", "noodle-action", pendingMove || s.dragging || s.moveBusy || !(i ? s.canRedo : s.canUndo),
             pendingMove ? "Apply or cancel the preview first." :
-            label + " the last " + (i ? "undone " : "") + "Connect, Move, Smooth or Slope edit. " + (i ? "Ctrl+Y" : "Ctrl+Z"),
-            { "aria-label": label }))) : null;
+            i ? "Restore the last edit you undid." : "Undo the last Connect, Move, Smooth or Slope edit.",
+            { "aria-label": label, "data-noodle-shortcut": (i ? s.redoShortcut : s.undoShortcut) || undefined }))) : null;
     return h("div", workspace, toolbar, h(Markers, {}),
         div("noodle-panel noodle-editor",
             div("noodle-row noodle-header",
@@ -1604,7 +1627,7 @@ function Launcher() {
     const toggleShortcut = useValue(shortcut);
     const title = toggleShortcut ? "Noodle · " + toggleShortcut : "Noodle";
     const bowl = h(Bowl, { active: !!s.active });
-    if (ui?.Button && ui?.Tooltip) return h(ui.Tooltip, { tooltip: title, delayTime: 0, direction: "down" },
+    if (ui?.Button && ui?.Tooltip) return h(ui.Tooltip, { tooltip: tipHeading("Noodle", toggleShortcut), delayTime: 0, direction: "down" },
         h(ui.Button, { variant: "floating", onSelect: () => command(s.active ? "cancel" : "open"),
             selected: !!s.active, "aria-label": "Noodle" }, bowl));
     return div("noodle-launcher", pressButton(bowl, s.active ? "cancel" : "open", s.active, "",

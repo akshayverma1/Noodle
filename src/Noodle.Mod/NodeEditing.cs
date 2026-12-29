@@ -1,4 +1,5 @@
 using Colossal.Mathematics;
+using Game.Net;
 using Unity.Entities;
 using Unity.Mathematics;
 
@@ -22,6 +23,8 @@ namespace Noodle.Mod
         private string PrepareNode(EntityManager em, out RoadPlan plan)
         {
             plan = null;
+            if (NodeEdit == NodeAction.Slide && Pick.BoundaryDegree >= 3)
+                return SlideJunction(em, out plan);
             Chain = RoadRun.Around(em, Pick, 0, true, false);
             if (Chain == null || (NodeEdit != NodeAction.Add && Chain.Count != 2))
                 return "Pick a node between two sections.";
@@ -74,6 +77,63 @@ namespace Noodle.Mod
             }
             var edit = new MoveEdit(source, result, Chain, new MoveGesture(source, Pick.Position));
             return MoveEdit.Prepare(em, this, new[] { edit }, out plan);
+        }
+
+        private string SlideJunction(EntityManager em, out RoadPlan plan)
+        {
+            plan = null;
+            var arms = em.GetBuffer<ConnectedEdge>(Pick.Node, true);
+            var edits = new MoveEdit[arms.Length];
+            int guide = -1;
+            float t = 0, nearest = math.length(nodeTarget.xz - Pick.Position.xz);
+            // Orient each approach toward the junction. Project the drag
+            // relative to its own mouth, even at an off-centre lane split.
+            for (int i = 0; i < arms.Length; ++i)
+            {
+                var road = HighwaySection.ReadHeight(em, arms[i].m_Edge);
+                if (road == null) return "A connection at this junction can't move.";
+                var pick = new HighwayPick { First = road, Node = Pick.Node, Position = Pick.Position,
+                    FromEnd = road.Ends.m_End == Pick.Node };
+                var run = RoadRun.Around(em, pick, 0, true, false);
+                if (run == null) return "Select the junction again.";
+                var frame = new MoveFrame(em, run, Corners);
+                edits[i] = new MoveEdit(frame, frame.Copy(), run, new MoveGesture(frame, Pick.Position));
+                var axis = frame.Axes[0];
+                float distance = MathUtils.Distance(axis.xz, axis.d.xz + (nodeTarget.xz - Pick.Position.xz), out float u);
+                if (distance >= nearest || u >= 1) continue;
+                nearest = distance;
+                guide = i;
+                t = u;
+            }
+            if (guide < 0 || t <= 0) return "Drag along a section up to the next node.";
+
+            // The chart and primary highlight use the first edit.
+            (edits[0], edits[guide]) = (edits[guide], edits[0]);
+            Chain = edits[0].Run;
+            var original = edits[0].Source.Axes[0];
+            var cut = MathUtils.Cut(original, new float2(0, t));
+            // Turn the other mouths with the guide so their separation and
+            // crossing angles survive the slide. Leave the far handles fixed.
+            float2 before = math.normalizesafe(original.d.xz - original.c.xz);
+            float2 after = math.normalizesafe(cut.d.xz - cut.c.xz);
+            float angle = math.atan2(before.x * after.y - before.y * after.x, math.dot(before, after));
+            var rotation = float2x2.Rotate(angle);
+            float3 Follow(float3 p)
+            {
+                var delta = p - original.d;
+                delta.xz = math.mul(rotation, delta.xz);
+                return cut.d + delta;
+            }
+            // The guide's exact cut also determines the shared centre.
+            nodeTarget = Follow(Pick.Position);
+            for (int i = 0; i < edits.Length; ++i)
+            {
+                var result = edits[i].Target;
+                result.Positions[1] = nodeTarget;
+                var old = edits[i].Source.Axes[0];
+                result.Axes[0] = i == 0 ? cut : new Bezier4x3(old.a, old.b, Follow(old.c), Follow(old.d));
+            }
+            return MoveEdit.Prepare(em, this, edits, out plan);
         }
 
         private static void CutAt(MoveFrame result, Bezier4x3 axis, float t)

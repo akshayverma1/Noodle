@@ -173,6 +173,17 @@ namespace Noodle.Mod
                 if (frame >= 4000 && !interactive && Has("Works")) { RunEditorSuite(); return; }
                 if (frame >= 2000 && !interactive && Has("Tour")) { RunPracticeTour(); return; }
                 if (frame >= 1000 && !interactive && Has("Works")) { RunNetworkSuite(); return; }
+                if (frame == 42 && (Has("Interactions") || Has("RecolorShortcuts")))
+                {
+                    if (toolShortcutStep < 48) { CheckToolShortcuts(); return; }
+                    if (Has("RecolorShortcuts"))
+                    {
+                        Mod.Log.Info("PASS shortcut suite");
+                        frame = 500;
+                        quitAt = UnityEngine.Time.realtimeSinceStartup + 3;
+                        return;
+                    }
+                }
                 switch (++frame)
                 {
                     case 6:

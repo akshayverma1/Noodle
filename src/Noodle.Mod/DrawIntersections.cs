@@ -62,7 +62,7 @@ namespace Noodle.Mod
             var first = draft.First;
             var last = draft.Last;
             var cuts = new List<(double at, double height, double radius)>();
-            string Add(HighwaySection host, float t, double at)
+            string Add(HighwaySection host, float t, double at, bool extension = false)
             {
                 var position = MathUtils.Position(host.Axis, t);
                 var node = t == 0 ? host.Ends.m_Start : t == 1 ? host.Ends.m_End : Entity.Null;
@@ -89,7 +89,7 @@ namespace Noodle.Mod
                     else
                     {
                         outgoing = (t == 1 ? host.Forward : host.Backward) > 0;
-                        if (!HighwayLanes.AtNode(host, node, position, degree, outgoing, out lanes))
+                        if (!HighwayLanes.AtNode(host, node, position, degree, outgoing, out lanes, extension))
                             return "Choose a junction or move the point farther along the section.";
                     }
                 }
@@ -110,6 +110,15 @@ namespace Noodle.Mod
                 string issue = Add(first.Road, first.Station.Value, 0);
                 if (issue != null) return issue;
             }
+            for (int i = 1; i < draft.Count - 1; ++i)
+            {
+                var point = draft[i];
+                if (!point.Attached) continue;
+                if (!road.Matches(point.Road)) return "Match the network at the joined point or drag it away.";
+                string issue = Add(point.Road, point.Station ?? (point.AtEnd ? 1 : 0),
+                    path.EndStation(i - 1), point.Extension);
+                if (issue != null) return issue;
+            }
             if (last.Junction)
             {
                 string issue = Add(last.Road, last.Station.Value, path.Length);
@@ -118,7 +127,7 @@ namespace Noodle.Mod
 
             // A switch is intentional. Crossing an unrelated track on the
             // way to it must never create an extra switch.
-            if (road.Rail) return FitContacts(out fit);
+            if (road.Rail || !draft.Intersections) return FitContacts(out fit);
             var crossings = new List<(HighwaySection host, float t, double at)>();
             var tree = terrain.World.GetExistingSystemManaged<Game.Net.SearchSystem>().GetNetSearchTree(true, out var writer);
             writer.Complete();
@@ -135,7 +144,8 @@ namespace Noodle.Mod
                         if (!(road.Path ? Pathway.IsEdge(em, id) : em.HasComponent<Road>(id)) || !em.HasComponent<Curve>(id) ||
                             em.HasComponent<Temp>(id) || em.HasComponent<Deleted>(id)) continue;
                         var axis = em.GetComponentData<Curve>(id).m_Bezier;
-                        if (!DrawPoint.CrossesAtGrade(c, axis, out float2 hit, out var skipped))
+                        if (!DrawPoint.CrossesAtGrade(c, axis, out float2 hit, out var skipped,
+                            Ground ? path : null, part.Start, part.End))
                         {
                             if (skipped && first.Road?.Id != id && last.Road?.Id != id) SkippedCrossing = true;
                             continue;

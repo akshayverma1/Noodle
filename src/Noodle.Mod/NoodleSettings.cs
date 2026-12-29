@@ -13,10 +13,23 @@ namespace Noodle.Mod
     [SettingsUIGroupOrder(Shortcuts, Geometry, Grades)]
     [SettingsUIShowGroupName(Shortcuts, Geometry, Grades)]
     [SettingsUIKeyboardAction(ToggleAction, ActionType.Button, Usages.kToolUsage)]
+    [SettingsUIKeyboardAction(nameof(BuildApply), ActionType.Button, EditorUsage)]
+    [SettingsUIKeyboardAction(nameof(Undo), ActionType.Button, EditorUsage)]
+    [SettingsUIKeyboardAction(nameof(Redo), ActionType.Button, EditorUsage)]
+    [SettingsUIKeyboardAction(nameof(SelectMove), ActionType.Button, EditorUsage)]
+    [SettingsUIKeyboardAction(nameof(SelectDraw), ActionType.Button, EditorUsage)]
+    [SettingsUIKeyboardAction(nameof(SelectConnect), ActionType.Button, EditorUsage)]
+    [SettingsUIKeyboardAction(nameof(SelectRamp), ActionType.Button, EditorUsage)]
+    [SettingsUIKeyboardAction(nameof(SelectDivide), ActionType.Button, EditorUsage)]
+    [SettingsUIKeyboardAction(nameof(SelectMerge), ActionType.Button, EditorUsage)]
+    [SettingsUIKeyboardAction(nameof(SelectSlope), ActionType.Button, EditorUsage)]
+    [SettingsUIKeyboardAction(nameof(SelectSmooth), ActionType.Button, EditorUsage)]
+    [SettingsUIKeyboardAction(nameof(SelectParallel), ActionType.Button, EditorUsage)]
     public sealed class NoodleSettings : ModSetting
     {
         internal const string General = "General", Grades = "GradeLimits", Geometry = "Geometry";
         internal const string Shortcuts = "Shortcuts", ToggleAction = nameof(ToggleToolbar);
+        private const string EditorUsage = "Noodle.Editor";
         internal const float RoadDefault = 6, RailDefault = 1.5f;
         internal const float MaxPercent = 100;
         internal const double GradeStep = .1;
@@ -29,6 +42,70 @@ namespace Noodle.Mod
         [SettingsUISection(General, Shortcuts)]
         [SettingsUIKeyboardBinding(BindingKeyboard.N, ToggleAction, ctrl: true, shift: true)]
         public ProxyBinding ToggleToolbar { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.Enter, nameof(BuildApply))]
+        public ProxyBinding BuildApply { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.Z, nameof(Undo), ctrl: true)]
+        public ProxyBinding Undo { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.Y, nameof(Redo), ctrl: true)]
+        public ProxyBinding Redo { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        public bool PreferToolShortcuts { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.V, nameof(SelectMove))]
+        public ProxyBinding SelectMove { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.P, nameof(SelectDraw))]
+        public ProxyBinding SelectDraw { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.C, nameof(SelectConnect))]
+        public ProxyBinding SelectConnect { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.R, nameof(SelectRamp))]
+        public ProxyBinding SelectRamp { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.X, nameof(SelectDivide))]
+        public ProxyBinding SelectDivide { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.M, nameof(SelectMerge))]
+        public ProxyBinding SelectMerge { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.G, nameof(SelectSlope))]
+        public ProxyBinding SelectSlope { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.S, nameof(SelectSmooth), shift: true)]
+        public ProxyBinding SelectSmooth { get; set; }
+
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.P, nameof(SelectParallel), shift: true)]
+        public ProxyBinding SelectParallel { get; set; }
+
+        internal IEnumerable<(WorkMode Mode, string Action, ProxyBinding Binding)> ToolBindings()
+        {
+            yield return (WorkMode.Move, nameof(SelectMove), SelectMove);
+            yield return (WorkMode.Draw, nameof(SelectDraw), SelectDraw);
+            yield return (WorkMode.Connect, nameof(SelectConnect), SelectConnect);
+            yield return (WorkMode.Split, nameof(SelectRamp), SelectRamp);
+            yield return (WorkMode.Divide, nameof(SelectDivide), SelectDivide);
+            yield return (WorkMode.Merge, nameof(SelectMerge), SelectMerge);
+            yield return (WorkMode.Slope, nameof(SelectSlope), SelectSlope);
+            yield return (WorkMode.Smooth, nameof(SelectSmooth), SelectSmooth);
+            yield return (WorkMode.Parallel, nameof(SelectParallel), SelectParallel);
+        }
 
         [SettingsUISection(General, Geometry)]
         public bool Bloss { get; set; }
@@ -104,6 +181,7 @@ namespace Noodle.Mod
 
         public override void SetDefaults()
         {
+            PreferToolShortcuts = false;
             ResetGeometry();
             ResetGrades();
         }
@@ -141,7 +219,7 @@ namespace Noodle.Mod
             {
                 { settings.GetSettingsLocaleID(), "Noodle" },
                 { settings.GetOptionTabLocaleID(NoodleSettings.General), "General" },
-                { settings.GetOptionGroupLocaleID(NoodleSettings.Shortcuts), "Keyboard shortcut" },
+                { settings.GetOptionGroupLocaleID(NoodleSettings.Shortcuts), "Keyboard shortcuts" },
                 { settings.GetBindingMapLocaleID(), "Noodle" },
                 { settings.GetBindingKeyLocaleID(NoodleSettings.ToggleAction), "Toggle Noodle toolbar" },
                 { settings.GetBindingKeyHintLocaleID(NoodleSettings.ToggleAction), "Show or hide Noodle’s toolbar." },
@@ -152,6 +230,22 @@ namespace Noodle.Mod
             {
                 text[settings.GetOptionLabelLocaleID(key)] = name;
                 text[settings.GetOptionDescLocaleID(key)] = description;
+            }
+            void Shortcut(string key, string name, string description)
+            {
+                Add(key, name, description);
+                text[settings.GetBindingKeyLocaleID(key)] = name;
+                text[settings.GetBindingKeyHintLocaleID(key)] = description;
+            }
+            Shortcut(nameof(settings.BuildApply), "Build or apply", "Build or apply the current preview.");
+            Shortcut(nameof(settings.Undo), "Undo", "Undo the last Noodle edit.");
+            Shortcut(nameof(settings.Redo), "Redo", "Redo the last undone Noodle edit.");
+            Add(nameof(settings.PreferToolShortcuts), "Give Noodle shortcuts priority",
+                "While Noodle is open, use its tool shortcuts even when the game or another mod uses the same keys. Leave off to keep those shortcuts available.");
+            foreach (var tool in settings.ToolBindings())
+            {
+                string name = tool.Mode == WorkMode.Split ? "Ramp" : tool.Mode.ToString();
+                Shortcut(tool.Action, name, $"Switch to {name} while Noodle is open.");
             }
             Add(NoodleSettings.ToggleAction, "Toggle Noodle toolbar",
                 "Choose a shortcut to show or hide Noodle. You can always click the bowl in the top left.");

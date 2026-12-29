@@ -43,7 +43,8 @@ namespace Noodle.Mod
         internal static bool CrossesAtGrade(Bezier4x3 drawn, Bezier4x3 host, out float2 hit) =>
             CrossesAtGrade(drawn, host, out hit, out _);
 
-        internal static bool CrossesAtGrade(Bezier4x3 drawn, Bezier4x3 host, out float2 hit, out bool skipped)
+        internal static bool CrossesAtGrade(Bezier4x3 drawn, Bezier4x3 host, out float2 hit, out bool skipped,
+            ConnectPath ground = null, double from = 0, double to = 0)
         {
             skipped = false;
             if (!MathUtils.Intersect(drawn.xz, host.xz, out hit, 8)) return false;
@@ -61,6 +62,8 @@ namespace Noodle.Mod
             }
             var p = MathUtils.Position(drawn, hit.x);
             var q = MathUtils.Position(host, hit.y);
+            if (ground != null)
+                p.y = (float)ground.Vertical.Height(Project(ground, q, from + (to - from) * hit.x, from, to));
             if (math.abs(p.y - q.y) > .5f || math.distance(p.xz, q.xz) > .05f) return false;
             var a = math.normalizesafe(MathUtils.Tangent(drawn.xz, hit.x));
             var b = math.normalizesafe(MathUtils.Tangent(host.xz, hit.y));
@@ -186,8 +189,8 @@ namespace Noodle.Mod
             else if (!First.Allows(true, true) || !Last.Allows(false, true)) Reverse = false;
         }
 
-        // Only the two outer points can be joined to other roads. A last
-        // snapped point ends the draft and shows the junction for review.
+        // Pause at a snapped end. If the player continues, keep the
+        // selected contact as a required junction inside the drawing.
         internal bool Add(DrawPoint p, bool line = false)
         {
             if (Review || !math.all(math.isfinite(p.At)) ||
@@ -233,6 +236,31 @@ namespace Noodle.Mod
 
         internal bool CloseOnRelease(int index, bool moved, bool overMap) =>
             CanClose && index == 0 && !moved && overMap;
+
+        internal bool CanResume(int index) => Review && !Closed && Count >= 2 &&
+            (index == 0 || index == Count - 1);
+
+        internal bool Resume(int index)
+        {
+            if (!CanResume(index)) return false;
+            if (index == 0)
+            {
+                // Keep traffic and the straight/curved choice on each physical span.
+                double endHeight = Path?.At(Path.Length).Z ?? Last.Elevation;
+                points.Reverse();
+                straight.Reverse();
+                Reverse = !Reverse;
+                if (!AutoGrade)
+                {
+                    points[0] = First.Raised(endHeight - First.At.y);
+                    Grade = -Grade;
+                    Rise = Last.Elevation - endHeight;
+                }
+            }
+            Height = AutoGrade ? Last.Offset : First.Offset;
+            Review = false;
+            return true;
+        }
 
         private void Close(bool line = false)
         {
@@ -306,7 +334,7 @@ namespace Noodle.Mod
                 case "closeRoad": Close(); break;
                 case "extend":
                     if (Closed) Back();
-                    else if (!Last.Attached) Review = false;
+                    else Resume(Count - 1);
                     break;
                 case "defaults": Defaults(); break;
                 case "reset": Clear(); break;
@@ -329,7 +357,16 @@ namespace Noodle.Mod
             }
         }
 
-        internal bool Current(EntityManager em) => First.Current(em) && Last.Current(em);
+        internal bool Current(EntityManager em) => points.TrueForAll(p => p.Current(em));
+
+        internal bool HasInternalContact
+        {
+            get
+            {
+                for (int i = 1; i < Count - 1; ++i) if (points[i].Attached) return true;
+                return false;
+            }
+        }
 
         // A free point stores terrain plus an offset. Keep its world position
         // even if a deck or tunnel the player snapped to has changed.
@@ -343,8 +380,8 @@ namespace Noodle.Mod
 
         internal void ReleaseChangedEnds(EntityManager em, Func<float3, float> terrainHeight)
         {
-            if (!First.Current(em)) Detach(0, terrainHeight, true);
-            if (!Last.Current(em)) Detach(Count - 1, terrainHeight, true);
+            for (int i = 0; i < Count; ++i)
+                if (!points[i].Current(em)) Detach(i, terrainHeight, true);
             Orient();
             Path = null;
         }
@@ -435,6 +472,19 @@ namespace Noodle.Mod
             Path = curve;
         }
 
+        // The dense terrain profile is for picking, crossings and the graph.
+        // Let Cities fit ground heights between the horizontal curve's nodes.
+        // Retain precision for manual offsets, bridges and tunnel approaches.
+        internal bool GroundDrawing => AutoGrade && !points.Exists(p => p.Attached || p.Offset != 0);
+
+        internal bool FitDrawing(double minSpan, out NativeFit fit, Func<LanePose, bool> clear = null,
+            IReadOnlyList<double> required = null)
+        {
+            var guide = GroundDrawing && Path != null
+                ? Path.WithVertical(VerticalCurve.Between(0, 0, Path.Length)) : Path;
+            return NativeFit.TryFitDrawing(guide, out fit, minSpan, clear, required);
+        }
+
         // A road can depress the terrain mesh by a few centimetres. Following
         // that depression would put several tiny segments inside the junction.
         // Keep the player's points, replace only terrain samples inside the
@@ -495,7 +545,7 @@ namespace Noodle.Mod
                 }
                 return true;
             }
-            return NativeFit.TryFitDrawing(Path, out fit, minSpan, Outside, required);
+            return FitDrawing(minSpan, out fit, Outside, required);
         }
 
         internal float3 Position(int index)

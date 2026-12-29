@@ -30,12 +30,17 @@ namespace Noodle.Mod
         internal readonly Part[] Parts;
         internal readonly float3 Delta;
         internal readonly double Stiffness, PreviousStiffness;
+        internal readonly string Description;
         internal bool Elastic => math.lengthsq(Delta) > .000001f && Array.Exists(Parts, p => p.Seed.CanAdjust);
 
         internal MoveRecord(RoadPlan plan)
         {
             Parts = Array.ConvertAll(plan.Moves, edit => new Part(edit));
             var d = plan.Design;
+            Description = d.NodeEdit == NodeAction.Add ? "Add node" :
+                d.NodeEdit == NodeAction.Remove ? "Remove node" :
+                d.NodeEdit == NodeAction.Slide ? (Parts.Length > 1 ? "Slide junction" : "Slide node") :
+                d.Adjusting ? "Stiffness change" : "Move";
             Delta = d.Recent?.Delta ?? d.Target - d.Pick.Position;
             Stiffness = d.Stiffness;
             PreviousStiffness = d.Recent?.Stiffness ?? Stiffness;
@@ -108,10 +113,14 @@ namespace Noodle.Mod
         internal bool CanRetune => retuneLast && CanUndo && Design.Pick != null && Design.Spread &&
             (!Design.Placed || Design.Adjusting) && history[historyIndex - 1] is MoveRecord move && move.Elastic;
         internal string MoveNote { get; private set; } = "";
+        private string historyNotice;
+        private float historyNoticeUntil;
+        internal string HistoryNotice => UnityEngine.Time.realtimeSinceStartup < historyNoticeUntil ? historyNotice : "";
 
         private void ClearHistory()
         {
             history.Clear();
+            historyNoticeUntil = 0;
             Design.Corners.Clear();
             historyIndex = 0;
             pendingMove = null;
@@ -120,7 +129,7 @@ namespace Noodle.Mod
             MoveNote = "";
         }
 
-        private bool HistoryTool => Design.Mode == WorkMode.Connect || Design.Mode == WorkMode.Move ||
+        internal bool HistoryTool => Design.Mode == WorkMode.Connect || Design.Mode == WorkMode.Move ||
             Design.Mode == WorkMode.Smooth || Design.Mode == WorkMode.Slope;
 
         private void ReplayEdit(bool redo)
@@ -201,9 +210,18 @@ namespace Noodle.Mod
             pendingMove = null;
             void Advance()
             {
-                if (confirmDirection != 0) historyIndex += confirmDirection;
+                if (confirmDirection != 0)
+                {
+                    historyIndex += confirmDirection;
+                    string edit = pending is MoveRecord move ? move.Description :
+                        pending.Mode == WorkMode.Slope ? "Slope change" :
+                        pending.Mode == WorkMode.Smooth ? "Curve smoothing" : "Connection";
+                    historyNotice = (confirmDirection < 0 ? "Undo: " : "Redo: ") + edit;
+                    historyNoticeUntil = UnityEngine.Time.realtimeSinceStartup + 2.3f;
+                }
                 else
                 {
+                    historyNoticeUntil = 0;
                     history.RemoveRange(historyIndex, history.Count - historyIndex);
                     history.Add(pending);
                     ++historyIndex;

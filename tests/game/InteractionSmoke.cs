@@ -17,6 +17,62 @@ namespace Noodle.Mod
     public sealed partial class ConnectUISystem
     {
         internal int ToggleEvents;
+        internal Keyboard TestKeyboard;
+        internal bool? TestPriority;
+        internal bool NativeKeysAvailable()
+        {
+            if (toolBarrier == null || toolBarrier.blocked) return false;
+            foreach (var key in toolKeys)
+            {
+                if (key.AxisBarrier != null) return false;
+                if (!key.InUse()) continue;
+                Mod.Log.Info($"Native shortcut kept for {key.Mode} ({key.Label})");
+                if (key.Action.enabled || toolLabels[(int)key.Mode] != "") return false;
+            }
+            return true;
+        }
+        internal string ShortcutDiagnostics => $"visible {tool.Visible}, toolbar {tool.ToolbarOnly}, previous {previous.active}, " +
+            $"ready {CanSwitchTool}, dragging {tool.Dragging}, editing {tool.Editing}, keyboard {TestKeyboard == Keyboard.current}, " +
+            $"enabled {toolKeys[1].Action?.enabled}, key {toolLabels[(int)WorkMode.Draw]}, pressed {TestKeyboard?.pKey.isPressed}";
+        internal bool EditorKeysDisabled => toolBarrier == null && !buildKey.shouldBeEnabled && !undoKey.shouldBeEnabled && !redoKey.shouldBeEnabled &&
+            toolKeys.TrueForAll(k => k.Action?.enabled != true && k.AxisBarrier == null);
+
+        internal bool CameraShortcutState(bool held)
+        {
+            foreach (var key in toolKeys)
+            {
+                if (key.AxisBarrier == null) continue;
+                if (key.AxisBarrier.blocked != (held && key.Mode == WorkMode.Smooth)) return false;
+                foreach (var action in key.AxisBarrier.actions)
+                {
+                    if (action.mapName != "Camera") continue;
+                    Mod.Log.Info($"Camera shortcut {action.title} for {key.Mode}, blocked {key.AxisBarrier.blocked}, mask {action.mask}");
+                    if (key.AxisBarrier.blocked && (action.mask & Game.Input.InputManager.DeviceType.Keyboard) != 0) return false;
+                }
+            }
+            return true;
+        }
+
+        internal bool CheckToolBarrier(bool requireRecolor)
+        {
+            bool painter = false;
+            if (toolBarrier == null || !toolBarrier.blocked ||
+                toolBarrier.mask != Game.Input.InputManager.DeviceType.Keyboard) return false;
+            foreach (var other in toolBarrier.actions)
+            {
+                foreach (var binding in other.bindings)
+                {
+                    if (!binding.isSet || binding.device != Game.Input.InputManager.DeviceType.Keyboard) continue;
+                    Mod.Log.Info($"Noodle shortcut shared with {other.title}, binding {ShortcutLabel(binding)}, mask {other.mask}");
+                    if (other.name == "ActivateColorPainter" && ShortcutLabel(binding) == "Shift + P") painter = true;
+                }
+                if (other.map == toggleKey.map || (other.mask & Game.Input.InputManager.DeviceType.Keyboard) != 0) return false;
+            }
+            return !requireRecolor || painter;
+        }
+
+        internal bool ToolLabelsMatch => toolKeys.Count == 9 && toolKeys.TrueForAll(k =>
+            k.Label == ShortcutLabel(k.Binding) && !Game.Input.Usages.TestAny(k.Binding.usages, Mod.Settings.ToggleToolbar.usages));
 
         internal bool CheckLoopProfile()
         {
@@ -130,7 +186,34 @@ namespace Noodle.Mod
         private bool fitFailed;
         private readonly float3[] laneMouths = new float3[3];
         private Keyboard testKeys;
+        private bool sawCommandUndo;
+        private void CheckCommandUndo()
+        {
+            if (testKeys.leftMetaKey.isPressed && new ShortcutModifiers(false, true, true, false).Pressed(testKeys, Mod.Settings.Undo))
+                sawCommandUndo = true;
+        }
         private Game.Input.ProxyBinding originalToggle;
+        private Game.Input.ProxyBinding reboundToggle;
+
+        private KeyboardState ToggleChord(Game.Input.ProxyBinding binding, bool modifiersOnly = false)
+        {
+            var keys = new List<Key>();
+            Key Resolve(string path)
+            {
+                string name = path.Substring(path.LastIndexOf('/') + 1);
+                switch (name.ToLowerInvariant())
+                {
+                    case "shift": return Key.LeftShift;
+                    case "ctrl": return Key.RightCtrl;
+                    case "alt": return Key.LeftAlt;
+                    default: return ((UnityEngine.InputSystem.Controls.KeyControl)testKeys[name]).keyCode;
+                }
+            }
+            foreach (var modifier in binding.modifiers)
+                if (!string.IsNullOrEmpty(modifier.m_Path)) keys.Add(Resolve(modifier.m_Path));
+            if (!modifiersOnly) keys.Add(Resolve(binding.path));
+            return new KeyboardState(keys.ToArray());
+        }
         private Mouse testPointer;
 
         // Unity may start synthetic devices disabled in a background test.
@@ -166,6 +249,81 @@ namespace Noodle.Mod
                 if (testPointer?.added == true) InputSystem.RemoveDevice(testPointer);
                 StartEditorChecks();
                 interactionStep = 467;
+            }
+        }
+
+        private int toolShortcutStep;
+        private void CheckToolShortcuts()
+        {
+            int step = toolShortcutStep++;
+            var d = tool.Design;
+            void Need(bool ok, string message)
+            {
+                if (!ok) throw new Exception(message + " " + World.GetExistingSystemManaged<ConnectUISystem>().ShortcutDiagnostics);
+            }
+            if (step == 0)
+            {
+                var ui = World.GetExistingSystemManaged<ConnectUISystem>();
+                Need(ui.ToolLabelsMatch, "Tool shortcut labels or scope");
+                testKeys = TestDevice<Keyboard>();
+                ui.TestKeyboard = testKeys;
+                ui.TestPriority = false;
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftMeta));
+            }
+            if (step == 5)
+            {
+                var command = new ShortcutModifiers(false, true, true, false);
+                var system = new ShortcutModifiers(true, false, false, true);
+                Need(command.Control && command.RemappedControl && !command.SystemHeld && system.SystemHeld &&
+                    !system.Control && new ShortcutModifiers(true, true, true, true).SystemHeld, "Windows modifier precedence");
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftMeta, Key.LeftShift, Key.S));
+            }
+            if (step == 9)
+            {
+                Need(tool.ToolbarOnly, "Screenshot chord activated Smooth");
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState());
+                Mod.Log.Info("PASS reserved screenshot chord and swapped Control and Command modifiers");
+            }
+            if (step == 12)
+            {
+                var ui = World.GetExistingSystemManaged<ConnectUISystem>();
+                Need(ui.NativeKeysAvailable(), "Native shortcuts blocked while priority off");
+                Mod.Log.Info("PASS priority off keeps native keys and hides unavailable shortcuts");
+                ui.TestPriority = true;
+            }
+            if (step == 14)
+                Need(World.GetExistingSystemManaged<ConnectUISystem>().CheckToolBarrier(Has("RecolorShortcuts")), "Tool shortcut priority");
+            if (step == 14 || step == 22 || step == 30)
+                InputSystem.QueueStateEvent(testKeys, ToggleChord(step == 14 ? Mod.Settings.SelectDraw :
+                    step == 22 ? Mod.Settings.SelectParallel : Mod.Settings.SelectSmooth));
+            if (step == 18 || step == 26 || step == 34)
+            {
+                Need(World.GetExistingSystemManaged<ConnectUISystem>().CameraShortcutState(step == 34), "Camera shortcut state");
+                var expected = step == 18 ? WorkMode.Draw : step == 26 ? WorkMode.Parallel : WorkMode.Smooth;
+                Need(tool.Active && d.Mode == expected, $"Expected {expected} shortcut, got {d.Mode}, active {tool.Active}");
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState());
+            }
+            if (step == 38)
+            {
+                Need(World.GetExistingSystemManaged<ConnectUISystem>().CameraShortcutState(false), "Camera shortcut still blocked");
+                tool.Command("cancel");
+                Mod.Log.Info("PASS tool shortcut labels and switching Draw, Parallel and Smooth");
+                InputSystem.onAfterUpdate += CheckCommandUndo;
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftMeta, Key.Z));
+            }
+            if (step == 43)
+            {
+                InputSystem.onAfterUpdate -= CheckCommandUndo;
+                World.GetExistingSystemManaged<ConnectUISystem>().TestKeyboard = null;
+                World.GetExistingSystemManaged<ConnectUISystem>().TestPriority = null;
+                InputSystem.RemoveDevice(testKeys);
+                if (ConnectUISystem.ShortcutLabel(Mod.Settings.Undo) == "Ctrl + Z")
+                {
+                    Need(sawCommandUndo, "Remapped Command missed Ctrl+Z");
+                    Mod.Log.Info("PASS simulated Command maps to configured Ctrl+Z");
+                }
+                Need(World.GetExistingSystemManaged<ConnectUISystem>().EditorKeysDisabled, "Tool keys remained active");
+                tool.Command("open");
             }
         }
 
@@ -771,29 +929,34 @@ namespace Noodle.Mod
                 Mod.Log.Info("PASS toolbar collapse and Parallel resume");
                 tool.Command("cancel");
                 testKeys = TestDevice<Keyboard>();
-                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftCtrl, Key.LeftShift, Key.R));
+                originalToggle = Mod.Settings.ToggleToolbar.Copy();
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftMeta, Key.LeftShift, Key.S));
                 InputSystem.QueueStateEvent(testKeys, new KeyboardState());
-                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.N));
+                InputSystem.QueueStateEvent(testKeys, new KeyboardState(
+                    ConnectUISystem.ShortcutLabel(originalToggle) == "N" ? Key.R : Key.N));
                 InputSystem.QueueStateEvent(testKeys, new KeyboardState());
             }
             if (step == 476)
             {
-                Need(World.GetExistingSystemManaged<ConnectUISystem>().ToggleEvents == 0, "Unexpected shortcut");
-                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.RightCtrl, Key.LeftShift, Key.N));
+                var ui = World.GetExistingSystemManaged<ConnectUISystem>();
+                Need(ui.ToggleEvents == 0 && ui.EditorKeysDisabled, "Unexpected shortcut while closed");
+                foreach (var binding in new[] { Mod.Settings.BuildApply, Mod.Settings.Undo, Mod.Settings.Redo })
+                    Need(!Game.Input.Usages.TestAny(binding.usages, originalToggle.usages), "Editor shortcut shares global tool usage");
+                Mod.Log.Info("PASS Build, Undo and Redo scoped to Noodle and inactive while closed");
+                InputSystem.QueueStateEvent(testKeys, ToggleChord(originalToggle));
                 InputSystem.QueueStateEvent(testKeys, new KeyboardState());
             }
             if (step == 485)
             {
-                Need(World.GetExistingSystemManaged<ConnectUISystem>().ToggleEvents == 1, "Ctrl + Shift + N missed");
-                originalToggle = Mod.Settings.ToggleToolbar.Copy();
-                Need(ConnectUISystem.ShortcutLabel(originalToggle) == "Ctrl + Shift + N", "Default shortcut name");
-                var changed = originalToggle.Copy();
-                changed.path = "<Keyboard>/f9";
-                Need(Game.Input.InputManager.instance.SetBinding(changed, out _), "Cannot rebind shortcut");
+                Need(World.GetExistingSystemManaged<ConnectUISystem>().ToggleEvents == 1,
+                    ConnectUISystem.ShortcutLabel(originalToggle) + " missed");
+                reboundToggle = originalToggle.Copy();
+                reboundToggle.path = originalToggle.path == "<Keyboard>/f9" ? "<Keyboard>/f8" : "<Keyboard>/f9";
+                Need(Game.Input.InputManager.instance.SetBinding(reboundToggle, out _), "Cannot rebind shortcut");
             }
             if (step == 490)
             {
-                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftCtrl, Key.LeftShift, Key.N));
+                InputSystem.QueueStateEvent(testKeys, ToggleChord(originalToggle));
                 InputSystem.QueueStateEvent(testKeys, new KeyboardState());
             }
             if (step == 496)
@@ -801,10 +964,10 @@ namespace Noodle.Mod
                 Need(World.GetExistingSystemManaged<ConnectUISystem>().ToggleEvents == 1, "Old shortcut still active");
                 // Exercise a normal held chord after rebinding. The default
                 // binding above separately covers same-update press/release.
-                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftCtrl, Key.LeftShift));
+                InputSystem.QueueStateEvent(testKeys, ToggleChord(reboundToggle, true));
             }
             if (step == 498)
-                InputSystem.QueueStateEvent(testKeys, new KeyboardState(Key.LeftCtrl, Key.LeftShift, Key.F9));
+                InputSystem.QueueStateEvent(testKeys, ToggleChord(reboundToggle));
             if (step == 500)
                 InputSystem.QueueStateEvent(testKeys, new KeyboardState());
             if (step == 505)
@@ -812,7 +975,7 @@ namespace Noodle.Mod
                 var ui = World.GetExistingSystemManaged<ConnectUISystem>();
                 try
                 {
-                    Need(ConnectUISystem.ShortcutLabel(Mod.Settings.ToggleToolbar) == "Ctrl + Shift + F9",
+                    Need(ConnectUISystem.ShortcutLabel(Mod.Settings.ToggleToolbar) == ConnectUISystem.ShortcutLabel(reboundToggle),
                         "Stale toolbar shortcut " + ConnectUISystem.ShortcutLabel(Mod.Settings.ToggleToolbar));
                     Need(ui.ToggleEvents == 2, "Rebound shortcut event count " + ui.ToggleEvents);
                 }
@@ -824,10 +987,11 @@ namespace Noodle.Mod
             }
             if (step == 510)
             {
-                Need(ConnectUISystem.ShortcutLabel(Mod.Settings.ToggleToolbar) == "Ctrl + Shift + N", "Restore shortcut");
-                Mod.Log.Info("PASS rebind toolbar to Ctrl + Shift + F9 and restore default in memory");
+                string label = ConnectUISystem.ShortcutLabel(originalToggle);
+                Need(ConnectUISystem.ShortcutLabel(Mod.Settings.ToggleToolbar) == label, "Restore shortcut");
+                Mod.Log.Info("PASS rebind toolbar and restore " + label + " in memory");
                 if (tool.ToolbarOnly || tool.Active) tool.Command("cancel");
-                Mod.Log.Info("PASS Ctrl + Shift + N, bare N and previous chord ignored");
+                Mod.Log.Info("PASS configured toolbar shortcut, system and previous chords ignored");
                 if (editorErrors.Count != 0) throw new Exception("Editor checks failed: " + string.Join(", ", editorErrors));
                 Mod.Log.Info("PASS interaction suite");
                 frame = 500;

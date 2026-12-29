@@ -264,7 +264,7 @@ namespace Noodle.Mod
         }
 
         internal static NetCourse[] Fitted(EntityManager em, ref TerrainHeightData data, Entity prefab,
-            ConnectPath path, NativeFit fit, bool reverse)
+            ConnectPath path, NativeFit fit, bool reverse, bool ground = false)
         {
             var geometry = em.GetComponentData<NetGeometryData>(prefab);
             var courses = new NetCourse[fit.Segments.Count];
@@ -272,10 +272,17 @@ namespace Noodle.Mod
             {
                 var part = fit.Segments[reverse ? courses.Length - 1 - i : i];
                 var cubic = Cubic(part, reverse);
+                if (ground)
+                {
+                    cubic.a.y = (float)path.Vertical.Height(reverse ? part.End : part.Start);
+                    cubic.d.y = (float)path.Vertical.Height(reverse ? part.Start : part.End);
+                    cubic.b.y = math.lerp(cubic.a.y, cubic.d.y, 1f / 3);
+                    cubic.c.y = math.lerp(cubic.a.y, cubic.d.y, 2f / 3);
+                }
                 courses[i] = Course(cubic, Entity.Null, Entity.Null,
                     (float)((reverse ? path.Length - part.End : part.Start) / path.Length),
                     (float)((reverse ? path.Length - part.Start : part.End) / path.Length));
-                ElevationProfile.SetOffsets(ref data, ref courses[i], geometry.m_ElevationLimit);
+                if (!ground) ElevationProfile.SetOffsets(ref data, ref courses[i], geometry.m_ElevationLimit);
             }
             return courses;
         }

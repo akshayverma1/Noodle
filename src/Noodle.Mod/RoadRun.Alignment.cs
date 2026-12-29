@@ -72,9 +72,14 @@ namespace Noodle.Mod
         // Positions in travel order across the actual cross-section. A
         // bidirectional rail occupies one physical track. Bus lanes belong
         // to a street, but a second tram lane on top of one does not widen it.
-        internal static float[] LaneOffsets(EntityManager em, HighwaySection road, bool reverse, HighwayCatalog catalog)
+        internal static float[] LaneOffsets(EntityManager em, HighwaySection road, bool reverse, HighwayCatalog catalog) =>
+            LaneOffsets(em, road, reverse, catalog, out _);
+
+        private static float[] LaneOffsets(EntityManager em, HighwaySection road, bool reverse, HighwayCatalog catalog,
+            out int flow)
         {
             var lanes = new List<float>();
+            bool forward = false, backward = false;
             float sign = reverse ? -1 : 1;
             if (em.HasComponent<Composition>(road.Id))
             {
@@ -87,10 +92,19 @@ namespace Noodle.Mod
                             LaneFlags.Parking | LaneFlags.BicyclesOnly)) != 0 ||
                             (flags & (road.Rail ? LaneFlags.Track : LaneFlags.Road)) == 0) continue;
                         lanes.Add(sign * lane.m_Position.x);
+                        if ((flags & LaneFlags.Twoway) != 0) forward = backward = true;
+                        else if ((flags & LaneFlags.Invert) != 0) backward = true;
+                        else forward = true;
                     }
             }
-            if (lanes.Count == 0 && catalog.Find(road.Type)?.Offsets is float[] offsets)
-                foreach (float x in offsets) lanes.Add(sign * x);
+            if (lanes.Count == 0 && catalog.Find(road.Type) is HighwayCatalog.Entry entry && entry.Offsets != null)
+            {
+                foreach (float x in entry.Offsets) lanes.Add(sign * x);
+                forward = entry.ForwardOffsets?.Length > 0;
+                backward = entry.BackwardOffsets?.Length > 0;
+            }
+            // Signed in A-to-B order, independent of the stored edge direction.
+            flow = forward == backward ? 0 : forward != reverse ? 1 : -1;
             lanes.Sort();
             for (int i = lanes.Count - 1; i > 0; --i)
                 if (lanes[i] - lanes[i - 1] < .05f) lanes.RemoveAt(i);
@@ -103,14 +117,21 @@ namespace Noodle.Mod
         internal readonly struct Fork
         {
             internal readonly Entity Side;
-            internal readonly bool TrunkFirst;
+            internal readonly bool TrunkFirst, Dedicated;
             internal readonly float SelectedShift, SideShift;
 
-            private Fork(Entity side, bool trunkFirst, float selected, float other)
-            { Side = side; TrunkFirst = trunkFirst; SelectedShift = selected; SideShift = other; }
+            private Fork(Entity side, bool trunkFirst, float selected, float other, bool dedicated)
+            {
+                Side = side;
+                TrunkFirst = trunkFirst;
+                SelectedShift = selected;
+                SideShift = other;
+                Dedicated = dedicated;
+            }
 
             internal static bool TryMatch(Entity side, bool trunkFirst, Bezier4x3 trunk,
-                Bezier4x3 selected, Bezier4x3 other, float[] lanes, float[] branch, float[] sibling, out Fork fork)
+                Bezier4x3 selected, Bezier4x3 other, float[] lanes, float[] branch, float[] sibling, out Fork fork,
+                bool oneWay = false)
             {
                 fork = default;
                 if (branch.Length == 0 || sibling.Length == 0 || lanes.Length < 2 ||
@@ -142,7 +163,8 @@ namespace Noodle.Mod
                     for (int i = 0; i < arm.Length; ++i) sum += lanes[start + i] - arm[i];
                     return sum / arm.Length;
                 }
-                fork = new Fork(side, trunkFirst, Shift(branch, across > 0), Shift(sibling, across < 0));
+                fork = new Fork(side, trunkFirst, Shift(branch, across > 0), Shift(sibling, across < 0),
+                    oneWay && branch.Length + sibling.Length == lanes.Length);
                 return true;
             }
 
@@ -175,6 +197,7 @@ namespace Noodle.Mod
                 var tangent = math.normalizesafe(TrunkFirst ? trunk.d.xz - trunk.c.xz : trunk.b.xz - trunk.a.xz);
                 var at = Mouth(trunk);
                 at.xz += MathUtils.Right(tangent) * SideShift;
+                if (Dedicated) at.y = start ? side.a.y : side.d.y;
                 var handle = start ? side.b - side.a : side.c - side.d;
                 handle.xz = tangent * (TrunkFirst ? 1 : -1) * math.length(handle.xz);
                 if (start) { side.a = at; side.b = at + handle; }
@@ -186,14 +209,14 @@ namespace Noodle.Mod
         // Carry the chosen track pair along the entire approach. Changing
         // the offset just on the last segment would move the kink one node
         // upstream. A uniform extra offset preserves ordinary median joins.
-        internal static void FollowForks(float[] offsets, Fork[] forks, int anchor)
+        internal static void FollowForks(float[] offsets, Fork[] forks, int anchor, bool dedicatedOnly = false)
         {
             float correction = 0;
             float initial = 0;
             for (int i = 1; i < offsets.Length; ++i)
             {
                 var fork = forks[i];
-                if (fork.Side != Entity.Null)
+                if (fork.Side != Entity.Null && (!dedicatedOnly || fork.Dedicated))
                     correction = offsets[i - 1] + (fork.TrunkFirst ? -fork.SelectedShift : fork.SelectedShift) - offsets[i];
                 offsets[i] += correction;
                 if (i == anchor) initial = correction;

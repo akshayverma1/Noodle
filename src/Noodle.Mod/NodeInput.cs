@@ -1,4 +1,7 @@
+using Colossal.Mathematics;
 using Game.Common;
+using Game.Net;
+using Game.Tools;
 using Unity.Entities;
 using Unity.Jobs;
 using Unity.Mathematics;
@@ -12,6 +15,52 @@ namespace Noodle.Mod
         private HighwayPick nodeHover, nodePress;
         private bool contextualPress;
         private float3 lastSlide;
+        internal bool PickingHeight { get; private set; }
+
+        // A road hit often returns its edge even under a node marker. Take
+        // exact node heights there, and the centreline between markers.
+        internal bool HeightSource(Entity entity, float3 hit, out float3 point)
+        {
+            point = default;
+            var em = EntityManager;
+            if (entity == Entity.Null || em.HasComponent<Deleted>(entity) || em.HasComponent<Temp>(entity)) return false;
+            if (em.HasComponent<Node>(entity))
+                point = em.GetComponentData<Node>(entity).m_Position;
+            else if (em.HasComponent<Edge>(entity) && em.HasComponent<Curve>(entity))
+            {
+                var curve = em.GetComponentData<Curve>(entity).m_Bezier;
+                if (HighwaySection.TryNearestEnd(em, entity, hit, out _, out var near, out var far) &&
+                    HighwayLanes.InNodeRange(near, far, hit,
+                        CursorAt(pressed ? pressScreen : cursorScreen, near, out var projected) ? projected : hit,
+                        GripSize(near) * .75f))
+                    point = near;
+                else
+                {
+                    MathUtils.Distance(curve.xz, hit.xz, out float t);
+                    point = MathUtils.Position(curve, t);
+                }
+            }
+            else if (em.HasComponent<Game.Objects.Transform>(entity))
+                point = em.GetComponentData<Game.Objects.Transform>(entity).m_Position;
+            else return false;
+            return math.all(math.isfinite(point));
+        }
+
+        private float3? PickMoveHeight()
+        {
+            over = Grip.None;
+            Hint = "Click a node, road, track, path or object to match its height. Right-click to cancel.";
+            if (!OverMap || Editing || !GetRaycastResult(out Entity entity, out RaycastHit hit) ||
+                !HeightSource(entity, hit.m_HitPosition, out var point)) return null;
+            Hint = $"Click to match {point.y:0.##} m. Right-click to cancel.";
+            if (pressed)
+            {
+                Design.SetMoveHeight(point.y - Design.Pick.Position.y);
+                MoveNote = "";
+                RefreshDesign();
+            }
+            return point;
+        }
 
         internal void PlaceNode(HighwayPick pick, NodeAction action, float3 target)
         {
@@ -22,7 +71,7 @@ namespace Noodle.Mod
         private bool NodeInputActive => nodePress != null || Design.NodeEdit != NodeAction.Move ||
             !Design.Placed && !Dragging && (controlPress || shiftedPress || nodeMode != NodeAction.Move);
 
-        internal NodeAction NodeMode => Design.NodeEdit != NodeAction.Move ? Design.NodeEdit :
+        internal NodeAction NodeMode => PickingHeight ? NodeAction.Move : Design.NodeEdit != NodeAction.Move ? Design.NodeEdit :
             nodePress != null ? pressedAction : shiftedPress ? NodeAction.Slide : controlPress && nodeHover != null ?
                 (nodeHover.Interior ? NodeAction.Add : NodeAction.Remove) : nodeMode;
 
@@ -47,7 +96,8 @@ namespace Noodle.Mod
                 {
                     var action = NodeMode;
                     bool add = action == NodeAction.Add;
-                    if (add ? !nodeHover.Interior : nodeHover.Second == null)
+                    bool junction = action == NodeAction.Slide && nodeHover.BoundaryDegree >= 3;
+                    if (add ? !nodeHover.Interior : nodeHover.Second == null && !junction)
                     {
                         Hint = add ? "Pick a point between nodes." : "Pick a node between two sections.";
                         if (shiftedPress && !nodeHover.Interior)

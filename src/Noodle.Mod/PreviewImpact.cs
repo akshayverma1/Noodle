@@ -20,14 +20,12 @@ namespace Noodle.Mod
         internal int Revision { get; private set; }
         internal bool RequiresConsent => current.Count > 0;
         internal string UpgradeNote;
-        internal bool Access;
         internal bool Upgrades => UpgradeNote != null;
 
         internal void Begin()
         {
             (previous, current) = (current, previous);
             current.Clear();
-            Access = false;
             UpgradeNote = null;
         }
 
@@ -45,7 +43,6 @@ namespace Noodle.Mod
         {
             bool Check(Entity source, Entity first, Entity last, bool reverseA, bool reverseB)
             {
-                Access |= RoadAttachments.HasAccess(em, source);
                 UpgradeNote ??= RoadAttachments.UpgradeWarning(em, source, first, reverseA);
                 if (last != first) UpgradeNote ??= RoadAttachments.UpgradeWarning(em, source, last, reverseB);
                 return RoadAttachments.KeepsBranches(em, source, first, last);
@@ -110,7 +107,6 @@ namespace Noodle.Mod
                     var source = plan.Replaced?.Id ?? plan.Move.Run.Sections[start + i].Id;
                     if (plan.Move != null)
                     {
-                        Access |= RoadAttachments.HasAccess(em, source);
                         if (!RoadAttachments.KeepsBranches(em, source, first, last)) return false;
                         continue;
                     }
@@ -124,7 +120,6 @@ namespace Noodle.Mod
         internal void InspectEdit(EntityManager em, Entity source, Entity preview, bool inverted)
         {
             if (source == Entity.Null || !em.HasComponent<Edge>(source)) return;
-            Access |= RoadAttachments.HasAccess(em, source);
             UpgradeNote ??= RoadAttachments.UpgradeWarning(em, source, preview, inverted);
         }
 
@@ -147,7 +142,6 @@ namespace Noodle.Mod
             if (roads > 0) note += roads == 1 ? "Changes 1 extra section. " : $"Changes {roads} extra sections. ";
             if (nodes > 0) note += nodes == 1 ? "Merges 1 extra node. " : $"Merges {nodes} extra nodes. ";
             if (Upgrades) note += UpgradeNote + " ";
-            if (Access) note += "Nearby buildings may need a new road connection. ";
             return note.TrimEnd();
         }
 

@@ -227,6 +227,8 @@ function typeThenSlide(start, target, draft, x, y, expected, finalValue, acknowl
 assert.equal(render(), null);
 assert.equal(cls(bindings.GameTopLeft(), "noodle-icon-logo-small").length, 1);
 window["cs2/ui"] = { Button: "native-button", Tooltip: "native-tooltip" };
+assert.deepEqual(cls(bindings.GameTopLeft().props.tooltip, "noodle-key").map(text), ["Ctrl", "Shift", "N"]);
+assert.equal(cls(bindings.GameTopLeft().props.tooltip, "noodle-icon-key-shift").length, 1);
 const launcher = cls(bindings.GameTopLeft(), "noodle-launcher-bowl")[0];
 assert.equal(launcher.props.style.backgroundImage, "url('coui://noodle-icons/logo-small.svg')");
 delete window["cs2/ui"];
@@ -292,6 +294,13 @@ for (const tool of tools) {
     assert.equal(text(tip), tool.props["aria-label"] + " " + tool.props["data-noodle-tip"]);
 }
 palette.props.onMouseLeave();
+state.toolShortcuts = ["C", "R", "X", "V", "P", "Shift + S", "M", "G", "Shift + P"];
+assert.deepEqual(cls(render(), "noodle-tool").map(t => t.props["data-noodle-shortcut"]),
+    ["V", "P", "C", "R", "X", "M", "G", "Shift + S", "Shift + P"]);
+state.toolShortcuts[8] = "Alt + F9";
+assert.equal(button(render(), "Parallel").props["data-noodle-shortcut"], "Alt + F9");
+state.toolShortcuts[8] = "";
+assert.equal(button(render(), "Parallel").props["data-noodle-shortcut"], undefined);
 click(palette, "Move");
 expect("move");
 state = { active: true, mode: 0, a: 0, b: 0, road: 0, status: "", right: true };
@@ -1259,10 +1268,20 @@ state.smoothing = 160;
 state.bend = 0;
 state.affectedNodes = 6;
 assert.doesNotMatch(text(render()), /Align lanes/);
-assert.match(text(render()), /Nodes Keep Change.*Heights Original Smooth/);
+assert.doesNotMatch(text(render()), /Adjust branches/);
+state.hasFork = state.alignForks = true;
+assert.match(text(render()), /Nodes Keep Change Smooth slope Yes No Adjust branches Yes No/);
+const branchChoice = () => cls(render(), "noodle-choice").find(el => text(el).includes("Adjust branches"));
+assert.equal(button(branchChoice(), "Yes").props["aria-pressed"], true);
+click(branchChoice(), "No");
+state.alignForks = false;
+click(branchChoice(), "Yes");
+expect("fork-preserve", "fork-align");
+state.hasFork = false;
+assert.match(text(render()), /Nodes Keep Change Smooth slope Yes No/);
 assert.equal(button(render(), "Change").props["aria-pressed"], true);
 click(render(), "Keep");
-click(render(), "Original");
+click(render(), "No");
 expect("nodes-keep", "preserve");
 state.mixedWidths = true;
 assert.match(text(render()), /Align lanes Keep Left Center Right/);
@@ -1270,7 +1289,7 @@ click(cls(render(), "noodle-network")[0], "Right");
 expect("set-alignment:3");
 state.mixedWidths = false;
 assert.doesNotMatch(text(render()), /Start node|End node|interior nodes/);
-click(cls(render(), "noodle-network")[0], "Smooth");
+click(cls(render(), "noodle-network")[0], "Yes");
 state.advanced = true;
 click(render(), "Bloss");
 enter("Bend", "12.5");
@@ -1332,6 +1351,24 @@ for (const [mode, label] of [[5, "Apply smoothing"], [7, "Apply slope"]]) {
     click(render(), "Undo");
     click(render(), "Redo");
     expect("undoMove", "redoMove");
+    for (const message of ["Undo: Slope change", "Redo: Curve smoothing"]) {
+        state.historyNotice = message;
+        assert.equal(text(cls(render(), "noodle-tooltip")[0]).trim(), message);
+    }
+    state.historyNotice = "";
+    assert.doesNotMatch(text(render()), /Redo: Curve smoothing/);
+    Object.assign(state, {picked:true, placing:false, canBuild:false, status:"Choose a shorter stretch to edit.",
+        buildShortcut:"Enter", undoShortcut:"Ctrl + Z", redoShortcut:"Ctrl + Shift + Z"});
+    for (const [name, keys] of [[label, ["↵"]], ["Undo", ["Ctrl", "Z"]], ["Redo", ["Ctrl", "Shift", "Z"]]]) {
+        const panel = render(), target = button(panel, name);
+        panel.props.onMouseOver({ target: {getAttribute: key => target.props[key],
+            getBoundingClientRect: () => ({top: 70, left: 65, right: 100})} });
+        const tip = cls(render(), "noodle-tooltip")[0];
+        assert.deepEqual(cls(cls(tip, "noodle-tooltip-title")[0], "noodle-key").map(text), keys);
+        if (name === label) assert.equal(tip.children.at(-1), state.status);
+        panel.props.onMouseLeave();
+    }
+    state.status = "";
     Object.assign(state, {picked:true, placing:false, canBuild:true});
     state.canReset = true;
     assert.equal(text(cls(render(), "noodle-footer")[0]), "Reset " + label);
@@ -1401,6 +1438,15 @@ expect("set-reach:135", "single");
 state.along = 15;
 state.across = -8;
 state.height = 2;
+state.moveElevation = 118.375;
+assert.match(text(render()), /Height change 118.38 m/);
+click(render(), "Pick height");
+expect("pickHeight");
+state.pickingHeight = true;
+assert.equal(button(render(), "Pick height").props["aria-pressed"], true);
+click(render(), "Pick height");
+expect("pickHeight");
+state.pickingHeight = false;
 enter("Along road", "192.8");
 enter("Side offset", "11.125");
 enter("Height change", "-0.25");
@@ -1488,13 +1534,14 @@ finishDraft({ key: "Escape", target: { tagName: "INPUT" } });
 finishDraft({ key: "Escape", repeat: true });
 finishDraft({ defaultPrevented: true });
 expect();
+// The configurable Unity action owns Build. Cohtml must not also pause Draw.
 finishDraft();
-expect("finish");
-assert.equal(prevented, 1);
+expect();
+assert.equal(prevented, 0);
 click(render(), "About Noodle");
 render();
 finishDraft();
-expect("finish");
+expect();
 click(render(), "Close About");
 click(render(), "Snap");
 click(render(), "Reverse");
@@ -1530,13 +1577,14 @@ assert.equal(button(render(), "Extend"), undefined);
 state.advanced = false;
 assert.equal(button(render(), "Examples"), undefined);
 click(render(), "Help");
-assert.match(text(render()), /Shift-click to draw a straight section/);
-assert.ok(text(render()).includes("Ctrl + Shift + N"));
-assert.match(text(render()), /Undo last pick Right-click/);
+assert.match(text(render()), /Shift-click for a straight section/);
+assert.match(text(render()), /Click either end to continue/);
+assert.ok(text(render()).includes("Ctrl Shift N"));
+assert.match(text(render()), /Remove last point Right-click/);
 state.shortcut = "Alt + F8";
-assert.ok(text(render()).includes("Alt + F8"));
+assert.ok(text(render()).includes("Alt F8"));
 state.shortcut = "";
-assert.ok(text(render()).includes("Unassigned") && !text(render()).includes("Ctrl + Shift + N"));
+assert.ok(text(render()).includes("Unassigned") && !text(render()).includes("Ctrl ⇧ N"));
 delete state.shortcut;
 const examples = cls(render(), "noodle-inspector")[0];
 for (const title of ["One-lane ramp", "Balanced ramp", "Lane ends", "Lane begins", "Loop over", "Loop under", "Curved ends", "Bridge", "Off-ramp", "5 → 4 + 1", "Divide", "Move", "Draw", "Road sizes", "Centre", "On-ramp", "Merge parallel", "Merge angled", "Straight entry loop", "Add a lane", "Move together", "Smooth", "Slope up", "Slope down", "Ramp on a bend", "Parallel copy", "Move a group", "Slide road ends"])

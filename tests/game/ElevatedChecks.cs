@@ -276,6 +276,37 @@ namespace Noodle.Mod
                 if (step == 16) Apply("Parallel across the lane drop");
             }));
 
+            editorChecks.Enqueue(("Add a node on a one-sided quay and undo", 54, step =>
+            {
+                if (step == 0)
+                {
+                    Mode("move", false);
+                    tool.Command("node-add");
+                    var id = GradeEdge(quay, true);
+                    World.GetOrCreateSystemManaged<Game.UI.NameSystem>().SetCustomName(
+                        em.GetComponentData<Aggregated>(id).m_Aggregate, "Quay Drive");
+                    var point = MathUtils.Position(em.GetComponentData<Curve>(id).m_Bezier, .5f);
+                    Need(HighwayPick.TryPick(em, id, point, WorkMode.Move, left, out var pick, out _, snap: false) &&
+                        pick.Interior, "Missing split position");
+                    tool.PlaceNode(pick, NodeAction.Add, point);
+                }
+                if (step == 18)
+                {
+                    Need(tool.CanBuild && tool.Pending?.Move?.Added == 2, "Could not split quay");
+                    Apply("Add a quay node");
+                }
+                if (step == 36 || step == 54)
+                {
+                    var id = GradeEdge(quay, true);
+                    Need(World.GetOrCreateSystemManaged<Game.UI.NameSystem>().TryGetCustomName(
+                        em.GetComponentData<Aggregated>(id).m_Aggregate, out var label) && label == "Quay Drive",
+                        "Lost the custom street name after splitting or restoring the quay");
+                    Need(!tool.MoveBusy && math.all(ElevationProfile.Stored(em, id) == new float2(height, 0)),
+                        "Quay offsets changed");
+                    if (step == 54) Need(tool.CanRedo, "Undo did not restore the original quay section");
+                    tool.Command(step == 36 ? "undoMove" : "reset");
+                }
+            }));
             editorChecks.Enqueue(("Interior Move grip preserves both halves of a one-sided quay", 20, step =>
             {
                 if (step == 0)
