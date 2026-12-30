@@ -1,4 +1,4 @@
-// Charlotte I-85 / I-485. The reference gives plan-view
+// Gallery only. Charlotte I-85 / I-485. The reference gives plan-view
 // stations, not traffic counts or grades. One unit in the survey is 0.63 m.
 using System;
 using Colossal.Mathematics;

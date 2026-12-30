@@ -97,10 +97,21 @@ namespace Noodle.Mod
                 // Adjacent parts share exactly the same new node. Use the
                 // interpolated road height at internal cuts, never change
                 // the height of an external attachment.
+                // The mouth of a pitched junction is at road height. The
+                // shared node has its own height and must have bit-identical
+                // coordinates on every approach for GenerateNodes to join it.
                 if ((interval.x > 0 || preserve) && course.m_StartPosition.m_Entity == Entity.Null)
-                    course.m_Curve.a.y = course.m_StartPosition.m_Position.y = requested.a.y;
+                {
+                    course.m_Curve.a.y = requested.a.y;
+                    course.m_StartPosition.m_Position.y = interval.x > 0 || index < 0 ? requested.a.y :
+                        plan.Courses[index].m_StartPosition.m_Position.y;
+                }
                 if ((interval.y < 1 || preserve) && course.m_EndPosition.m_Entity == Entity.Null)
-                    course.m_Curve.d.y = course.m_EndPosition.m_Position.y = requested.d.y;
+                {
+                    course.m_Curve.d.y = requested.d.y;
+                    course.m_EndPosition.m_Position.y = interval.y < 1 || index < 0 ? requested.d.y :
+                        plan.Courses[index].m_EndPosition.m_Position.y;
+                }
                 if (preserve && plan.Move?.Added == 1 && interval.x == 0 && interval.y == 1 &&
                     course.m_StartPosition.m_Entity == plan.Courses[index].m_StartPosition.m_Entity &&
                     course.m_EndPosition.m_Entity == plan.Courses[index].m_EndPosition.m_Entity)

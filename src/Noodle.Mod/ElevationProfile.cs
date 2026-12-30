@@ -65,6 +65,14 @@ namespace Noodle.Mod
             course.m_EndPosition.m_Elevation = b == Entity.Null ? inserted : Stored(em, b);
         }
 
+        internal static void SetQuay(ref NetCourse wall, bool left)
+        {
+            float height = math.max(wall.m_StartPosition.m_Elevation.x, wall.m_EndPosition.m_Elevation.x);
+            if (height <= 0) return;
+            wall.m_Elevation = left ? new float2(height, 0) : new float2(0, height);
+            wall.m_StartPosition.m_Elevation = wall.m_EndPosition.m_Elevation = default;
+        }
+
         internal static void SetOffsets(ref TerrainHeightData terrain, ref NetCourse course, float threshold)
         {
             float a = course.m_Curve.a.y - TerrainUtils.SampleHeight(ref terrain, course.m_Curve.a);

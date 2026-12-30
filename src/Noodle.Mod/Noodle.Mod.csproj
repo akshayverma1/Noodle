@@ -54,6 +54,7 @@
     <Compile Include="..\..\tests\game\DesignSmoke.cs" Link="DesignSmoke.cs" />
     <Compile Include="..\..\tests\game\TrafficSmoke.cs" Link="TrafficSmoke.cs" />
     <Compile Include="..\..\tests\game\PlannerTraffic.cs" Link="PlannerTraffic.cs" />
+    <Compile Include="..\..\tests\game\PlannerCopy.cs" Link="PlannerCopy.cs" />
     <Compile Include="..\..\tests\game\PracticeGround.cs" Link="PracticeGround.cs" />
     <Compile Include="..\..\tests\game\PracticeTour.cs" Link="PracticeTour.cs" />
     <Compile Include="..\..\tests\game\TourPictures.cs" Link="TourPictures.cs" />

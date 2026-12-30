@@ -76,11 +76,7 @@ namespace Noodle.Mod
                 bool left = draft.QuayLeft.Value != flip;
                 for (int i = 0; i < courses.Length; ++i)
                 {
-                    ref var wall = ref courses[i];
-                    float height = math.max(wall.m_StartPosition.m_Elevation.x, wall.m_EndPosition.m_Elevation.x);
-                    if (height <= 0) continue;
-                    wall.m_Elevation = left ? new float2(height, 0) : new float2(0, height);
-                    wall.m_StartPosition.m_Elevation = wall.m_EndPosition.m_Elevation = default;
+                    ElevationProfile.SetQuay(ref courses[i], left);
                 }
             }
             courses[0].m_StartPosition.m_Entity = flip ? draft.Last.Node : draft.First.Node;

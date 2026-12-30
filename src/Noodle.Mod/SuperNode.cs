@@ -158,6 +158,7 @@ namespace Noodle.Mod
         internal override string Prepare(EntityManager em, bool redo, bool anarchy, out RoadPlan plan)
         {
             plan = RestoreFrame(em, redo);
+            if (plan != null) plan.Junction = true;
             return plan == null ? "The junction has changed. Your later edits were kept." : "Restoring the junction…";
         }
     }

@@ -112,7 +112,7 @@ namespace Noodle.Mod
                         flags |= CreationFlags.Invert;
                 }
                 var definition = Define(output, course, TypeAt(i), original, flags, i);
-                if (Restore != null && original == Entity.Null) Restore[i].Restore(output, definition);
+                if (Restore != null && original == Entity.Null) Restore[i]?.Restore(output, definition);
                 else if (CopySources != null)
                     RoadAttachments.Copy(em, output, definition, CopySources[i], TypeAt(i), course, CopyFlipped);
                 else

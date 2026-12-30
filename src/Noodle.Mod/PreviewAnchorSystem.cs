@@ -1,7 +1,9 @@
 using System.Collections.Generic;
+using Colossal.Mathematics;
 using Game;
 using Game.Common;
 using Game.Net;
+using Game.Prefabs;
 using Game.Tools;
 using Unity.Collections;
 using Unity.Entities;
@@ -22,6 +24,39 @@ namespace Noodle.Mod
         private readonly List<Entity> anchors = new List<Entity>();
         private readonly Dictionary<Entity, float3> picks = new Dictionary<Entity, float3>();
 
+        // GenerateEdges replaces the height of every road end with the
+        // shared node height, including a mouth 80 m down the approach.
+        // Restore only the displaced ends of our own new preview curves.
+        private void RestoreMouths(RoadPlan plan)
+        {
+            bool Offset(float3 p, CoursePos n) => n.m_Entity == Entity.Null &&
+                math.distancesq(p.xz, n.m_Position.xz) > .01f && math.abs(p.y - n.m_Position.y) > .001f;
+            for (int i = 0; i < plan.Courses.Length; ++i)
+            {
+                var c = plan.Courses[i];
+                bool a = Offset(c.m_Curve.a, c.m_StartPosition);
+                bool b = Offset(c.m_Curve.d, c.m_EndPosition);
+                if (!a && !b) continue;
+                using var ids = edits.ToEntityArray(Allocator.Temp);
+                foreach (var id in ids)
+                {
+                    if (!EntityManager.HasComponent<Curve>(id) ||
+                        EntityManager.GetComponentData<Temp>(id).m_Original != Entity.Null ||
+                        EntityManager.GetComponentData<PrefabRef>(id).m_Prefab != plan.TypeAt(i)) continue;
+                    var curve = EntityManager.GetComponentData<Curve>(id);
+                    if (!CourseSlice.Match(c.m_Curve, curve.m_Bezier, out var interval, out var part)) continue;
+                    if (a && interval.x == 0) curve.m_Bezier.a.y = part.a.y;
+                    if (b && interval.y == 1) curve.m_Bezier.d.y = part.d.y;
+                    // Course splitting may have refitted both handles to
+                    // the flattened endpoint. Preserve the full derivative.
+                    curve.m_Bezier.b.y = part.b.y;
+                    curve.m_Bezier.c.y = part.c.y;
+                    curve.m_Length = MathUtils.Length(curve.m_Bezier);
+                    EntityManager.SetComponentData(id, curve);
+                }
+            }
+        }
+
         protected override void OnCreate()
         {
             base.OnCreate();
@@ -39,6 +74,7 @@ namespace Noodle.Mod
             var plan = tool.Submitted;
             if (plan == null) return;
             plan.Heights?.PreviewEdges(EntityManager, edits);
+            if (plan.Junction || plan.Layout) RestoreMouths(plan);
             bool Eligible(bool first, out Entity node, out float3 position)
             {
                 if (plan.Design?.Mode == WorkMode.Merge)

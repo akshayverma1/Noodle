@@ -49,7 +49,7 @@ namespace Noodle.Mod
                     deadline = (long)request["deadline"];
                     Result = new JObject { ["city"] = City };
                     if (!Current) { Finish("The request expired."); return; }
-                    if ((string)request["action"] != "survey" && (string)request["city"] != City)
+                    if ((string)request["action"] != "survey" && (string)request["action"] != "locate" && (string)request["city"] != City)
                         throw new InvalidOperationException("Survey the loaded city again before continuing.");
                     task = run(request);
                 }

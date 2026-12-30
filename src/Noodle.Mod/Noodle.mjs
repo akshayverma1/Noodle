@@ -80,8 +80,8 @@ const badge = (id, pending = false) => h("div", {
     className: "noodle-badge noodle-" + id.toLowerCase() + (pending ? " noodle-pending" : ""),
     role: "img", "aria-label": id.toUpperCase()
 }, icon(id.toLowerCase(), 0, true));
-const modes = ["Connect", "Ramp", "Divide", "Move", "Draw", "Smooth", "Merge", "Slope", "Parallel", "Super Node"];
-const toolbarOrder = [3, 4, 0, 1, 2, 6, 7, 5, 8, 9];
+const modes = ["Connect", "Ramp", "Divide", "Move", "Draw", "Smooth", "Merge", "Slope", "Parallel", "Super Node", "Site"];
+const toolbarOrder = [3, 4, 0, 1, 2, 6, 7, 5, 8, 9, 10];
 const shortcut = bindValue("noodle", "shortcut", "");
 const supportsHistory = mode => !mode || mode === 3 || mode === 5 || mode === 7 || mode === 9;
 const version = bindValue("noodle", "version", "");
@@ -95,7 +95,8 @@ const instructions = [
     "Join two one-way roads, two opposing tracks or two open paths.",
     "Pick the first node, then hover to preview the route through junctions and road changes. Click to set the other end.",
     "Pick two nodes to copy the road, track or path between them. Drag across the original to switch sides.",
-    "Combine nearby nodes into one junction or separate the approaches to an existing junction."
+    "Combine nearby nodes into one junction or separate the approaches to an existing junction.",
+    "Paint an area to show the planner where you want to work."
 ];
 
 // Keep a key that the game has already processed scoped to its original
@@ -1156,6 +1157,13 @@ function nodeToolbar(s) {
 
 function network(s, c, open) {
     const split = s.mode === 1;
+    if (s.mode === 10) return stack("noodle-network",
+        div("noodle-guide", s.strokes ? "Site selected. Keep painting to include more of the map." :
+            "Drag over the area you want the planner to see."),
+        field("brushSize","Brush radius",s.brushSize,{min:1,range:[1,320],tip:"Set the size of the next stroke in metres."}),
+        div("noodle-row",button("Undo stroke","undoStroke","",!s.strokes,"Remove your last stroke."),
+            button("Clear","clearSite","",!s.strokes,"Clear the whole selection.")),
+        button("Done","collapse","noodle-build",!s.strokes,"Keep this site available to the planner."));
     if (s.mode === 9) return stack("noodle-network",
         row("Junction", toggle(
             option("Combine", "joinNodes", !s.splitNodes, "Keep each approach and remove the sections between selected nodes."),
@@ -1406,7 +1414,8 @@ function HelpPanel({ state: s, mode, close }) {
             s.rail ? "Choose two open track ends of the same kind. Auto merges two double tracks into four running lines when available. Otherwise they can share a double track." : "Each side keeps its lane count. Use Turn and Side offset to line up the new road with the rest of your network.",
         "Each section shows its current grade → proposed grade from A to B. Zoom in to separate nearby labels. Turn off Snap to drag a crest, dip or level run freely. Placing it between nodes selects Change. Undo and Redo also cover Connect, Move and Smooth.",
         "Click another grey node to move B. The gap is measured between the nearest edges. Switching sides keeps the direction you chose. If an inside corner overlaps, reduce the gap.",
-        "Combine keeps each approach where it is and removes sections between the selected nodes. Click a node again to deselect it. Separate detaches groups where the roads meet the junction. Use Undo to restore the original sections."
+        "Combine keeps each approach where it is and removes sections between the selected nodes. Click a node again to deselect it. Separate detaches groups where the roads meet the junction. Use Undo to restore the original sections.",
+        "Drag to add to the selection. Right-click to undo one stroke. Done keeps the site until you clear it or load a city. Painting leaves the city untouched."
     ];
     return div("noodle-panel noodle-inspector",
         div("noodle-row noodle-header", div("noodle-title", "Help · " + modes[mode]), iconButton("Hide help", "close", close, "Close help.")),
@@ -1415,9 +1424,10 @@ function HelpPanel({ state: s, mode, close }) {
             div("noodle-block noodle-shortcuts",
                 row(mode === 4 && s.pointCount ? s.closed ? "Reopen" :
                     s.review || s.pointCount === 1 ? "Remove last point" : "Pause drawing" :
+                    mode === 10 && s.strokes ? "Undo stroke" :
                     (mode ? s.picked : s.a) ? "Undo last pick" : "Return to toolbar", div("noodle-secondary", "Right-click")),
                 row("Keep draft in toolbar", keycaps("Esc")),
-                row("Build or apply", keycaps(s.buildShortcut)),
+                mode !== 10 ? row("Build or apply", keycaps(s.buildShortcut)) : null,
                 ...(supportsHistory(mode) ? [
                     row("Undo", keycaps(s.undoShortcut)),
                     row("Redo", keycaps(s.redoShortcut))
@@ -1562,7 +1572,7 @@ function Workspace({ state: s, catalog: c }) {
                     "Change defaults and grade limits for all tools.", settingsOpen),
                 iconButton("Help", "help", () => open("help"), s.practice ? "See how this tool works or try a practice example." : "See how to use this tool and which shortcuts work here.", helpOpen),
                 iconButton("Close", "close", "collapse", "Keep your draft and return to the toolbar. Reopen this tool to continue.")),
-            s.historyReview ? null : h(QuickOptions, { state: s, history }),
+            s.historyReview || mode === 10 ? null : h(QuickOptions, { state: s, history }),
             (!mode || mode >= 5 && mode <= 8) && !s.historyReview ? selectionPoints(s, c, picked, complete) : null,
             s.historyReview || !prompt && !controls ? null : div("noodle-content",
                 prompt ? div("noodle-prompt", prompt) : null,

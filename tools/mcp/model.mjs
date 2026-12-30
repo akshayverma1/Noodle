@@ -1,0 +1,191 @@
+import { round, sample, distance } from "./site.mjs";
+import { at, tangent, portion, measure, station, cut, length } from "./curve.mjs";
+import { resolveRoutes } from "./intent.mjs";
+import { improve, review } from "./review.mjs";
+import { intent } from "./design-schema.mjs";
+
+export function flat(ground=0,leftHandTraffic=false) {
+    return {flat:true,ground,leftHandTraffic,roads:[],objects:[],center:{x:0,z:0},
+        radius:1000,heights:[[ground,ground],[ground,ground]]};
+}
+
+const xyz = p => ({x:p.x,z:p.z,y:p.y});
+const position = p => ({x:round(p.x),z:round(p.z),y:round(p.y)});
+const pointKey = p => [p.x,p.z,p.y].map(v=>Math.round(v*1000)).join(",");
+export function mergeIntent(previous,patch,drop=[]) {
+    const byName = new Map(previous?.routes.map(r=>[r.id,r]));
+    for (const id of drop) byName.delete(id);
+    const changes = intent.parse(patch);
+    if (new Set(changes.routes.map(r=>r.id)).size!==changes.routes.length) throw new Error("Each route needs a unique name.");
+    for (const r of changes.routes) byName.set(r.id,r);
+    return intent.parse({...previous,...changes,routes:[...byName.values()]});
+}
+
+function pinJunctions(routes) {
+    const pins = new Map();
+    for (const r of routes.values()) for (const link of Object.values(r.links ?? {})) {
+        if (!link?.route || link.edge) continue;
+        if (!pins.has(link.route)) pins.set(link.route,new Set());
+        pins.get(link.route).add(link.s);
+    }
+    for (const [id,anchors] of pins) {
+        const r = routes.get(id);
+        const cuts = [...anchors].filter(s=>s>.01 && s<r.length-.01).sort((a,b)=>a-b);
+        if (!cuts.length) continue;
+        const spans = [];
+        let start = 0;
+        for (const s of [...cuts,r.length]) {
+            if (s-start<.01) continue;
+            spans.push(...portion(r,start,s));
+            start = s;
+        }
+        Object.assign(r,measure(spans));
+    }
+}
+
+// A Super Node carries several mouths. Collapse only the stretch in which
+// the two decks overlap. Each retained approach still starts on the original
+// alignment and the renderer can see both physical and logical endpoints.
+function junctions(routes,spec,pass) {
+    const fixes = [], edits = new Map();
+    function insert(id,from,to,point) {
+        if (!edits.has(id)) edits.set(id,[]);
+        edits.get(id).push({from:Math.min(from,to),to:Math.max(from,to),point});
+    }
+    for (const join of pass.joins) {
+        const r = spec.routes.find(r=>r.id===join.a);
+        if (r.kind!=="ramp" || !join.separated || !join.barrier || r.junction==="standard") continue;
+        const parent = routes.get(join.b), child = routes.get(join.a);
+        if (!parent || parent.existing) continue;
+        // End the shared deck on an existing cut if trimming it would
+        // otherwise leave a tiny support span at the tip of the split.
+        let reach = join.overlap+3;
+        const stops = [...child.stations.map(s=>Math.abs(s-join.sa)),
+            ...parent.stations.map(s=>(s-join.sb)*join.sign)].sort((a,b)=>a-b);
+        for (const s of stops) if (s>reach && s-reach<8 && s<join.overlap+20) reach=s;
+        const a = join.sa===0 ? reach : child.length-reach;
+        const b = join.sb+join.sign*reach;
+        if (Math.min(a,child.length-a,b,parent.length-b)<4) continue;
+        const inside = (id,s) => id===join.b && (s-join.sb)*join.sign>=0 && (s-join.sb)*join.sign<=reach ||
+            id===join.a && Math.abs(s-join.sa)<=reach;
+        if (pass.joins.some(j=>j!==join && (inside(j.a,j.sa)||inside(j.b,j.sb)))) continue;
+        const centre = xyz(station(parent,join.sb));
+        const outer = station(child,a), through = station(parent,b);
+        const rise = Math.max(Math.abs(through.y-centre.y),Math.abs(outer.y-centre.y));
+        // On a consistent slope the two mouths follow the same grade.
+        // Never turn a vertical split into a banked deck automatically.
+        if (r.junction!=="super" && Math.abs(through.y-outer.y)>.3) continue;
+        insert(child.id,join.sa,a,centre);
+        insert(parent.id,join.sb,b,centre);
+        join.combined=true;
+        fixes.push({kind:"supernode",route:join.a,parent:join.b,at:position(centre),length:round(reach),
+            changeInHeight:round(rise),mouths:[position(outer),position(through)],
+            approaches:[child,parent].map((r,i)=>({route:r.id,width:r.width,mode:r.mode,
+                curves:portion(r,i===0 ? join.sa : join.sb,i===0 ? a : b)}))});
+    }
+    return {edits,fixes};
+}
+
+function structure(route,curve,site) {
+    if (route.quay) return "quay-"+route.quay;
+    const p=at(curve,.5), offset=p.y-sample(site,p);
+    return offset>2 ? "elevated" : offset< -4 ? "tunnel" : "surface";
+}
+function materialize(routes,site,pass,analysis,fixes,edits) {
+    const nodes = [], sections = [], paths = [], index = new Map();
+    function node(p,link) {
+        const key = pointKey(p);
+        if (!index.has(key)) {
+            const n = {id:nodes.length,at:xyz(p)};
+            index.set(key,n);
+            nodes.push(n);
+        }
+        const n = index.get(key);
+        if (link?.edge) {
+            if (n.anchor && n.anchor.edge!==link.edge) {
+                const a = site.roads.find(e=>e.edge===link.edge), b = site.roads.find(e=>e.edge===n.anchor.edge);
+                if (a[link.t===0?"start":"end"] !== b[n.anchor.t===0?"start":"end"])
+                    throw new Error("Two different live nodes share a point. Combine or separate the junction first.");
+            }
+            n.anchor={edge:link.edge,t:link.t,point:xyz(link.point)};
+        }
+        return n.id;
+    }
+    function add(route,c,s,e,from,to) {
+        const id = sections.length;
+        const shared = route.links ?? {};
+        const first = s<.005 ? shared.start : undefined, last = e>route.length-.005 ? shared.end : undefined;
+        const start=node(from ?? first?.point ?? c[0],first), end=node(to ?? last?.point ?? c[3],last);
+        const station = round(s);
+        sections.push({id,route:route.id,network:route.network,mode:route.mode,width:route.width,forward:route.forward,back:route.back,
+            station,endStation:round(e),start,end,structure:structure(route,c,site),curve:c.map(xyz)});
+    }
+    for (const route of routes.values()) {
+        const {id,network,mode,width,existing,estimatedWidth,solvers} = route;
+        if (existing) {
+            paths.push({id,network,mode,width,length:round(route.length),existing:true,
+                edges:route.pieces.map(p=>({edge:p.edge,reverse:p.reverse,curve:p.curve}))});
+            continue;
+        }
+        const initial = sections.length;
+        let s=0, logical;
+        for (const edit of [...(edits.get(id)??[]).sort((a,b)=>a.from-b.from),{from:route.length}]) {
+            if (edit.from-s>.005) {
+                const intervals = portion(route,s,edit.from);
+                let d=s;
+                for (const [i,c] of intervals.entries()) {
+                    const e = d+length(c);
+                    add(route,c,d,e,i===0 ? logical : undefined,i===intervals.length-1 ? edit.point : undefined);
+                    d=e;
+                }
+            }
+            s=edit.to;
+            logical=edit.point;
+        }
+        const built = sections.slice(initial);
+        paths.push({id,network,mode,width,estimatedWidth,solvers,
+            length:round(route.length),start:position(route.curves[0][0]),end:position(route.curves.at(-1)[3]),
+            startBearing:round(tangent(route.curves[0],0).bearing),endBearing:round(tangent(route.curves.at(-1),1).bearing),
+            ...analysis.metrics.get(id),sections:built.map(x=>x.id)});
+    }
+    for (const {id} of nodes) {
+        const count = sections.reduce((n,s)=>n+(s.start===id || s.end===id ? 1 : 0),0);
+        nodes[id].degree=count;
+    }
+    return {schema:"noodle.network/1",units:"m",axes:{x:"east",z:"north",y:"up",bearing:"clockwise from north"},
+        city:site.city,site:site.flat ? {ground:site.ground} : {center:site.center,radius:site.radius},
+        leftHandTraffic:site.leftHandTraffic,routes:paths,nodes,sections,
+        changes:pass.changes,junctions:fixes,crossings:analysis.crossings,issues:analysis.issues};
+}
+
+export async function design(input,site=flat()) {
+    const spec=intent.parse(input);
+    const routes=await resolveRoutes(spec,site);
+    for (const r of spec.routes) for (const name of [...(r.over??[]),...(r.under??[])])
+        if (!routes.has(name) && !site.roads.some(e=>e.edge===name)) throw new Error("Unknown crossing route " + name + ".");
+    pinJunctions(routes);
+    const pass=await improve(routes,site,spec);
+    const {edits,fixes}=junctions(routes,spec,pass);
+    const analysis=await review(routes,site,spec,pass);
+    for (const fix of fixes) if (Math.abs(fix.mouths[0].y-fix.mouths[1].y)>.3)
+        analysis.issues.push({kind:"junction-slope",number:analysis.issues.length+1,at:fix.at,route:fix.route,
+            message:"These branches meet the deck at different heights. Check the cross slope in the preview."});
+    return materialize(routes,site,pass,analysis,fixes,edits);
+}
+
+export function brief(model) {
+    const {nodes,sections,...summary}=model;
+    return {...summary,nodes:nodes.length,sections:sections.length,junctions:model.junctions.map(({approaches,...j})=>j),
+        routes:model.routes.map(({sections,edges,...r})=>({...r,sections:sections?.length,edges:edges?.length}))};
+}
+export function drawing(model) {
+    return model.junctions.flatMap(j=>j.approaches.flatMap(a=>a.curves.map(curve=>({
+        route:a.route,width:a.width,mode:a.mode,curve,structure:"elevated",junction:true
+    })))).concat(model.sections);
+}
+export function operation(model,allowSideEffects) {
+    if (!model.sections.length) throw new Error("The draft contains no new sections.");
+    return {kind:"model",allowSideEffects,nodes:model.nodes.map(({at,anchor})=>({at,anchor})),
+        sections:model.sections.map(({network,start,end,curve,structure,route})=>({network,start,end,curve,route,
+            quay:structure.startsWith("quay-") ? structure.slice(5) : undefined}))};
+}

@@ -4,10 +4,11 @@ import { z } from "zod/v4";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { fileURLToPath } from "node:url";
-import { registerTraces, corridor, diamond, rankSites, compileLayout, placements } from "./planning.mjs";
+import { registerTraces, diamond, rankSites, compileLayout, placements, step } from "./fixtures.mjs";
+import { corridor } from "./planning.mjs";
 import { planting, sample, obstacles } from "./site.mjs";
 import { framing, renderMap } from "./map.mjs";
-import { plan, step } from "./schema.mjs";
+import { plan } from "./schema.mjs";
 
 const center = {x:0,z:0};
 test("PNG site maps register the same north-up frame used by the overlay", () => {
@@ -265,7 +266,7 @@ test("the smoother fit keeps fork heights and only offers extra cover for automa
 });
 test("preview default, typed selections, explicit terrain and demolition", () => {
     const city = "a".repeat(32);
-    assert.equal(z.object(plan).parse({city,steps:[{kind:"turbine",center}]}).apply,false);
+    assert.equal(z.object(plan).parse({city,steps:[{kind:"draw",network:"path",points:[center,{x:10,z:10}]}]}).apply,false);
     assert.throws(()=>step.parse({kind:"terrain",center,radius:20}));
     assert.throws(()=>step.parse({kind:"objects",items:[{action:"delete"}]}));
     assert.throws(()=>step.parse({kind:"connect",from:{edge:"1.1",t:0},to:center}));

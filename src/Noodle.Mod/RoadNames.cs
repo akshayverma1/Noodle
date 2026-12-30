@@ -67,7 +67,8 @@ namespace Noodle.Mod
             for (int i = 0; i < geometry.Count; ++i)
             {
                 int part = geometry.PartIndex(i);
-                if (plan.OriginalAt(part) == Entity.Null) Remember(plan.SplitSource(part), geometry.Roads[i]);
+                if (plan.OriginalAt(part) == Entity.Null)
+                    Remember(plan.Restore?[part]?.Id ?? plan.SplitSource(part), geometry.Roads[i]);
             }
             if (edges.Count > 0) frames = 3;
         }

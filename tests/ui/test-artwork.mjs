@@ -9,7 +9,7 @@ for (const [icon, glyph] of [["logo", "Small"], ["logo-small", "Micro"]]) {
     const actual = read("src/Noodle.Mod/Icons/" + icon + ".svg", "utf8");
     assert.equal(actual.trim().replace(/\r\n/g, "\n"), asset.trim().replace(/\r\n/g, "\n"), icon);
 }
-for (const tool of ["move", "draw", "connect", "ramp", "divide", "merge", "slope", "smooth", "parallel", "superNode"]) {
+for (const tool of ["move", "draw", "connect", "ramp", "divide", "merge", "slope", "smooth", "parallel", "superNode", "site"]) {
     const svg = read("src/Noodle.Mod/Icons/" + tool + ".svg", "utf8");
     assert.match(svg, /<svg\b[^>]*\bviewBox=/, tool);
     assert.doesNotMatch(svg, /<script\b|(?:href|src)=["'](?:https?:|file:|\/\/)/i, tool);

@@ -79,6 +79,8 @@ namespace Noodle.Mod
             public bool splitNodes, junctionLevel;
             public int selectedArms;
             public float mouthGap;
+            public int strokes;
+            public float brushSize;
             public bool canUndo, canRedo, moveBusy;
             public string buildShortcut, undoShortcut, redoShortcut, historyNotice;
             public string[] toolShortcuts;
@@ -581,6 +583,7 @@ namespace Noodle.Mod
                 selectedNodes = d.Mode == WorkMode.SuperNode ? d.Junction.Nodes.Count : d.Selection.Length,
                 splitNodes = d.Junction.Separate, junctionLevel = d.Junction.Level,
                 selectedArms = d.Junction.Arms.Count, mouthGap = d.Junction.Gap,
+                strokes = d.Site.Strokes.Count, brushSize = d.Site.Radius,
                 nodeMode = d.Mode == WorkMode.Move ? (int)tool.NodeMode : 0,
                 affectedNodes = d.Chain == null ? d.Mode == WorkMode.Move && d.Placed ? 1 : 0 : d.Chain.Count - 1,
                 underground = tool.Underground,

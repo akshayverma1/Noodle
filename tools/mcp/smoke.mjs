@@ -19,8 +19,48 @@ const client = new Client({ name: "noodle-smoke", version: "1" });
 await client.connect(new StdioClientTransport({ command: process.execPath, args: [fileURLToPath(new URL("server.mjs", import.meta.url))] }));
 const p = (x, z, offset = 0, pad = 0) => ({ x: pads[pad][0]+x, z: pads[pad][2]+z, offset });
 const center = (pad = 0) => ({ x:pads[pad][0], z:pads[pad][2] });
-let city, approaches;
+import {step as fixture, compileLayout, footprintRadius, rankSites, placements, registerTraces} from "./fixtures.mjs";
+let city, approaches, left;
+async function fitCase(spec,label="fixture") {
+    spec = {explore:250,rotate:0,...spec,layout:fixture.parse(spec.layout)};
+    const {layout,explore} = spec;
+    const site = await call("survey",{center:layout.center,radius:footprintRadius(layout)+explore+(layout.connectWithin ?? 0)+30,samples:97},label+"-site");
+    const ranked = rankSites(spec,site);
+    const attempts = [];
+    let best;
+    for (const {step,survey} of placements(ranked)) {
+        let result;
+        try { result = await call("plan",{steps:[step],apply:false,map:spec.map},label+"-"+attempts.length); }
+        catch(error) { attempts.push({error:error.message}); continue; }
+        const preview = result.steps?.[0];
+        if (!preview) throw new Error(result.error ?? "No preview from the game.");
+        preview.kind = layout.kind;
+        attempts.push({center:step.center,yaw:step.yaw,length:step.length,crossAngle:step.crossAngle,profile:step.profile,tunnelDepth:step.tunnelDepth,
+        streetLength:step.streetLength,connections:preview.connections?.length,maxGrade:preview.maxGrade,
+        status:result.error ?? preview.status,problems:preview.problems?.slice(0,3)});
+        if (result.error) continue;
+        const extra = layout.corridors?.length ?? 0;
+        const baseEnds = layout.kind==="diamond" ? 6 : 8;
+        const complete = !preview.checkTrafficAt && preview.openEnds===baseEnds+2*extra &&
+        (layout.kind==="diamond" ? preview.junctions===6 && preview.carRoutes>=14 :
+            preview.junctions===16 && preview.carRoutes>=12);
+        const loose = layout.connectWithin ? Math.max(0,baseEnds-preview.connections.length) : 0;
+        const score = (preview.review ? 1000 : 0) + (preview.nearBuildings?.length ?? 0)*100 +
+        (complete ? 0 : 500) + loose*10 + Math.max(0,preview.maxGrade-10);
+        if (!best || best.score>score) best = {score,step,survey,preview,anarchy:result.anarchy,view:result.view};
+        if (score===0) break;
+    }
+    if (!best) return {error:"No placement passed the game's preview.",attempts,survey:ranked[0].survey};
+    const {score,...accepted} = best;
+    if (accepted.preview.connections?.length) {
+        const joined = new Set(accepted.preview.connections.map(c=>c.edge));
+        accepted.survey.conflicts = accepted.survey.conflicts.filter(id=>!joined.has(id));
+    }
+    return {...accepted,attempts};
+}
 async function call(name, input, label = name) {
+    if (name==="plan") input = {...input,steps:input.steps.map(s=>compileLayout(fixture.parse(s),left))};
+    if (name==="align_reference" && input.axes) return registerTraces(input);
     const response = await client.callTool({ name, arguments: { city, ...input } }, undefined, { timeout: 130000 });
     const image = response.content[1];
     if (image) await fs.writeFile(path.join(out, label+(image.mimeType==="image/png"?".png":".jpg")), image.data, "base64");
@@ -82,9 +122,9 @@ async function run(task) {
             const map = await call("capture",{center:center(1),width:450,map:true},"survey-map");
             const [nw,se] = map.landmarks;
             const v = (nw.v+se.v)/2;
-            const projected = await call("align_reference",{view:map.view,axes:[
-                {kind:"turbine",from:{u:nw.u,v},to:{u:se.u,v},across:{u:map.width/2,v:nw.v}}]},"map-axis");
-            assert.deepEqual(projected.steps,[{kind:"turbine",length:450,center:center(1),yaw:0,crossAngle:90}]);
+            const projected = await call("align_reference",{view:map.view,traces:[
+                {network:"path",points:[{u:nw.u,v},{u:se.u,v}]}]},"map-route");
+            assert.equal(projected.steps[0].points[1].x-projected.steps[0].points[0].x,450);
             break;
         }
         case "low":
@@ -98,6 +138,26 @@ async function run(task) {
             await fs.rm(path.join(out,"finish.vanilla"),{force:true});
             await sleep(500);
             break;
+        case "brush": {
+            const flag=path.join(out,"finish.brush");
+            await fs.writeFile(flag,"");
+            try {
+                await sleep(500);
+                const {matches}=await call("locate",{kind:"selection"},"selection");
+                assert.equal(matches[0].kind,"selection");
+                const marked=await call("survey",{samples:13,map:true},"painted");
+                assert.equal(marked.selection.strokes.length,1);
+                assert.equal(marked.selection.strokes[0].points.length,2);
+                assert.equal(marked.center.z,center(1).z+80);
+                assert.ok(marked.roads.some(r=>r.selected) && marked.roads.some(r=>!r.selected));
+                assert.ok(marked.objects.some(r=>r.support && r.size.y>3));
+            } finally {
+                await fs.rm(flag);
+            }
+            await sleep(500);
+            assert.equal((await call("locate",{kind:"selection"},"cleared")).matches.length,0);
+            break;
+        }
         case "catalog": {
             const {items} = await call("catalog", {limit:400});
             console.log(items.filter(r => r.kind !== "highway" && (r.lanes === 1 && r.back === 1 || r.kind !== "street")).map(r=>r.network).slice(0,45));
@@ -107,6 +167,124 @@ async function run(task) {
         case "preview":
             await plan(task,[draw(highway,p(-188,-30),p(-100,-30))],false);
             break;
+        case "mockup": case "build-mockup": {
+            const at = (x,z,offset=0)=>p(x,z,offset,1);
+            const area={center:center(1),radius:730,samples:65};
+            const before=await call("survey",area,"mockup-before");
+            const rail={kind:"connect",id:"rail",network:"Double Train Track",from:at(70,-595),to:at(80,610)};
+            const through={kind:"connect",id:"east",network:"highway-3",from:at(-625,70,15),to:at(620,95,15),bend:30};
+            const hazard=await call("draft",{routes:[rail,{...through,from:at(-625,70,2),to:at(620,95,2)}],map:true},"hazard");
+            assert.ok(hazard.issues.some(i=>i.kind==="clearance"));
+            const corrected=await call("draft",{base:hazard.design,routes:[through],map:true},"corrected");
+            assert.equal(corrected.issues.length,0);
+            const model=await call("draft",{base:corrected.design,map:true,routes:[
+                {kind:"follow",along:"east",id:"west",network:"highway-3",side:"left",reverse:true,gap:9},
+                {kind:"ramp",id:"exit",network:"highway-1",from:{route:"east",at:248},taper:140,run:50,side:"right",follow:true},
+                {kind:"extend",id:"landing",network:"highway-1",from:{route:"exit"},length:480,turn:65,grade:-1.25},
+                {kind:"connect",id:"path",network:"path",from:at(-550,-240,-15),to:at(570,-320,-15)}
+            ]},"custom");
+            console.log("Mockup",model.solveMs,model.sections,model.issues,model.junctions);
+            const input={design:model.design};
+            await call("export_design",input,"model");
+            const {svg}=await call("export_design",{...input,format:"svg"},"svg");
+            await fs.writeFile(path.join(out,"custom.svg"),svg);
+            const check=await call("review_design",{...input,map:true},"checked");
+            const after=await call("survey",area,"mockup-after");
+            assert.deepEqual(after.roads,before.roads);
+            const s=check.steps[0];
+            console.log("Preview",s.sections,s.modelDelta,s.carRoutes,s.railRoutes,s.pathRoutes,s.junctionProfiles);
+            if (task==="build-mockup") {
+                const built=await call("build_design",input,"built-custom");
+                const verified=await call("inspect_routes",{edges:built.steps[0].edges},"verified");
+                console.log("Built",verified.sections,verified.carRoutes,verified.railRoutes,verified.pathRoutes,verified.junctionProfiles);
+                await call("capture",{center:center(1),width:1600,pitch:86},"built-custom-top");
+                const j=model.junctions[0].at;
+                await call("capture",{center:{x:j.x+50,z:j.z},width:270,pitch:62,yaw:7},"built-custom-fork");
+                assert.ok(verified.carRoutes>=3 && verified.railRoutes>=2 && verified.pathRoutes>=2);
+            }
+            break;
+        }
+        case "model-loop": {
+            const from={...p(-130,0),bearing:"east"}, to={...p(130,0),bearing:"east"};
+            const m=await call("draft",{routes:[{kind:"loop",network:"highway-1",id:"return",from,to,side:"left",
+                radius:82,crossing:"over",clearance:10}],map:true},"model-loop");
+            const preview=await call("review_design",{design:m.design,map:true},"loop-game");
+            console.log("Loop",preview.steps[0].modelDelta,preview.steps[0].maxGrade);
+            assert.equal(preview.steps[0].carRoutes,1);
+            break;
+        }
+        case "super": {
+            const [host]=await plan("host",[draw(highway,p(-260,-550,10),p(260,-550,26))]);
+            const area={center:{x:center().x,z:center().z-550},radius:285,samples:5};
+            const survey=await call("survey",area,"host-before");
+            const line=survey.roads.filter(r=>host.edges.includes(r.edge)).sort((a,b)=>a.curve[0].x-b.curve[0].x);
+            const pick=line[Math.floor(line.length/2)];
+            const join={kind:"supernode",nodes:[pick.start,pick.end]};
+            const [preview]=await plan("super-preview",[join],false);
+            console.log(preview.junctionProfiles);
+            const [built]=await plan("super-build",[join]);
+            assert.ok(built.maxGrade<3.1);
+            assert.ok(built.junctionProfiles.some(j=>j.mouthHeightRange>1 && Math.abs(j.laneRise)>1 && j.peakLaneGrade<3.1));
+            await call("capture",{center:area.center,width:350,pitch:25},"super-profile");
+            const check=await call("survey",area,"host-combined");
+            const ends=check.roads.filter(r=>built.edges.includes(r.edge));
+            const shared=[ends[0].start,ends[0].end].find(n=>ends[1].start===n || ends[1].end===n);
+            assert.ok(shared);
+            await plan("super-separate",[{kind:"separate",node:shared}]);
+            await call("survey",area,"host-separate");
+            break;
+        }
+        case "pitch": case "pitch-reload": {
+            const area={center:center(),radius:600,samples:33};
+            if (task==="pitch") {
+                await call("survey",area,"pitch-site");
+                const m=await call("draft",{routes:[
+                    {id:"rising",kind:"connect",network:"highway-3",from:p(-515,0,12),to:p(515,0,37),straight:true},
+                    {id:"depart",kind:"ramp",network:"highway-1",from:{route:"rising",at:410},side:"right",
+                        follow:true,taper:141,run:140,angle:0}
+                ],map:true},"pitch-draft");
+                const params={design:m.design,map:true};
+                const preview=await call("review_design",params,"pitch-preview");
+                console.log("Pitch preview",preview.steps[0].junctionProfiles,preview.steps[0].modelDelta);
+                assert.ok(preview.steps[0].maxGrade<3);
+                assert.ok(preview.steps[0].modelDelta.maxHeightShift<.02);
+                assert.ok(!preview.measured.issues.some(i=>i.kind==="grade" || i.kind==="grade-break"));
+                const built=await call("build_design",params,"pitch-built");
+                console.log("Pitch applied",built.steps[0].built?.junctionProfiles);
+            } else {
+                await fs.writeFile(path.join(out,"finish.reload"),"");
+                await waitFor("Planner temporary reload");
+                city=undefined;
+                city=(await call("survey",area,"pitch-reloaded")).city;
+            }
+            await call("capture",{center:center(),width:325,pitch:21,yaw:5},task+"-side");
+            const verified=await call("inspect_routes",{center:center(),radius:250},task+"-checked");
+            console.log("Pitch checked",verified.junctionProfiles);
+            assert.ok(verified.junctionProfiles.some(j=>j.mouthHeightRange>1 && Math.abs(j.laneRise)>1 &&
+                j.peakLaneGrade<5 && j.longestLaneSpan>60));
+            assert.ok(verified.maxGrade<3);
+            break;
+        }
+        case "remove": {
+            const [host]=await plan("short-crossing",[draw(highway,p(-310,500),p(310,500))]);
+            const area={center:{x:center().x,z:center().z+500},radius:335,samples:9};
+            const before=await call("survey",area,"remove-before");
+            const edges=host.edges.slice(2,-2);
+            assert.ok(edges.length);
+            const op={kind:"remove",edges};
+            await plan("remove-check",[op],false);
+            const [cut]=await plan("removed",[op]);
+            assert.equal(cut.boundary.length,2);
+            const after=await call("survey",area,"remove-after");
+            assert.ok(edges.every(id=>!after.roads.some(e=>e.edge===id)));
+            const anchors=host.edges.filter(e=>!edges.includes(e));
+            for (const key of anchors) assert.deepEqual(after.roads.find(e=>e.edge===key).curve,before.roads.find(e=>e.edge===key).curve);
+            const m=await call("draft",{routes:[{kind:"connect",id:"patch",network:highway,from:edge(anchors[1],1),to:edge(anchors[2],0),bend:12}]},"repair");
+            const build=await call("build_design",{design:m.design},"repair-build");
+            const test=await call("inspect_routes",{edges:[...anchors,...build.steps[0].edges]},"repair-verify");
+            assert.equal(test.carRoutes,1);
+            break;
+        }
         case "queue": {
             const cases = [1,2,3].map(n=>plan("queue-"+n,[draw(highway,p(-190,-30),p(-100,-30))],false));
             await Promise.all(cases);
@@ -213,7 +391,7 @@ async function run(task) {
             assert.deepEqual([modes.built.carRoutes,modes.built.railRoutes,modes.built.pathRoutes],[2,2,2]);
             break;
         case "choose": {
-            const choice = await call("fit_interchange",{layout:{kind:"stack",center:center(1)},explore:60,rotate:5});
+            const choice = await fitCase({layout:{kind:"stack",center:center(1)},explore:60,rotate:5});
             console.log("Site",choice.survey,choice.attempts,choice.preview.carRoutes);
             assert.equal(choice.preview.carRoutes,12);
             break;
@@ -227,7 +405,7 @@ async function run(task) {
                 landmarks:[{...from,world:{x:4540,z:-2400}},{...to,world:{x:6020,z:-2400}}],
                 axes:[{kind:"stack",from,to}]
             },"aligned-stack");
-            const choice = await call("fit_interchange",{layout:aligned.steps[0],explore:0,map:true},"natural-fit");
+            const choice = await fitCase({layout:aligned.steps[0],explore:0,map:true},"natural-fit");
             console.log("Natural site",choice.survey,choice.attempts);
             assert.ok(choice.view && !choice.preview.alignment && !choice.mapWarning);
             assert.ok(!choice.anarchy && !choice.preview.review && !choice.preview.nearBuildings);
@@ -247,7 +425,7 @@ async function run(task) {
             const layout = {kind:"diamond",street:"Small Road",center:{x:4860,z:-1360},yaw:-15};
             const area = {center:layout.center,radius:820,samples:9};
             const before = await call("survey",area,"diamond-before");
-            const fit = await call("fit_interchange",{layout,explore:250,rotate:25},"diamond-fit");
+            const fit = await fitCase({layout,explore:250,rotate:25},"diamond-fit");
             assert.ok(!fit.anarchy && !fit.preview.review && !fit.preview.nearBuildings);
             assert.deepEqual(fit.survey.conflicts,[]);
             assert.ok(fit.preview.maxGrade<10 && fit.preview.carRoutes===14);
@@ -277,18 +455,18 @@ async function run(task) {
             assert.equal(survey.nearestEnds.length,16);
             assert.ok(survey.nearestEnds.every(p=>approaches.edges.includes(p.anchor.edge)));
             assert.equal(survey.roads,undefined);
-            const fit = await call("fit_interchange",{layout:{kind:"stack",center:center(1),connectWithin:85}},"attached-fit");
+            const fit = await fitCase({layout:{kind:"stack",center:center(1),connectWithin:85}},"attached-fit");
             assert.equal(fit.preview.connections.length,8);
             assert.equal(fit.survey.shift,0);
             assert.ok(!fit.survey.conflicts.some(id=>approaches.edges.includes(id)));
             assert.ok(!fit.preview.review && fit.preview.carRoutes===12);
             const rough = {kind:"stack",center:{x:center(1).x+42,z:center(1).z+38},yaw:12,connectWithin:65};
-            const measured = await call("fit_interchange",{layout:rough,rotate:20,explore:100},"measured-fit");
+            const measured = await fitCase({layout:rough,rotate:20,explore:100},"measured-fit");
             assert.ok(measured.survey.alignedToRoads);
             assert.ok(Math.abs(measured.step.yaw)<1 && Math.abs(measured.step.crossAngle-90)<1);
             assert.equal(measured.preview.connections.length,8);
             assert.equal(measured.preview.carRoutes,12);
-            const sized = await call("fit_interchange",{layout:{...rough,connectWithin:18},rotate:20,explore:100},"measured-span");
+            const sized = await fitCase({layout:{...rough,connectWithin:18},rotate:20,explore:100},"measured-span");
             assert.ok(sized.step.length<1480 && sized.step.length>1400);
             assert.equal(sized.preview.connections.length,8);
             assert.equal(sized.preview.carRoutes,12);
@@ -340,7 +518,7 @@ async function run(task) {
         case "ramp": {
             const [trunk] = await plan("deck",[draw("highway-3",p(-525,10,14),p(-525,340,14))]);
             const [branch] = await plan(task,[{kind:"ramp",from:edge(trunk.edges.at(-1),1),side:"right"}]);
-            assert.ok(branch.fork);
+            assert.equal(branch.fork,undefined);
             break;
         }
         case "quay": {
@@ -352,7 +530,7 @@ async function run(task) {
                 assert.ok(source.length>0 && source.every(r=>r.structure==="quay-left"),JSON.stringify(source.map(r=>r.structure)));
             };
             await verify("quay-check");
-            const [branch] = await plan("quay-ramp",[{kind:"ramp",from:edge(trunk.edges.at(-1),1),side:"right"}]);
+            const [branch] = await plan("quay-ramp",[{kind:"ramp",from:edge(trunk.edges.at(-1),1),side:"right",separateBarriers:true}]);
             assert.ok(branch.fork);
             await verify("quay-after");
             await call("capture",{center:{...at,z:at.z+75},pitch:47,yaw:15,width:155},"quay-view");
@@ -406,10 +584,10 @@ async function run(task) {
         case "fork":
             await call("capture",{center:{x:p(-525,355).x,z:p(-525,355).z},pitch:54,yaw:12,width:115},task);
             break;
-        case "turbine": case "build-turbine": case "charlotte": case "fit": {
-            const kind = task.endsWith("turbine") ? "turbine" : "charlotte";
+        case "turbine": case "build-turbine": {
+            const kind = "turbine";
             const result = await call("plan",{map:true,steps:[{kind,center:center(1)}],
-                apply:task==="build-turbine" || task==="charlotte"},task);
+                apply:task==="build-turbine" },task);
             const [t] = result.steps;
             assert.ok(result.view && !t.alignment && !result.mapWarning);
             console.log(kind,t.sections,"sections",t.carRoutes,"driving routes",t.maxGrade,"max grade");
@@ -418,14 +596,7 @@ async function run(task) {
             assert.ok(!t.checkTrafficAt);
             assert.equal(t.carRoutes,12);
             if (kind==="turbine") assert.ok(t.maxGrade<10 && t.bridgeSections>0 && t.tunnelSections>0);
-            if (task==="fit") {
-                const best = await call("fit_interchange",{layout:{kind,center:center(1)},explore:0,map:true},"shorter-fit");
-                console.log("Charlotte grade",t.maxGrade,"to",best.preview.maxGrade,"at",best.step.length,"m");
-                assert.ok(best.preview.maxGrade<13 && best.preview.maxGrade<t.maxGrade);
-                assert.equal(best.preview.junctions,t.junctions);
-                assert.equal(best.preview.carRoutes,12);
-                assert.ok(best.step.length<1748 && !best.preview.checkTrafficAt);
-            }
+
             break;
         }
         case "capture":
@@ -476,13 +647,14 @@ async function waitFor(milestone) {
 try {
     const site = await call("survey",{ center:center(),radius:650,samples:5 });
     city = site.city;
+    left = site.leftHandTraffic;
     console.log(folder, pads, city, site.roads.length, site.objects.length, site.treeCount);
     const tasks = process.argv.slice(2);
     if (!tasks.length) {
         const development = (await fs.readdir(out)).includes("Development.json");
         tasks.push("vanilla","queue","river","choose","above","combined","diamond","turbine","reference","mark-map","connect",
             "loop","modes","ramp","fork","quay","avenue","edit","crest","cross");
-        if (development) tasks.push("anarchy","trees","building","plant","fit","vanilla");
+        if (development) tasks.push("anarchy","trees","building","plant","vanilla");
         if (!site.leftHandTraffic) tasks.push("natural","natural-diamond");
         tasks.push("terrain","merge","approaches","build-combined","site","reload","top","low","drive");
     }

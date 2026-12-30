@@ -31,6 +31,7 @@ namespace Noodle.Mod
 
         private void ResetPlanner()
         {
+            Design.Site.Clear();
             mailbox?.Finish("The city changed.");
             mailbox = null;
             capturedView = null;
@@ -51,6 +52,7 @@ namespace Noodle.Mod
             switch ((string)request["action"])
             {
                 case "survey": Survey(request, reply); yield break;
+                case "locate": LocatePlace(request, reply); yield break;
                 case "inspect_routes": InspectSite(request, reply); yield break;
                 case "catalog": reply["items"] = Catalog(request); yield break;
                 case "project":
@@ -86,7 +88,7 @@ namespace Noodle.Mod
             // Switching back to the default tool takes another system update.
             // A second client can have a complete plan waiting in the meantime.
             while (cancelRequested) yield return null;
-            if (m_ToolSystem.activeTool != m_DefaultToolSystem || Session.A != null || Design.Pick != null ||
+            if (m_ToolSystem.activeTool != m_DefaultToolSystem || Session.A != null || Design.Pick != null || Design.Junction.Nodes.Count > 0 ||
                 Draft.Count != 0 || Editing || MoveBusy)
                 throw new InvalidOperationException("Finish the current edit and return to the default tool first.");
             bool apply = (bool)request["apply"];
@@ -99,6 +101,7 @@ namespace Noodle.Mod
             int Restore(Entity id) => id == Entity.Null ? 0 : Highways.Find(id)?.Index ?? 0;
             var connector = (Prefab(saved.highway), Prefab(saved.street), Prefab(saved.pending));
             var design = (Prefab(Design.FirstChoice), Prefab(Design.SecondChoice), Design.Entry);
+            var junction = (Design.Junction.Separate, Design.Junction.Level, Design.Junction.Gap);
             bool intersections = Draft.Intersections;
             try
             {
@@ -132,6 +135,7 @@ namespace Noodle.Mod
                 Design.FirstChoice = Restore(design.Item1);
                 Design.SecondChoice = Restore(design.Item2);
                 Design.Entry = design.Entry;
+                (Design.Junction.Separate, Design.Junction.Level, Design.Junction.Gap) = junction;
                 drawChoice = choice;
                 Draft.Intersections = intersections;
                 plannerOwnsTool = false;
@@ -204,6 +208,7 @@ namespace Noodle.Mod
             step["warning"] = RoutingNote;
             step["cost"] = BuildCost;
             step["sections"] = plan?.NativeCount;
+            if (plan?.Layout == true && geometry.Count > 0) step["modelDelta"] = ModelDelta();
             if (ExceedsGrade) step["maxGrade"] = Steepest;
             step["review"] = NeedsReview;
             if (NeedsReview)
@@ -240,14 +245,14 @@ namespace Noodle.Mod
             if (expected.Count > 0)
             {
                 if (map) step["alignment"] = PreviewCurves();
-                InspectNetwork(step, geometry.Roads, geometry.Count, plan.Layout);
+                InspectNetwork(step, geometry.Roads, geometry.Count, plan.Layout || plan.Junction);
                 CheckBuildings(step);
                 step["start"] = Position(expected[0].curve.a);
                 step["end"] = Position(expected[expected.Count - 1].curve.d);
             }
             if (apply)
             {
-                bool trace = plan.Layout;
+                bool trace = plan.Layout || plan.Junction;
                 int before = applicationNumber;
                 PlannerCommand(NeedsReview ? "confirm-" + ReviewRevision : "build");
                 yield return null;
@@ -256,7 +261,16 @@ namespace Noodle.Mod
                 step["applied"] = true;
                 layout = null;
                 for (int i = 0; i < 4; ++i) yield return null;
-                var ids = MatchBuilt(expected);
+                var ids = expected.Count == 0 ? new List<Entity>() : MatchBuilt(expected);
+                if ((string)op["kind"] == "remove")
+                {
+                    foreach (string key in op["edges"])
+                    {
+                        if (TryResolveSection(key))
+                            throw new InvalidOperationException($"Section {key} is still present. Survey before continuing.");
+                    }
+                    step["removed"] = step["removing"];
+                }
                 step["edges"] = new JArray(ids.ConvertAll(EntityKey));
                 if (ids.Count != expected.Count)
                     throw new InvalidOperationException($"Applied, but found {ids.Count} of {expected.Count} sections. Survey before retrying.");

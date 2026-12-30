@@ -55,7 +55,7 @@ function terrainLayer(site,center,radius) {
     return {layer,min:round(min),max:round(max),contour};
 }
 
-export function renderMap(site,curves=[],frame=site) {
+export function renderMap(site,curves=[],frame=site,issues=[]) {
     const {center,radius} = frame;
     if (!Number.isFinite(2*radius) || !Number.isFinite(size/radius) || radius<=0)
         throw new Error("Choose a map with a positive width.");
@@ -124,10 +124,25 @@ export function renderMap(site,curves=[],frame=site) {
     }
     networks(site.roads,curves.length!==0);
     networks(curves,false);
+    if (site.selection?.strokes) for (const stroke of site.selection.strokes) {
+        const path=stroke.points.map(point);
+        if (!path.length) continue;
+        ctx.beginPath(); ctx.moveTo(...path[0]);
+        for (const p of path) ctx.lineTo(...p);
+        ctx.lineTo(path.at(-1)[0]+.01,path.at(-1)[1]);
+        ctx.lineWidth=2*stroke.radius*scale;
+        ctx.lineCap="round"; ctx.setLineDash([]); ctx.strokeStyle="#4dcdff51"; ctx.stroke();
+    }
+    for (const issue of issues) {
+        const [x,y] = point(issue.at);
+        ctx.beginPath(); ctx.arc(x,y,13,0,2*Math.PI);
+        ctx.fillStyle=ink; ctx.fill(); ctx.setLineDash([]); ctx.lineWidth=3; ctx.strokeStyle="#ff7463"; ctx.stroke();
+        label(String(issue.number),x,y+5,15,"#fff","center");
+    }
     ctx.restore();
     label(curves.length ? "Network preview" : "Site survey",x0,49,29);
     label("Ground  "+min.toFixed(1)+"–"+max.toFixed(1)+" m     /     Contours  "+contour+" m",width/2,46,17,muted,"center");
-    label("+Z ↑     +X →",width-x0,47,19,paper,"right");
+    label("N ↑     E →",width-x0,47,19,paper,"right");
     const baseline = y0+size+32;
     let left = x0;
     for (const [name,key] of [["Road","road"],["Bridge / quay","elevated"],["Tunnel","tunnel"],["Rail","rail"],

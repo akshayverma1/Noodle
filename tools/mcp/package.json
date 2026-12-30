@@ -7,6 +7,8 @@
     "node": ">=24"
   },
   "scripts": {
+    "build": "dotnet build engine -c Release",
+    "pretest": "npm run build",
     "start": "node server.mjs",
     "test": "node --test"
   },

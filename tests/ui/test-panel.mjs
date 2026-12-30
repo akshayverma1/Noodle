@@ -282,7 +282,7 @@ expect("cancel");
 assert.equal(cls(palette, "noodle-panel").length, 1);
 assert.equal(cls(palette, "noodle-editor").length, 0);
 const tools = cls(palette, "noodle-tool");
-assert.deepEqual(tools.map(t => t.props["aria-label"]), ["Move","Draw","Connect","Ramp","Divide","Merge","Slope","Smooth","Parallel","Super Node"]);
+assert.deepEqual(tools.map(t => t.props["aria-label"]), ["Move","Draw","Connect","Ramp","Divide","Merge","Slope","Smooth","Parallel","Super Node","Site"]);
 for (const tool of tools) {
     assert.equal(text(tool), "");
     assert.equal(tool.props["aria-pressed"], false);
@@ -296,7 +296,7 @@ for (const tool of tools) {
 palette.props.onMouseLeave();
 state.toolShortcuts = ["C", "R", "X", "V", "P", "Shift + S", "M", "G", "Shift + P"];
 assert.deepEqual(cls(render(), "noodle-tool").map(t => t.props["data-noodle-shortcut"]),
-    ["V", "P", "C", "R", "X", "M", "G", "Shift + S", "Shift + P", undefined]);
+    ["V", "P", "C", "R", "X", "M", "G", "Shift + S", "Shift + P", undefined, undefined]);
 state.toolShortcuts[8] = "Alt + F9";
 assert.equal(button(render(), "Parallel").props["data-noodle-shortcut"], "Alt + F9");
 state.toolShortcuts[8] = "";
@@ -392,7 +392,7 @@ for (const mode of ["Connect", "Draw", "Ramp", "Divide", "Move", "Smooth", "Merg
 expect("collapse", "draw", "split", "divide", "move", "smooth", "merge", "slope", "loop", "collapse");
 for (const label of ["Back", "Reset", "Clear", "Profile", "Build", "Examples"])
     assert.equal(button(empty, label), undefined);
-assert.equal(cls(empty, "noodle-tool").length, 10);
+assert.equal(cls(empty, "noodle-tool").length, 11);
 click(empty, "Underground");
 expect("underground");
 click(empty, "Change Connector road");
@@ -1351,6 +1351,14 @@ Object.assign(state, { splitNodes: true, selectedNodes: 1, selectedArms: 1, mout
 enter("Gap", "18");
 click(render(), "Separate nodes");
 expect("supernode", "junctionLevel", "build", "splitNodes", "set-mouthGap:18", "build");
+click(render(), "Site");
+Object.assign(state,{mode:10,picked:false,strokes:1,brushSize:80});
+assert.ok(!button(render(),"Build"));
+enter("Brush radius","40");
+click(render(),"Undo stroke");
+click(render(),"Clear");
+click(render(),"Done");
+expect("site","set-brushSize:40","undoStroke","clearSite","collapse");
 state.advanced = true;
 for (const [mode, label] of [[5, "Apply smoothing"], [7, "Apply slope"]]) {
     Object.assign(state, {mode, picked:false, canUndo:true, canRedo:true});

@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using Colossal.Mathematics;
 using Game.Net;
 using Game.Prefabs;
+using SubLane = Game.Net.SubLane;
+using CarLane = Game.Net.CarLane;
+using TrackLane = Game.Net.TrackLane;
 using Newtonsoft.Json.Linq;
 using Noodle.Core;
 using Unity.Collections;
@@ -115,6 +118,41 @@ namespace Noodle.Mod
             if (trace) TraceRoutes(result, roads, count, applied);
         }
 
+        // A node position has only one y value. Inspect the game's actual
+        // car/track lane curves across the junction for a level patch.
+        private JObject JunctionHeights(Entity node, List<Entity> approaches)
+        {
+            var position = EntityManager.GetComponentData<Node>(node).m_Position;
+            float offset = 0, low = float.MaxValue, high = float.MinValue;
+            foreach (var id in approaches)
+            {
+                var c = EntityManager.GetComponentData<Curve>(id).m_Bezier;
+                var mouth = EntityManager.GetComponentData<Edge>(id).m_Start == node ? c.a : c.d;
+                offset = math.max(offset, math.distance(mouth.xz,position.xz));
+                low = math.min(low,mouth.y);
+                high = math.max(high,mouth.y);
+            }
+            if (offset < .75f) return null;
+            float longest = 0, change = 0, steepest = 0;
+            int count = 0;
+            if (EntityManager.HasBuffer<SubLane>(node))
+            foreach (var sub in EntityManager.GetBuffer<SubLane>(node,true))
+            {
+                var id = sub.m_SubLane;
+                if (!EntityManager.HasComponent<Curve>(id) ||
+                    !(EntityManager.HasComponent<CarLane>(id) || EntityManager.HasComponent<TrackLane>(id))) continue;
+                var c = EntityManager.GetComponentData<Curve>(id).m_Bezier;
+                float span = math.distance(c.a.xz,c.d.xz);
+                if (span > longest) { longest = span; change = c.d.y-c.a.y; }
+                float Grade(float3 v) => 100 * math.abs(v.y) / math.max(.01f,math.length(v.xz));
+                for (int j = 0; j<=12; j++) steepest = math.max(steepest,Grade(MathUtils.Tangent(c,j/12f)));
+                ++count;
+            }
+            return new JObject { ["at"] = Position(position), ["mouthOffset"] = offset, ["mouthHeightRange"] = high-low,
+                ["lanes"] = count, ["longestLaneSpan"] = longest, ["laneRise"] = change,
+                ["peakLaneGrade"] = steepest, ["level"] = count > 0 && steepest < .05f };
+        }
+
         // Check each ordered pair once. A route must also make it across all
         // two-arm joins, including the portal cuts the game made on our behalf.
         private void TraceRoutes(JObject result, IReadOnlyList<Entity> roads, int count, bool applied = false)
@@ -136,6 +174,7 @@ namespace Noodle.Mod
             }
             var turnCheck = new PreviewLinks();
             var issues = new JArray();
+            var heights = new JArray();
             var ends = new List<Entity>();
             var turns = new Dictionary<(Entity road, Entity at), List<Entity>>();
             int junctions = 0, carTurns = 0;
@@ -155,6 +194,8 @@ namespace Noodle.Mod
                 var arms = pair.Value;
                 var node = pair.Key;
                 if (arms.Count == 1) { ends.Add(node); continue; }
+                var profile = JunctionHeights(node, arms);
+                if (profile != null) heights.Add(profile);
                 if (arms.Count >= 3) ++junctions;
                 var outgoing = new HashSet<Entity>();
                 foreach (var a in arms)
@@ -180,6 +221,7 @@ namespace Noodle.Mod
                     issues.Add(Position(EntityManager.GetComponentData<Node>(node).m_Position));
             }
             int cars = 0, rail = 0, paths = 0;
+            if (heights.Count != 0) result["junctionProfiles"] = heights;
             var ports = new JArray();
             foreach (var start in ends)
             {

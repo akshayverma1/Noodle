@@ -20,6 +20,7 @@ namespace Noodle.Mod
 
         private void CreateSurvey()
         {
+            CreatePlaces();
             networks = GetEntityQuery(ComponentType.ReadOnly<Edge>(), ComponentType.ReadOnly<Curve>(),
                 ComponentType.ReadOnly<PrefabRef>(), ComponentType.Exclude<Temp>(), ComponentType.Exclude<Deleted>(),
                 ComponentType.Exclude<Owner>());
@@ -34,6 +35,12 @@ namespace Noodle.Mod
         }
 
         private static string EntityKey(Entity e) => e.Index + "." + e.Version;
+
+        private bool TryResolveSection(string key)
+        {
+            try { return EntityManager.HasComponent<Edge>(Resolve(key)); }
+            catch (InvalidOperationException) { return false; }
+        }
 
         private Entity Resolve(string id)
         {
@@ -127,8 +134,11 @@ namespace Noodle.Mod
                 var id = geometry.Roads[i];
                 var r = Highways.Find(EntityManager.GetComponentData<PrefabRef>(id).m_Prefab);
                 if (r == null) continue;
-                result.Add(SurveyCurve(id, EntityManager.GetComponentData<Curve>(id).m_Bezier,
-                    r.Width, r.Rail, r.Path, r.Reverse ? r.Back : r.Lanes, r.Reverse ? r.Lanes : r.Back));
+                var item = SurveyCurve(id, EntityManager.GetComponentData<Curve>(id).m_Bezier,
+                    r.Width, r.Rail, r.Path, r.Reverse ? r.Back : r.Lanes, r.Reverse ? r.Lanes : r.Back);
+                item["part"] = geometry.PartIndex(i);
+                item["reversed"] = r.Reverse;
+                result.Add(item);
             }
             return result;
         }
@@ -136,11 +146,18 @@ namespace Noodle.Mod
         private void Survey(JObject request, JObject result)
         {
             var centre = request["center"] == null ? (float3)cameras.gamePlayController.pivot : XZ(request["center"]);
+            float radius = (float?)request["radius"] ?? 250;
+            if ((bool?)request["selection"] == true || request["selection"] == null && request["center"] == null && !Design.Site.Empty)
+            {
+                var area = Design.Site.Bounds();
+                centre = area.center;
+                radius = (float?)request["radius"] ?? area.radius + 30;
+            }
+            if (!Design.Site.Empty) result["selection"] = SiteSelection();
             var data = terrain.GetHeightData(true);
             centre.y = TerrainUtils.SampleHeight(ref data, centre);
             var water = World.GetExistingSystemManaged<WaterSystem>().GetSurfaceData(out var ready);
             ready.Complete();
-            float radius = (float)request["radius"];
             int n = math.clamp((int)request["samples"], 2, 129);
             var grid = new JArray();
             var depths = new JArray();
@@ -164,9 +181,14 @@ namespace Noodle.Mod
             result["center"] = Position(centre);
             result["radius"] = radius;
             result["leftHandTraffic"] = config.leftHandTraffic;
+            result["defaults"] = new JObject { ["roadGrade"] = Mod.Settings?.RoadGrade ?? NoodleSettings.RoadDefault,
+                ["railGrade"] = Mod.Settings?.RailGrade ?? NoodleSettings.RailDefault,
+                ["eased"] = Mod.Settings?.Bloss == true };
+            result["anarchy"] = Anarchy.Enabled;
             result["heights"] = grid;
             if (wet) result["waterDepths"] = depths;
             bool overview = (bool?)request["overview"] == true;
+            if (!overview) result["catalog"] = Catalog(new JObject { ["kind"] = "networks" });
             var ends = new List<(float distance, JObject port)>();
             int sections = 0;
             var roads = new JArray();
@@ -197,8 +219,13 @@ namespace Noodle.Mod
                 var item = SurveyCurve(id, c, road.Width, road.Rail, road.Path, road.Forward, road.Backward);
                 item["edge"] = EntityKey(id);
                 item["network"] = AssetName(road.Type);
+                var street = Label(Street(id));
+                if (street != null) item["name"] = street;
+                if (!Design.Site.Empty) item["selected"] = Design.Site.Touches(c, road.Width);
                 item["start"] = EntityKey(road.Ends.m_Start);
                 item["end"] = EntityKey(road.Ends.m_End);
+                item["startDegree"] = HighwaySection.Degree(EntityManager, road.Ends.m_Start);
+                item["endDegree"] = HighwaySection.Degree(EntityManager, road.Ends.m_End);
                 roads.Add(item);
             }
             if (overview)
@@ -215,7 +242,8 @@ namespace Noodle.Mod
             foreach (var id in ids)
             {
                 var t = EntityManager.GetComponentData<Transform>(id);
-                if (math.any(math.abs(t.m_Position.xz - centre.xz) > radius + 256)) continue;
+                if (math.any(math.abs(t.m_Position.xz - centre.xz) > radius + 256) ||
+                    EntityManager.HasComponent<Game.Objects.Pillar>(id)) continue;
                 var prefab = EntityManager.GetComponentData<PrefabRef>(id).m_Prefab;
                 var size = ObjectSize(prefab);
                 if (math.any(math.abs(t.m_Position.xz - centre.xz) > radius + math.length(size.xz) * .5f)) continue;
@@ -230,6 +258,7 @@ namespace Noodle.Mod
                 }
                 objects.Add(new JObject { ["object"] = EntityKey(id), ["name"] = AssetName(prefab),
                     ["at"] = Position(t.m_Position), ["size"] = Position(size),
+                    ["selected"] = !Design.Site.Empty && Design.Site.Contains(t.m_Position.xz),
                     ["yaw"] = math.degrees(math.atan2(math.forward(t.m_Rotation).x, math.forward(t.m_Rotation).z)),
                     ["kind"] = tree ? "tree" : building ? "building" : "prop" });
             }
@@ -238,7 +267,11 @@ namespace Noodle.Mod
                 result["buildingCount"] = lots;
                 result["propCount"] = props;
             }
-            else result["objects"] = objects;
+            else
+            {
+                SurveySupports(centre, radius, objects);
+                result["objects"] = objects;
+            }
             result["treeCount"] = trees;
         }
 
@@ -269,6 +302,8 @@ namespace Noodle.Mod
                 foreach (var r in Highways.Entries)
                     if (Match(r.Name) || Match(r.PrefabName))
                         list.Add(new JObject { ["network"] = r.PrefabName, ["label"] = r.Name,
+                            ["alias"] = r == Highways.PavementPath ? "path" :
+                                r.Lanes > 0 && r.Lanes <= 5 && Highways.Stock(r.Lanes) == r ? "highway-" + r.Lanes : null,
                             ["lanes"] = r.Lanes, ["back"] = r.Back, ["width"] = r.Width,
                             ["kind"] = r.Rail ? r.Track.ToString() : r.Path ? "path" : r.Highway ? "highway" : "street" });
             }

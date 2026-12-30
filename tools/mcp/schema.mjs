@@ -29,47 +29,16 @@ const arm = { ...consent, from: anchor, lanes: z.int().positive().optional(), ga
     taper: number.positive().optional(), run: number.nonnegative().optional(), rise: number.optional() };
 const horizontal = { center: point, yaw: number.default(0).describe("Degrees from +X toward +Z.") };
 const profile = z.enum(["terrain","smooth"]).optional().describe(
-    "Follow local ground between picks or ease through just the marked elevations. On an interchange, smooth only grades the ramps and decks.");
+    "Follow local ground between picks or ease through just the marked elevations.");
 const connectWithin = number.positive().optional().describe(
     "Look this many metres around each open end for a facing dead end of the same network. Fit the approach to it. Omit to leave ends free.");
-const interchange = { ...consent, ...horizontal, corridors: z.array(z.strictObject({
-    network, yaw: number.default(0).describe("Degrees relative to the interchange axis."),
-    shift: number.default(0).describe("Lateral displacement in metres, positive toward local +Z."),
-    offset: number.describe("Height relative to the terrain, negative for rail or pedestrian tunnels."),
-    length: number.positive().optional()
-})).optional().describe("Extra through routes to build in the same native preview, e.g. a train line at -27 m.") };
 const item = z.discriminatedUnion("action", [
     z.strictObject({ action: z.literal("move"), object: id, at: free, yaw: number.optional() }),
     z.strictObject({ action: z.literal("add"), asset: id, at: free, yaw: number.optional() }),
     z.strictObject({ action: z.literal("delete"), object: id })
 ]);
 const op = (kind, fields) => z.strictObject({ kind: z.literal(kind), ...fields });
-const crossing = { ...interchange, profile, connectWithin, crossAngle: number.gt(0).lt(180).optional().describe(
-    "Angle of the other approaches from the main axis toward local +Z. Defaults to 90 degrees.") };
-const fourWay = { ...crossing, length: number.positive().optional().describe(
-    "Overall length in metres. Defaults to 1480. With approach matching the fitter can infer it from the existing roads."),
-    highway: network.default("highway-3"), ramp: network.default("highway-1"),
-    median: number.positive().default(26), clearance: number.positive().optional()
-        .describe("Height above the ground at the first crossing. Defaults to 12 m, or 10 m for an all-elevated stack."),
-    tunnelDepth: number.positive().optional().describe(
-        "Depth of the lowered ramps. Defaults to one level on a stack or 16.5 m on a turbine. Set to keep the depth fixed.") };
-const interchanges = [
-    op("charlotte", { ...interchange, scale: number.positive().default(1).describe(
-        "Scale the Charlotte reference turbine. Its tight overlaps normally need Anarchy."), deck: number.default(11),
-        length: number.positive().optional().describe(
-            "Total length across the interchange. Omit to let the fitter shorten steep approaches without shrinking the ramps.") }),
-    op("turbine", fourWay),
-    op("stack", { ...fourWay, tunnel: z.boolean().default(true) }),
-    op("diamond", { ...crossing, length: number.positive().default(900),
-        highway: network.default("highway-3"), street: network, deck: number.default(12),
-        streetLength: number.positive().optional().describe("Total cross-street length. Omit to allow shorter ends around obstacles."),
-        median: number.positive().default(22), span: number.positive().default(180) })
-];
 const map = flag.describe("Include a top-down diagram of the game's preview, with contours, buildings and buried routes.");
-export const fit = { city, map, layout: z.discriminatedUnion("kind", interchanges),
-    explore: number.nonnegative().default(250).describe("Maximum permitted translation in metres."),
-    rotate: number.nonnegative().default(0).describe(
-        "Maximum rotation in degrees. With connectWithin, a stack or turbine can measure both axes from four pairs of open roads within this range.") };
 export const step = z.discriminatedUnion("kind", [
     op("draw", { ...consent, network, profile, quay, points: z.array(z.union([anchor, station])).min(2),
         closed: flag, reverse: flag, junctions: flag.describe("Join at-grade crossings by default.") }),
@@ -89,7 +58,9 @@ export const step = z.discriminatedUnion("kind", [
         deck: number.nonnegative().optional(), easeIn: number.optional(), easeOut: number.optional() }),
     op("move", { ...consent, from: anchor, along: number.optional(), across: number.optional(),
         height: number.optional(), stiffness: number.min(0).max(100).optional(), reach: number.nonnegative().optional() }),
-    ...interchanges,
+    op("supernode", { ...consent, nodes:z.array(id).min(2).describe("Select node IDs in order. The first sets the logical centre."), level:flag }),
+    op("separate", { ...consent, node:id, arms:z.array(id).optional(), gap:number.nonnegative().optional() }),
+    op("remove", { ...consent, edges:z.array(id).min(1).describe("Exact surveyed section IDs. Adjacent roads, tracks and paths stay in place.") }),
     op("bundle", { ...consent, connectWithin, routes: z.array(z.strictObject({ network, profile, quay, points: z.array(station).min(2) })).min(1) }),
     op("terrain", { center: point, radius: number.positive(), core: number.min(0).lt(1).default(.5),
         level: number.optional().describe("Absolute world height."), delta: number.optional().describe("Raise or lower by metres.") }),
@@ -104,9 +75,15 @@ export const step = z.discriminatedUnion("kind", [
     if (s.kind === "slope" && s.profile === "between" && (s.grade != null || s.rise != null))
         ctx.addIssue({ code:"custom", message:"Choose end or crest to change height. Between holds both endpoints." });
 });
-export const survey = { center: point.optional(), radius: number.positive().default(250),
-    samples: z.int().min(2).max(129).default(13), trees: flag,
+export const survey = { center: point.optional(), radius: number.positive().optional(),
+    selection:flag.describe("Frame the in-game Site brush, including its exact strokes and selected assets."),
+    compact:flag.describe("Cache a detailed survey for draft but only return a summary and matching edges."),map,
+    samples: z.int().min(2).max(129).default(33), trees: flag,
     overview: flag.describe("For large sites, return counts and the 32 nearest open ends with lane directions instead of all curves and lots.") };
+export const locate = {query:name.optional().describe("Street, district, building or landmark, such as ATU Terraces."),
+    kind:z.enum(["all","district","street","building","bridge","selection"]).default("all"),
+    near:point.optional(),direction:z.enum(["north","northeast","east","southeast","south","southwest","west","northwest"]).optional(),
+    radius:number.positive().optional(),limit:z.int().positive().default(12),map};
 export const inspect = { city, edges: z.array(id).min(1).optional().describe("If given, inspect only these network sections."),
     center: point.optional(), radius: number.positive().default(250) };
 export const plan = { city, map, steps: z.array(step).min(1), apply: z.boolean().default(false) };
@@ -117,16 +94,11 @@ export const catalog = { city, query: z.string().default(""), kind: z.enum(["net
     skip: z.int().nonnegative().default(0), limit: z.int().positive().default(60) };
 export const pixel = z.strictObject({ u: number, v: number });
 const landmark = pixel.extend({world:point});
-const imageAxis = { from: pixel, to: pixel, highway: network.optional(),
-    across: pixel.optional().describe("One point on the cross road, away from the centre, for an angled crossing.") };
 export const reference = {
     landmarks: z.union([z.array(landmark).length(2),z.array(landmark).length(4)]).optional().describe(
         "Two landmarks for an overhead image, or four around the same ground plane for an angled reference."),
     view: name.optional().describe("Use a view ID from a capture or map. Mark pixels in the returned image."),
-    axes: z.array(z.discriminatedUnion("kind",[
-        op("stack",{...imageAxis,tunnel:flag}), op("turbine",imageAxis), op("diamond",{...imageAxis,street:network})
-    ])).default([]).describe("Two ends of each interchange along its main axis in image pixels."),
-    traces: z.array(z.strictObject({ network, points: z.array(pixel.extend({ offset: number.optional() })).min(2) })).default([])
+    traces: z.array(z.strictObject({ network, points: z.array(pixel.extend({ offset: number.optional() })).min(2) })).min(1)
 };
 export const corridor = { city, network, from: free, to: free, margin: number.nonnegative().default(6),
     explore: number.nonnegative().default(200), grade: number.positive().default(6),

@@ -15,6 +15,7 @@ namespace Noodle.Mod
     {
         internal WorkMode Mode { get; private set; }
         internal bool Active => Mode != WorkMode.Connect;
+        internal readonly SiteBrush Site = new SiteBrush();
         internal HighwayPick Pick { get; private set; }
         internal bool EditingRun => Mode == WorkMode.Smooth || Mode == WorkMode.Slope || CopyBeside;
         internal bool SnapSlope;
@@ -179,6 +180,7 @@ namespace Noodle.Mod
         {
             SeparateBarriers = false;
             Junction.Clear();
+            Site.Painting = false;
             Pick = EndPick = null;
             NodeEdit = NodeAction.Move;
             ClearRoutes();
@@ -273,6 +275,7 @@ namespace Noodle.Mod
         internal bool Back()
         {
             if (Mode == WorkMode.SuperNode) return Junction.Back();
+            if (Mode == WorkMode.Site) return Site.Back();
             if (Pick == null) return false;
             if (Pair && EndPick != null)
             {
@@ -323,6 +326,7 @@ namespace Noodle.Mod
         internal void Edit(string command, HighwayCatalog catalog)
         {
             if (Mode == WorkMode.SuperNode) { Junction.Edit(command); return; }
+            if (Mode == WorkMode.Site) { Site.Edit(command); return; }
             if (Mode == WorkMode.Slope && EditSlope(command)) return;
             if ((Mode == WorkMode.Smooth || CopyBeside) && (command == "nodes-slide" || command == "nodes-keep"))
             {

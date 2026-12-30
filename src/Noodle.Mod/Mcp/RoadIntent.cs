@@ -81,7 +81,36 @@ namespace Noodle.Mod
             string kind = (string)op["kind"];
             var mode = kind == "ramp" ? WorkMode.Split : ToolMode(kind) ?? WorkMode.Connect;
             ClearDraft(mode);
-            if (kind == "charlotte" || kind == "bundle")
+            if (kind == "supernode" || kind == "separate")
+            {
+                if (kind == "separate")
+                {
+                    ClearDraft(WorkMode.SuperNode);
+                    Design.Junction.Separate = true;
+                    Design.Junction.Nodes.Add(Resolve((string)op["node"]));
+                    Design.Junction.Gap = (float?)op["gap"] ?? 12;
+                    if (op["arms"] != null)
+                        foreach (string edge in op["arms"]) Design.Junction.Arms.Add(Resolve(edge));
+                }
+                else
+                {
+                    Design.Junction.Separate = false;
+                    Design.Junction.Level = (bool?)op["level"] == true;
+                    foreach (string node in op["nodes"])
+                    {
+                        var id = Resolve(node);
+                        if (!Design.Junction.Nodes.Contains(id)) Design.Junction.Nodes.Add(id);
+                    }
+                    if (Design.Junction.Nodes.Count < 2) throw new InvalidOperationException("Pick at least two distinct nodes.");
+                }
+                return;
+            }
+            if (kind == "remove" || kind == "model")
+            {
+                layout = kind == "model" ? PrepareModel(op, step) : PrepareRemoval(op, step);
+                return;
+            }
+            if (kind == "bundle")
             {
                 layout = MakeLayout(op, step);
                 return;
@@ -184,25 +213,11 @@ namespace Noodle.Mod
                 "along", "across", "height", "stiffness", "reach");
             if (type != null) Edit("set-" + (mode == WorkMode.Split ? "secondRoad:" : "firstRoad:") + type.Index);
             if (mode == WorkMode.Split && Design.Pick.First.Rail == false && !Design.Pick.First.Path &&
-                (bool?)op["separateBarriers"] != false)
+                (bool?)op["separateBarriers"] == true)
             {
-                var data = terrain.GetHeightData(true);
-                var pos = Design.Pick.Position;
-                var edge = Design.Pick.First.Id;
-                var flags = RoadAttachments.Flags(EntityManager, edge);
-                if ((bool?)op["separateBarriers"] == true || HasBarrier(PreviewGeometry.EdgeFlags(EntityManager, edge)) ||
-                    pos.y - TerrainUtils.SampleHeight(ref data, pos) > 2 ||
-                    math.any(ElevationProfile.Stored(EntityManager, edge) > 0) ||
-                    HasBarrier(flags))
-                {
-                    Design.SeparateBarriers = true;
-                    step["fork"] = "Separated the deck edges at the shared junction.";
-                }
+                Design.SeparateBarriers = true;
+                step["fork"] = "Separated the deck edges as requested.";
             }
         }
-
-        private static bool HasBarrier(CompositionFlags flags) =>
-            (flags.m_General & CompositionFlags.General.Elevated) != 0 ||
-            ((flags.m_Left | flags.m_Right) & CompositionFlags.Side.Raised) != 0;
     }
 }

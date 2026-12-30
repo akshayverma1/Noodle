@@ -39,6 +39,7 @@ namespace Noodle.Mod
         private bool interactive, loop;
         private int? requestedSpiral;
         private TestAnarchy globalAnarchy;
+        private bool markedSite;
 
         private void SetTestAnarchy(bool enabled)
         {
@@ -149,6 +150,22 @@ namespace Noodle.Mod
                     if (Has("Planner"))
                     {
                         string stop = Environment.GetEnvironmentVariable("NOODLE_TEST_COPY");
+                        bool paint = System.IO.File.Exists(stop + ".brush");
+                        if (paint != markedSite)
+                        {
+                            markedSite = paint;
+                            var site = tool.Design.Site;
+                            site.Clear();
+                            if (paint)
+                            {
+                                site.Paint(plannerSite + new float3(-155,0,80), true);
+                                site.Paint(plannerSite + new float3(155,0,80), false);
+                                site.Paint(plannerSite + new float3(0,0,500), true);
+                                if (!site.Back() || !site.Contains(plannerSite.xz + new float2(0,80)) ||
+                                    site.Contains(plannerSite.xz + new float2(0,500)))
+                                    throw new Exception("Site selection or undo changed the wrong area.");
+                            }
+                        }
                         if (System.IO.File.Exists(stop)) quitAt = 0;
                         else if (!tool.Active && plannerReloaded && System.IO.File.Exists(stop + ".drive"))
                             CheckPlannerTraffic();

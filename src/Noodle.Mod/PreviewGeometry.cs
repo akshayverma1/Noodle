@@ -234,6 +234,11 @@ namespace Noodle.Mod
 
         internal bool Complete(RoadPlan plan)
         {
+            if (plan.Junction && !MatchesJunctions(plan))
+            {
+                Problem = "The game did not join the selected approaches. Try Level or choose closer nodes.";
+                return false;
+            }
             int k = 0;
             for (int i = 0; i < plan.Courses.Length; ++i)
             {
@@ -264,6 +269,28 @@ namespace Noodle.Mod
                 if (!found) return false;
             }
             plan.NativeCount = Count;
+            return true;
+        }
+
+        private bool MatchesJunctions(RoadPlan plan)
+        {
+            var actual = new System.Collections.Generic.Dictionary<float3,Entity>();
+            var positions = new System.Collections.Generic.Dictionary<Entity,float3>();
+            bool Match(float3 p, Entity node)
+            {
+                if (actual.TryGetValue(p, out var seen)) return seen == node;
+                if (positions.TryGetValue(node, out var at)) return at.Equals(p);
+                actual.Add(p, node);
+                positions.Add(node, p);
+                return true;
+            }
+            for (int i = 0; i < Count; i++)
+            {
+                var part = parts[i];
+                var course = plan.Courses[part.Part];
+                if (part.From == 0 && !Match(course.m_StartPosition.m_Position, part.Ends.m_Start)) return false;
+                if (part.To == 1 && !Match(course.m_EndPosition.m_Position, part.Ends.m_End)) return false;
+            }
             return true;
         }
     }

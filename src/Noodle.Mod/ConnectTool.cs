@@ -205,6 +205,7 @@ namespace Noodle.Mod
             "slope" => WorkMode.Slope,
             "parallel" => WorkMode.Parallel,
             "supernode" => WorkMode.SuperNode,
+            "site" => WorkMode.Site,
             _ => null
         };
 
@@ -403,8 +404,8 @@ namespace Noodle.Mod
                 Design.Switch(mode);
                 // During placement the game normally maps lower/raise to
                 // tunnel view on non-network tools. Draw owns elevation.
-                allowUnderground = !Drawing;
-                if (wasDrawing || Drawing) ChangeView(false);
+                allowUnderground = !Drawing && mode != WorkMode.Site;
+                if (wasDrawing || !allowUnderground) ChangeView(false);
                 Session.Reset();
                 Draft.Clear();
                 Draft.Defaults(keepIntersections: true);
@@ -705,7 +706,8 @@ namespace Noodle.Mod
         public override void InitializeRaycast()
         {
             base.InitializeRaycast();
-            m_ToolRaycastSystem.typeMask = Drawing ? TypeMask.Terrain | (Snap || Draft.Intersections ? TypeMask.Net : 0) :
+            m_ToolRaycastSystem.typeMask = Design.Mode == WorkMode.Site ? TypeMask.Terrain :
+                Drawing ? TypeMask.Terrain | (Snap || Draft.Intersections ? TypeMask.Net : 0) :
                 PickingHeight ? TypeMask.Net | TypeMask.StaticObjects : TypeMask.Net;
             m_ToolRaycastSystem.netLayerMask = Layer.Road | Layer.TrainTrack | Layer.SubwayTrack | Layer.TramTrack | Layer.Pathway;
             if (Underground) m_ToolRaycastSystem.collisionMask = Game.Common.CollisionMask.Underground;
@@ -793,6 +795,7 @@ namespace Noodle.Mod
             }
 
             if (commitOnValidation || replay != null) return UpdatePlan(inputDeps);
+            if (Design.Mode == WorkMode.Site) return UpdateSiteBrush(inputDeps);
             if (Design.Mode == WorkMode.SuperNode) return UpdateJunction(inputDeps);
             if (Drawing) return UpdateDrawing(inputDeps);
             if (Design.Active) return UpdateNetwork(inputDeps);
@@ -1280,7 +1283,7 @@ namespace Noodle.Mod
                     if (Draft.Count >= 2)
                         BuildStatus = DrawPlan.Prepare(EntityManager, terrain, Draft, DrawRoad, out plan, Snap);
                 }
-                else if (!plannerOwnsTool && !commit && Design.Mode != WorkMode.SuperNode && autoCreateRoads &&
+                else if (!plannerOwnsTool && !commit && Design.Mode != WorkMode.SuperNode && Design.Mode != WorkMode.Site && autoCreateRoads &&
                     Builder.Available && RequestMissingRoad())
                 {
                     BuildStatus = RoadBuilderNote;
@@ -1592,7 +1595,11 @@ namespace Noodle.Mod
             }
             status = plan.Reference?.Crossing != null ? "The loop couldn’t join both ends. Move the centre or an end." :
                 "These sections couldn’t join here. Move a point or change the bend.";
-            if (replaced != (plan.Replaced != null) || plan.Move?.Complete == false || !geometry.Complete(plan)) return false;
+            if (replaced != (plan.Replaced != null) || plan.Move?.Complete == false || !geometry.Complete(plan))
+            {
+                if (plan.Junction && !string.IsNullOrEmpty(geometry.Problem)) status = geometry.Problem;
+                return false;
+            }
             if (!CheckGrades(true, out status)) { retryGeometry = false; return false; }
             int created = geometry.Count;
             if (plan.Start != null)
