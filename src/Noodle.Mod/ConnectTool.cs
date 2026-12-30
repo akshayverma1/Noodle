@@ -1578,7 +1578,11 @@ namespace Noodle.Mod
             }
             status = plan.Reference?.Crossing != null ? "The loop couldn’t join both ends. Move the centre or an end." :
                 "These sections couldn’t join here. Move a point or change the bend.";
-            if (replaced != (plan.Replaced != null) || plan.Move?.Complete == false || !geometry.Complete(plan)) return false;
+            if (replaced != (plan.Replaced != null) || plan.Move?.Complete == false || !geometry.Complete(plan))
+            {
+                if (plan.Junction && !string.IsNullOrEmpty(geometry.Problem)) status = geometry.Problem;
+                return false;
+            }
             if (!CheckGrades(true, out status)) { retryGeometry = false; return false; }
             int created = geometry.Count;
             if (plan.Start != null)
