@@ -21,6 +21,7 @@ namespace Noodle.Mod
         internal JoinPoint Start, End;
         internal HighwayCatalog.Entry BuildType, SecondType;
         internal NetworkDesign Design;
+        internal bool Junction;
         internal DrawPlan Drawing;
         internal MoveEdit[] Moves;
         internal RunCuts RunCuts;

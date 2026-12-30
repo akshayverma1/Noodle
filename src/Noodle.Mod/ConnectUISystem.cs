@@ -76,6 +76,9 @@ namespace Noodle.Mod
             public bool flipCopy, spread, evenGrade, whole, corner, canMark, adjusting, canRetune, interiorMove;
             public double stiffness;
             public int affectedNodes, selectedNodes, slopeMode, nodeMode;
+            public bool splitNodes, junctionLevel;
+            public int selectedArms;
+            public float mouthGap;
             public bool canUndo, canRedo, moveBusy;
             public string buildShortcut, undoShortcut, redoShortcut, historyNotice;
             public string[] toolShortcuts;
@@ -565,8 +568,9 @@ namespace Noodle.Mod
 #if NOODLE_SMOKE
                 practice = tool.Practice != null, inspect = tool.ContinueBatch != null,
 #endif
-                profiles = tool.Profiles, mode = (int)d.Mode, picked = drawing ? draft.Count > 0 : d.Pick != null,
-                placing = drawing ? !draft.Review : d.Placing || d.AwaitingEnd,
+                profiles = tool.Profiles, mode = (int)d.Mode, picked = drawing ? draft.Count > 0 :
+                    d.Mode == WorkMode.SuperNode ? d.Junction.Nodes.Count > 0 : d.Pick != null,
+                placing = drawing ? !draft.Review : d.Mode == WorkMode.SuperNode ? !d.Junction.Ready : d.Placing || d.AwaitingEnd,
                 flipCopy = d.FlipCopy,
                 spread = d.Spread, reach = d.Reach, smoothing = d.Smoothing, evenGrade = d.EvenGrade, bearing = d.Bearing,
                 mixedWidths = d.Chain?.MixedWidths == true, alignment = (int)d.Alignment,
@@ -574,7 +578,9 @@ namespace Noodle.Mod
                 whole = d.Whole, corner = d.Sharp, canMark = d.CanMark, adjusting = d.Adjusting,
                 interiorMove = d.Pick?.Interior == true,
                 canRetune = tool.CanRetune, stiffness = d.Stiffness,
-                selectedNodes = d.Selection.Length,
+                selectedNodes = d.Mode == WorkMode.SuperNode ? d.Junction.Nodes.Count : d.Selection.Length,
+                splitNodes = d.Junction.Separate, junctionLevel = d.Junction.Level,
+                selectedArms = d.Junction.Arms.Count, mouthGap = d.Junction.Gap,
                 nodeMode = d.Mode == WorkMode.Move ? (int)tool.NodeMode : 0,
                 affectedNodes = d.Chain == null ? d.Mode == WorkMode.Move && d.Placed ? 1 : 0 : d.Chain.Count - 1,
                 underground = tool.Underground,

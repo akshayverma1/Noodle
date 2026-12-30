@@ -204,6 +204,7 @@ namespace Noodle.Mod
             "merge" => WorkMode.Merge,
             "slope" => WorkMode.Slope,
             "parallel" => WorkMode.Parallel,
+            "supernode" => WorkMode.SuperNode,
             _ => null
         };
 
@@ -792,6 +793,7 @@ namespace Noodle.Mod
             }
 
             if (commitOnValidation || replay != null) return UpdatePlan(inputDeps);
+            if (Design.Mode == WorkMode.SuperNode) return UpdateJunction(inputDeps);
             if (Drawing) return UpdateDrawing(inputDeps);
             if (Design.Active) return UpdateNetwork(inputDeps);
             if (Session.A?.IsCurrent(EntityManager) == false)
@@ -1278,7 +1280,8 @@ namespace Noodle.Mod
                     if (Draft.Count >= 2)
                         BuildStatus = DrawPlan.Prepare(EntityManager, terrain, Draft, DrawRoad, out plan, Snap);
                 }
-                else if (!plannerOwnsTool && !commit && autoCreateRoads && Builder.Available && RequestMissingRoad())
+                else if (!plannerOwnsTool && !commit && Design.Mode != WorkMode.SuperNode && autoCreateRoads &&
+                    Builder.Available && RequestMissingRoad())
                 {
                     BuildStatus = RoadBuilderNote;
                     return inputDeps;
@@ -1371,7 +1374,7 @@ namespace Noodle.Mod
             string notice = impact.Upgrades || links.Warning != null ? RoutingNote : "";
             bool replaying = replay != null;
             bool connection = plan.Start != null || replay is ConnectRecord;
-            if (moving || graded || smoothed || connection)
+            if (moving || graded || smoothed || connection || plan.Junction || replay is JunctionRecord)
             {
                 RecordEdit();
                 MoveNote = impact.Upgrades || links.NeedsUnsafe ? RoutingNote : "";
@@ -1430,6 +1433,7 @@ namespace Noodle.Mod
                 return false;
             }
             status = "The selected section changed. Pick it again.";
+            if (plan.Junction && plan.Remove.Exists(part => !part.Current(EntityManager))) return false;
             if (plan.Courses.Length == 0 && plan.Restore == null)
             { status = "There’s no section to build. Move a point to lengthen the route."; return false; }
             if (plan.Drawing != null)

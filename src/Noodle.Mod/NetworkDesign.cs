@@ -178,6 +178,7 @@ namespace Noodle.Mod
         internal void Clear(string message = "")
         {
             SeparateBarriers = false;
+            Junction.Clear();
             Pick = EndPick = null;
             NodeEdit = NodeAction.Move;
             ClearRoutes();
@@ -271,6 +272,7 @@ namespace Noodle.Mod
 
         internal bool Back()
         {
+            if (Mode == WorkMode.SuperNode) return Junction.Back();
             if (Pick == null) return false;
             if (Pair && EndPick != null)
             {
@@ -320,6 +322,7 @@ namespace Noodle.Mod
 
         internal void Edit(string command, HighwayCatalog catalog)
         {
+            if (Mode == WorkMode.SuperNode) { Junction.Edit(command); return; }
             if (Mode == WorkMode.Slope && EditSlope(command)) return;
             if ((Mode == WorkMode.Smooth || CopyBeside) && (command == "nodes-slide" || command == "nodes-keep"))
             {
@@ -448,6 +451,7 @@ namespace Noodle.Mod
             RampGuides = null;
             Mark = 0;
             Chain = null;
+            if (Mode == WorkMode.SuperNode) return Junction.Prepare(em, out plan);
             if (Pick == null || Placing || AwaitingEnd) return "";
             Message = "";
             if (!Pick.Current(em)) return Mode == WorkMode.Split ?
