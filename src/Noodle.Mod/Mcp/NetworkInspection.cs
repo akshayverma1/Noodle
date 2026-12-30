@@ -95,21 +95,26 @@ namespace Noodle.Mod
             InspectNetwork(result, selected, selected.Count, true, true);
         }
 
+        private static double PeakGrade(Bezier4x3 curve)
+        {
+            NativePoint WorldPoint(float3 p) => new NativePoint(p.x, -p.z, p.y);
+            return GradeExtrema.Measure(WorldPoint(curve.a), WorldPoint(curve.b),
+                WorldPoint(curve.c), WorldPoint(curve.d)).Magnitude;
+        }
+
         // Read the native preview or live graph after Cities has inserted
         // portals and supports. Movements stay advisory, just as in Draw.
         private void InspectNetwork(JObject result, IReadOnlyList<Entity> roads, int count, bool trace, bool applied = false)
         {
             int bridges = 0, tunnels = 0;
             double maxGrade = 0;
-            NativePoint WorldPoint(float3 p) => new NativePoint(p.x, -p.z, p.y);
             for (int i = 0; i < count; ++i)
             {
                 var road = roads[i];
                 if (PreviewGeometry.OpenBridge(EntityManager, road)) bridges++;
                 if (PreviewGeometry.Tunnel(EntityManager, road)) tunnels++;
                 var c = EntityManager.GetComponentData<Curve>(road).m_Bezier;
-                maxGrade = Math.Max(maxGrade, GradeExtrema.Measure(WorldPoint(c.a), WorldPoint(c.b),
-                    WorldPoint(c.c), WorldPoint(c.d)).Magnitude);
+                maxGrade = Math.Max(maxGrade, PeakGrade(c));
             }
             result["maxGrade"] = Math.Round(maxGrade, 2);
             result["sections"] = count;
@@ -133,7 +138,8 @@ namespace Noodle.Mod
                 high = math.max(high,mouth.y);
             }
             if (offset < .75f) return null;
-            float longest = 0, change = 0, steepest = 0;
+            float longest = 0, change = 0;
+            double steepest = 0;
             int count = 0;
             if (EntityManager.HasBuffer<SubLane>(node))
             foreach (var sub in EntityManager.GetBuffer<SubLane>(node,true))
@@ -144,8 +150,8 @@ namespace Noodle.Mod
                 var c = EntityManager.GetComponentData<Curve>(id).m_Bezier;
                 float span = math.distance(c.a.xz,c.d.xz);
                 if (span > longest) { longest = span; change = c.d.y-c.a.y; }
-                float Grade(float3 v) => 100 * math.abs(v.y) / math.max(.01f,math.length(v.xz));
-                for (int j = 0; j<=12; j++) steepest = math.max(steepest,Grade(MathUtils.Tangent(c,j/12f)));
+                double peak = PeakGrade(c);
+                if (!double.IsInfinity(peak)) steepest = Math.Max(steepest, peak);
                 ++count;
             }
             return new JObject { ["at"] = Position(position), ["mouthOffset"] = offset, ["mouthHeightRange"] = high-low,
@@ -159,6 +165,7 @@ namespace Noodle.Mod
         {
             var joins = new Dictionary<Entity, List<Entity>>();
             var types = new Dictionary<Entity, HighwayCatalog.Entry>();
+            var indices = new Dictionary<Entity, int>();
             void Arm(Entity node, Entity road)
             {
                 if (!joins.TryGetValue(node, out var arms)) joins[node] = arms = new List<Entity>();
@@ -167,6 +174,7 @@ namespace Noodle.Mod
             for (int i = 0; i < count; ++i)
             {
                 var road = roads[i];
+                indices[road] = i;
                 var edge = EntityManager.GetComponentData<Edge>(road);
                 types[road] = Highways.Find(EntityManager.GetComponentData<PrefabRef>(road).m_Prefab);
                 Arm(edge.m_Start, road);
@@ -195,7 +203,11 @@ namespace Noodle.Mod
                 var node = pair.Key;
                 if (arms.Count == 1) { ends.Add(node); continue; }
                 var profile = JunctionHeights(node, arms);
-                if (profile != null) heights.Add(profile);
+                if (profile != null)
+                {
+                    profile["sections"] = new JArray(arms.ConvertAll(road => indices[road]));
+                    heights.Add(profile);
+                }
                 if (arms.Count >= 3) ++junctions;
                 var outgoing = new HashSet<Entity>();
                 foreach (var a in arms)

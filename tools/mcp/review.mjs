@@ -1,8 +1,9 @@
 import { distance, obstacles, round, sample, depth } from "./site.mjs";
-import { at, length, measure, mix, nearest, split, station, tangent, turn } from "./curve.mjs";
+import { at, length, measure, mix, nearest, portion, radians, split, station, tangent, turn } from "./curve.mjs";
 import { solve } from "./solver.mjs";
 import { decks } from "./junction.mjs";
 import { contact as overlap, deckSlice } from "./footprint.mjs";
+import { quality } from "./intent.mjs";
 
 const point = p => ({x:round(p.x),z:round(p.z),y:round(p.y)});
 const clamp = x => Math.max(0, Math.min(1,x));
@@ -86,7 +87,10 @@ function attachments(routes,site) {
                     const v = s+sign*d;
                     if (v<0 || v>parent.length) break;
                     const r = station(route,atEnd ? route.length-d : d), q = station(parent,v);
-                    if (distance(r,q) >= radius+.6) { separated = true; break; }
+                    // Arc lengths on concentric bends diverge. Check true
+                    // lateral separation before ending the shared deck.
+                    if (distance(r,q) >= radius+.1 &&
+                        distance(r,station(parent,nearest(parent,r))) >= radius+.1) { separated = true; break; }
                     junction.reach = Math.max(junction.reach,d+radius+2);
                     junction.overlap = d;
                     junction.rise = Math.max(Math.abs(a.y-r.y),Math.abs(q.y-p.y));
@@ -186,7 +190,7 @@ export function encounters(routes,site,options,joins = attachments(routes,site))
         });
     }
     const pairs = [...contacts.values()].flat().map(({closest,worst,samples}) => ({
-        ...worst, samples, crosses:closest.gap<.07, centre:closest.at, existing:existing.has(worst.b)
+        ...worst, samples, closest, crosses:closest.gap<.07, centre:closest.at, existing:existing.has(worst.b)
     }));
     return {pairs,joins};
 }
@@ -244,15 +248,87 @@ async function fitRoute(r,pass,spec,reverse,gradeOnly=false) {
     return result;
 }
 
+// Small, explicitly budgeted sideways corrections precede a new flyover.
+// Keep anchors, guide points, the followed part of a ramp and every parent
+// with attachments fixed. The Move solver edits the actual native cubics.
+async function nudge(routes,site,spec,specs) {
+    const locked=new Set(spec.routes.flatMap(r=>[r.from?.route,r.to?.route,r.along]));
+    const references=new Map([...routes,...decks(routes).map(r=>[r.id,r])]);
+    for (const e of site.roads) references.set(e.edge,{...e,...measure([e.curve])});
+    const violations=pass=>pass.pairs.filter(p=>deficit(spec,p)>.01);
+    let pass=encounters(routes,site,spec);
+    let baseline=(await review(routes,site,spec,pass,false)).issues;
+    for (const p of violations(pass)) {
+        if (p.crosses || p.a===p.b || orderFor(spec,p) || !violations(pass).some(x=>x.a===p.a&&x.b===p.b)) continue;
+        let best;
+        for (const name of [p.a,p.b]) {
+            const r=routes.get(name), item=specs.get(name);
+            if (!r || r.existing || locked.has(name) || item.straight || item.bend || item.grade!=null ||
+                !["connect","ramp"].includes(item.kind) || r.solvers.includes("LoopSolver")) continue;
+            const other=references.get(name===p.a?p.b:p.a);
+            if (!other) continue;
+            const near=p.closest;
+            const s=name===p.a?near.sa:near.sb;
+            const point=station(r,s), q=station(other,name===p.a?near.sb:near.sa);
+            const need=(r.width+other.width)/2+(spec.margin??0)-distance(point,q);
+            if (need>spec.nudge+.02) continue;
+            const side=radians(point.bearing), nx=Math.cos(side), nz=-Math.sin(side);
+            const sign=Math.sign((point.x-q.x)*nx+(point.z-q.z)*nz);
+            if (!sign) continue;
+            let [a,b]=r.freeRun??[0,r.length];
+            for (const [i,g] of (item.via??[]).entries()) {
+                const at=nearest(r,r.choice?.guides?.find(e=>e.index===i)?.to??g);
+                if (at<=s) a=Math.max(a,at); else b=Math.min(b,at);
+            }
+            if (Math.min(s-a,b-s)<4) continue;
+            const pivot=r.stations.find(x=>x>a+.01&&x<b-.01&&Math.abs(x-s)<5)??s;
+            const before=a>.01?portion(r,0,a):[], after=b<r.length-.01?portion(r,b,r.length):[];
+            const left=portion(r,a,pivot), right=portion(r,pivot,b);
+            if ([...left,...right].some(c=>length(c)<3)) continue;
+            const current=await quality(r,item);
+            for (const amount of new Set([Math.min(spec.nudge,Math.max(.1,need+.12)),spec.nudge])) {
+                const dx=sign*amount*nx,dz=sign*amount*nz;
+                const move=await solve({kind:"move",curves:[...left,...right],pivot:left.length,points:[{x:dx,z:dz,y:0}]});
+                if (!move.adjusted) continue;
+                const route={...r,...measure([...before,...move.curves,...after])};
+                const trial=new Map(routes).set(name,route);
+                const next=encounters(trial,site,spec);
+                if (violations(next).length>=violations(pass).length ||
+                    violations(next).some(x=>x.a===p.a&&x.b===p.b)) continue;
+                const score=await quality(route,item);
+                if (score.cost>current.cost+1 || score.radius!=null &&
+                    score.radius<Math.min(current.radius??Infinity,item.preferredRadius??(r.mode==="rail"?240:120))*.95) continue;
+                const issues=(await review(trial,site,spec,next,false)).issues;
+                if (issues.some(i=>!baseline.some(j=>i.kind===j.kind&&i.route===j.route&&i.object===j.object&&
+                    i.a===j.a&&i.b===j.b&&severity(i)<=severity(j)+.01))) continue;
+                const cost=amount+(score.cost-current.cost)+(r.mode==="rail"?spec.nudge:0);
+                if (!best || cost<best.cost) best={name,cost,route,next,issues,change:{station:round(pivot),dx:round(dx),dz:round(dz)}};
+                break;
+            }
+        }
+        if (best) {
+            const {name,route,next,change}=best;
+            baseline=best.issues;
+            route.choice={...route.choice,nudge:change};
+            route.solvers.push("Move");
+            routes.set(name,route);
+            references.set(name,route);
+            locked.add(name);
+            pass=next;
+        }
+    }
+}
+
 export async function improve(routes,site,spec) {
     const changes=[];
     if (spec.resolve===false) return {...encounters(routes,site,spec),changes};
     const specs=new Map(spec.routes.map(r=>[r.id,r]));
+    if (spec.nudge>0) await nudge(routes,site,spec,specs);
     const canFit=r=>{
         if (!r || r.existing) return false;
         const intent=specs.get(r.id);
         return !intent.lockHeight && intent.grade==null && intent.rise==null &&
-            intent.kind!=="loop" && !intent.via?.some(p=>p.y!=null || p.offset!=null);
+            !r.solvers.includes("LoopSolver") && !intent.via?.some(p=>p.y!=null || p.offset!=null);
     };
     function use(r,curves,s,maxGrade) {
         r.curves=curves;
@@ -316,7 +392,20 @@ export async function improve(routes,site,spec) {
     return {...pass,changes};
 }
 
-export async function review(routes,site,spec,pass) {
+function severity(i) {
+    switch (i.kind) {
+        case "clearance": return i.required-i.actual;
+        case "layer-order": return i.required+i.actual;
+        case "grade": return i.actual-i.limit;
+        case "fixed-height": return Math.abs(i.actual-i.grade);
+        case "kink": return i.degrees;
+        case "grade-break": return Math.abs(i.change);
+        case "barriers": return i.overlap;
+        default: return 0;
+    }
+}
+
+export async function review(routes,site,spec,pass,measureAlignment=true) {
     const issues = [], crossings = [], metrics = new Map();
     function flag(kind,at,message,data) {
         issues.push({number:issues.length+1,kind,at:point(at),message,...data});
@@ -373,8 +462,12 @@ export async function review(routes,site,spec,pass) {
         if (max>limit+.005) flag("grade",peak.p,id+" reaches "+round(max)+"%. The "+route.mode+" target is "+limit+"%.",
             {route:id,actual:round(max),limit,station:round(peak.s)});
         const desired = spec.routes.find(r=>r.id===id);
+        if (measureAlignment && desired) {
+            const q=await quality(route,desired);
+            metrics.get(id).alignment={...route.choice,minRadius:q.radius==null?null:round(q.radius),reversals:q.reversals};
+        }
         const average = (endpoint(route,true).y-endpoint(route,false).y)*100/route.length;
-        if (desired?.grade!=null && Math.abs(desired.grade-average)>.01)
+        if (!route.rampProfile && desired?.grade!=null && Math.abs(desired.grade-average)>.01)
             flag("fixed-height",endpoint(route,true),id+" has fixed ends. Their average grade is "+round(average)+"%.",
                 {route:id,grade:desired.grade,actual:round(average)});
         flatten(route,span=>{

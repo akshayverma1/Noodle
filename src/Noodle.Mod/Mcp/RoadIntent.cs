@@ -165,7 +165,15 @@ namespace Noodle.Mod
             }
             if (mode == WorkMode.Split && (bool?)op["entry"] == true) Design.Edit("entry", Highways);
             Pick(op["from"], true);
-            if (Design.Pair || mode == WorkMode.Connect) Pick(op["to"], false);
+            if (mode == WorkMode.Split && op["followTo"] != null)
+            {
+                Design.Edit("followRoad", Highways);
+                var (guide, _, hit) = LocateAnchor(op["followTo"]);
+                if (!Design.TryFollowPoint(EntityManager, guide.Id, hit, false, out var point, out var reason))
+                    throw new InvalidOperationException(reason);
+                PickNetwork(point);
+            }
+            else if (Design.Pair || mode == WorkMode.Connect) Pick(op["to"], false);
             void Values(Action<string> edit, params string[] keys)
             {
                 foreach (string key in keys)
@@ -210,7 +218,7 @@ namespace Noodle.Mod
             }
             if ((bool?)op["reverse"] == true) Edit("copyOpposite");
             Values(Edit, "lanes", "taper", "run", "gap", "rampAngle", "bend", "rise", "grade", "smoothing",
-                "along", "across", "height", "stiffness", "reach");
+                "along", "across", "height", "stiffness", "reach", "refit");
             if (type != null) Edit("set-" + (mode == WorkMode.Split ? "secondRoad:" : "firstRoad:") + type.Index);
             if (mode == WorkMode.Split && Design.Pick.First.Rail == false && !Design.Pick.First.Path &&
                 (bool?)op["separateBarriers"] == true)

@@ -4,9 +4,40 @@
 import { flip, length, measure, nearest, station, tangent } from "./curve.mjs";
 import { encounters, review } from "./review.mjs";
 import { resolveRoutes } from "./intent.mjs";
-import { round } from "./site.mjs";
+import { distance, round } from "./site.mjs";
 
-export async function nativeReview({model,site,spec},alignment) {
+// The game can make an internal lane steeper than either approach.
+// Identify the deck by its incident sections. Older previews only have
+// the native node, normally the centroid of the physical road ends.
+function laneGrades(model,alignment,profiles,issues) {
+    const result=[];
+    const routes=new Map(model.routes.map(r=>[r.id,r]));
+    for (const p of profiles) {
+        if (!p.lanes || !Number.isFinite(p.peakLaneGrade)) continue;
+        const names=p.sections?.map(i=>model.sections[alignment[i]?.part]?.route);
+        let closest=Infinity, index;
+        for (const [i,j] of model.junctions.entries()) {
+            if (names && !j.approaches.every(a=>names.includes(a.route))) continue;
+            const at=j.mouths.reduce((sum,m)=>({x:sum.x+m.x/j.mouths.length,z:sum.z+m.z/j.mouths.length}),{x:0,z:0});
+            const d=Math.min(distance(p.at,at),distance(p.at,j.at));
+            if (d<closest && d<=(names ? j.length : .25)) { closest=d; index=i; }
+        }
+        if (index==null) continue;
+        const j=model.junctions[index];
+        const limit=Math.min(...j.approaches.map(a=>routes.get(a.route)?.limit??Infinity));
+        if (!Number.isFinite(limit)) continue;
+        const actual=round(p.peakLaneGrade);
+        result.push({index,peakLaneGrade:actual,laneGradeLimit:limit});
+        if (actual>limit+.005) {
+            const name=j.id??j.route;
+            issues.push({number:issues.length+1,kind:"junction-grade",at:p.at,route:name,actual,limit,
+                message:"An internal lane at "+name+" reaches "+actual+"%. The target is "+limit+"%. Try a flatter junction or a longer approach."});
+        }
+    }
+    return result;
+}
+
+export async function nativeReview({model,site,spec},alignment,profiles=[]) {
     const byPart=new Map();
     const actual=new Map();
     for (const segment of alignment) {
@@ -39,7 +70,9 @@ export async function nativeReview({model,site,spec},alignment) {
         }
         if (!pieces.length) continue;
         const curves=pieces.sort((a,b)=>a.s-b.s).flatMap(x=>x.curves);
-        actual.set(r.id,{...path,...measure(curves)});
+        // Retain the authored choices (including Move), but measure the
+        // actual curvature, reversals and grades of the game preview.
+        actual.set(r.id,{...path,...measure(curves),choice:r.alignment});
     }
     if (missing.length) return {missing,warning:"Unmatched preview sections. Inspect the game view."};
     // Keep junction distances aligned with the actual native cuts.
@@ -51,7 +84,8 @@ export async function nativeReview({model,site,spec},alignment) {
     for (const j of pass.joins) j.combined=model.junctions.some(f=>f.route===j.a && f.parent===j.b);
     const {issues,crossings,metrics}=await review(actual,site,spec,pass);
     for (const issue of model.issues) if (issue.kind==="junction-slope") issues.push({...issue,number:issues.length+1});
-    return {issues,crossings,structureChanges:changed,
+    const junctions=laneGrades(model,alignment,profiles,issues);
+    return {issues,crossings,structureChanges:changed,junctions,
         routes:[...metrics].filter(([id])=>actual.has(id)).map(([id,stat])=>({id,...stat,length:round(actual.get(id).length)}))};
 }
 
@@ -96,7 +130,9 @@ export function measuredModel(model,alignment,review,supports,stage) {
         return {...r,...stats.get(r.id),sections:ordered,start:first[0],end:last[3],
             startBearing:round(tangent(first,0).bearing),endBearing:round(tangent(last,1).bearing)};
     });
-    const measured={...model,stage,nodes,sections,routes,crossings:review.crossings,
+    const junctions=model.junctions.slice();
+    for (const {index,...profile} of review.junctions??[]) junctions[index]={...junctions[index],...profile};
+    const measured={...model,stage,nodes,sections,routes,junctions,crossings:review.crossings,
         issues:review.issues.map(i=>i.sections ? {...i,sections:remap(i.sections)} : i)};
     if (supports) {
         measured.supportStage=review.supports?.stage??stage;

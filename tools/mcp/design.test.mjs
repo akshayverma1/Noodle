@@ -8,7 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { intent, intentSchema, networkModel } from "./design-schema.mjs";
 import { design, flat, mergeIntent, operation } from "./model.mjs";
-import { measure, station, portion, tangent } from "./curve.mjs";
+import { flip, measure, nearest, station, portion, tangent } from "./curve.mjs";
 import { step } from "./schema.mjs";
 import { svg } from "./svg.mjs";
 import { bindIntent, exportIntent } from "./bindings.mjs";
@@ -137,6 +137,21 @@ test("an entrance follows its named parent in reverse construction order",async(
     assert.ok(Math.abs(a.end.x-station(base,-240).x)<.01);
     assert.equal(m.nodes.filter(x=>x.degree===3).length,1);
 });
+test("a free ramp follows the bend, holds its taper level, then eases into the requested travel grade",async()=>{
+    for (const entry of [false,true]) for (const height of [{grade:4},{grade:-4},{rise:8}]) {
+        const r={...exit,entry,taper:90,gap:.5,junction:"standard",...height,
+            ...(entry ? {from:undefined,to:{route:"highway",at:720},until:330} : {until:600})};
+        const v=await design({routes:[highway,r]});
+        const a=main(v,"exit");
+        const run=measure(a.sections.map(k=>v.sections[k].curve));
+        assert.ok(Math.abs(station(run,entry?-45:45).grade)<.001);
+        if (height.grade!=null) {
+            assert.ok(Math.abs(a.maxGrade-4)<.005);
+            assert.ok(Math.abs(station(run,entry?-225:225).grade-height.grade)<.005);
+        } else assert.ok(Math.abs(a.end.y-a.start.y-8)<.001);
+        assert.ok(!v.issues.some(i=>i.kind==="fixed-height"));
+    }
+});
 test("follow, extend, reverse and compass navigation keep signed grades",async()=>{
     const m=await design({routes:[highway,
         {id:"beside",kind:"follow",network:"highway-3",along:"highway",side:"left",reverse:true,grade:4},
@@ -153,6 +168,148 @@ test("loop uses the crossing solver and checks its own vertical separation",asyn
     assert.equal(m.crossings.length,1);
     assert.equal(m.crossings[0].actual,9);
     assert.equal(m.issues.length,0);
+});
+test("a fixed or sliding departure can choose a curve, a straight run or a crossing loop",async()=>{
+    const spine={...road,id:"spine",from:{x:0,z:0},to:{x:550,z:0}};
+    const leg={...road,id:"leg",auto:true,from:{route:"spine",at:320},to:{x:458,z:-122,bearing:150}};
+    const locked=main(await design({routes:[spine,leg]}),"leg");
+    assert.equal(locked.start.x,320);
+    const loose=main(await design({routes:[{...leg,from:{...leg.from,slide:70}},spine]}),"leg");
+    assert.equal(loose.solvers[0],"AlignmentSolver");
+    assert.ok(loose.alignment.takeoff>=250 && loose.alignment.takeoff<320);
+    assert.ok(loose.alignment.minRadius>locked.alignment.minRadius);
+    for (const y of [20,-20]) {
+        const high={...road,id:"rise",auto:true,from:{x:0,z:0,bearing:90},to:{x:260,z:0,y,bearing:90}};
+        const direct=await design({routes:[{...high,allowLoop:false}]});
+        assert.ok(direct.issues.some(i=>i.kind==="grade"));
+        const auto=await design({routes:[high]});
+        assert.equal(auto.routes[0].solvers[0],"LoopSolver");
+        assert.ok(auto.routes[0].maxGrade<=6.005 && auto.crossings[0].actual>=9.99);
+    }
+});
+test("best fit keeps the better native curve when subdivision tightens the alternative",async()=>{
+    const turn={...road,from:{x:0,z:0,bearing:90},to:{x:150,z:150,bearing:35}};
+    const direct=(await design({routes:[turn]})).routes[0];
+    const search=(await design({routes:[{...turn,auto:true}]})).routes[0];
+    assert.ok(search.alignment.minRadius>=direct.alignment.minRadius-.01);
+    assert.equal(search.alignment.reversals,0);
+});
+test("live commands accept a curved ramp with its own grade and a full-run Smooth refit",()=>{
+    const from={edge:"2.1",t:.2},to={edge:"2.1",t:.8};
+    const ramp={kind:"ramp",from,followTo:to,grade:4,gap:.5};
+    assert.deepEqual(step.parse(ramp),ramp);
+    assert.equal(step.parse({kind:"smooth",from,to,refit:85}).refit,85);
+    assert.equal(step.parse({kind:"connect",from,to,shape:"auto"}).shape,"auto");
+});
+test("ramps can release at a picked point B or search and retain the connection to C",async()=>{
+    const first={...exit,taper:80,until:{x:65,z:0},gap:.5,junction:"standard"};
+    const draft=networkModel.parse(await design({routes:[first,highway]}));
+    const branch=main(draft,"exit");
+    const center=measure(draft.sections.filter(s=>s.route===highway.id).map(s=>s.curve));
+    const b=station(center,branch.alignment.release);
+    assert.ok(Math.abs(Math.hypot(branch.end.x-b.x,branch.end.z-b.z)-(branch.width+main(draft,"highway").width)/2-.5)<.03);
+    assert.ok(Math.abs(branch.endBearing-b.bearing)<.005);
+    const to={x:455,z:-100,bearing:120};
+    const auto=main(await design({routes:[highway,{...first,until:"auto",to}]}),"exit");
+    assert.ok(auto.alignment.release>=290 && auto.alignment.release<=center.length+.01);
+    assert.equal(auto.end.x,to.x);
+    assert.equal(auto.end.z,to.z);
+    assert.ok(auto.solvers.includes("AlignmentSolver"));
+    const nearEnd=main(await design({routes:[highway,{...first,until:"auto",to:{x:820,z:-115,bearing:105},
+        from:{route:"highway",at:"end",slide:280}}]}),"exit");
+    assert.ok(nearEnd.alignment.takeoff<center.length);
+    assert.ok(nearEnd.alignment.release>nearEnd.alignment.takeoff && nearEnd.alignment.release<=center.length+.005);
+    assert.throws(()=>intent.parse({routes:[{...first,run:30}]}),/run length/);
+    assert.throws(()=>intent.parse({routes:[{...first,until:"auto"}]}),/destination/);
+});
+test("a separate junction mouth follows an adjacent deck in either travel direction",async()=>{
+    const shared={junction:"landing",side:"front"};
+    const input={junctions:[{id:"landing",at:{x:0,z:0,y:7},bearing:"east",gap:.5,length:60}],
+        routes:[{...road,id:"approach",from:{x:-210,z:0,y:7},to:{junction:"landing"}},
+            {...road,id:"in",kind:"ramp",entry:true,from:{x:410,z:60,y:7,bearing:260},to:{...shared,order:0},along:"deck",until:95},
+            {...road,id:"out",kind:"ramp",from:{...shared,order:2},to:{x:390,z:-85,y:7,bearing:120},along:"deck",until:100},
+            {...road,id:"deck",from:{...shared,order:1},to:{x:400,z:-16,y:7,bearing:92}}]};
+    const m=networkModel.parse(await design(input));
+    const deck=main(m,"deck");
+    for (const name of ["in","out"]) {
+        const ramp=main(m,name);
+        assert.equal(ramp.solvers[0],"ParallelFit");
+        const start=name==="in"?ramp.end:ramp.start;
+        assert.equal(Math.abs(start.z-deck.start.z),10.5);
+        assert.equal(ramp.alignment.along,"deck");
+    }
+});
+test("joint guide fitting keeps a compact pair out of each other's way",async()=>{
+    const j={id:"split",at:{x:0,z:0},length:60,gap:.5,bearing:90};
+    const requests=[{...road,id:"base",from:{x:-300,z:0},to:{junction:"split"}},
+        ...[1,-1].map((sign,k)=>({...road,id:"arm"+k,from:{junction:"split",order:k},
+            via:[{x:165,z:sign*2}],to:{x:400,z:sign*48,bearing:90+sign*-12}}))];
+    const before=await design({junctions:[j],routes:requests});
+    assert.ok(before.issues.some(i=>i.kind==="clearance"));
+    const fitted=networkModel.parse(await design({junctions:[{...j,fit:12}],routes:requests}));
+    assert.equal(fitted.junctions[0].width,20.5);
+    assert.equal(fitted.issues.length,0);
+    for (const name of ["arm0","arm1"]) {
+        const r=main(fitted,name);
+        assert.deepEqual(r.start,main(before,name).start);
+        assert.deepEqual(r.end,main(before,name).end);
+        const [{from,to}]=r.alignment.guides;
+        assert.ok(Math.hypot(from.x-to.x,from.z-to.z)<=12.001);
+    }
+    assert.equal(requests[1].via[0].z,2);
+});
+test("five branches in both directions hold a half-metre gap beyond a compact split",async()=>{
+    const deck={id:"fork",at:{x:0,z:0,y:10},length:80,gap:.5,bearing:90};
+    const stem={...road,id:"stem",from:{x:-230,z:0,y:10},to:{junction:"fork"}};
+    const arms=[0,1,2,3,4].map(order=>{
+        const side=2-order;
+        const mouth={junction:"fork",side:"front",order};
+        const end={x:485,z:side*58,y:10,bearing:90-side*11};
+        const link=order===1 || order===2 ? {from:{...end,bearing:end.bearing+180},to:mouth} : {from:mouth,to:end};
+        return {...road,id:"arm"+order,via:[{x:184,z:side*8}],...link};
+    });
+    const routes=[stem,...arms];
+    const initial=await design({junctions:[deck],routes});
+    assert.equal(initial.issues.filter(i=>i.kind==="clearance").length,4);
+    const v=await design({junctions:[{...deck,fit:12}],routes});
+    assert.equal(v.issues.length,0);
+    assert.equal(v.junctions[0].width,52);
+    const runs=arms.map(r=>{
+        const cs=main(v,r.id).sections.map(k=>v.sections[k].curve);
+        return measure(r.to.junction?flip(cs):cs);
+    });
+    for (let i=1;i<runs.length;i++) for (let s=0;s<=200;s+=2) {
+        const p=station(runs[i-1],s);
+        const q=station(runs[i],nearest(runs[i],p));
+        assert.ok(Math.hypot(p.x-q.x,p.z-q.z)>=10.49);
+    }
+});
+test("guide fitting considers buildings while respecting the available movement",async()=>{
+    const city={...flat(),objects:[{object:"70.4",name:"Tower",at:{x:0,z:0,y:1},
+        size:{x:8,z:8,y:50},kind:"building",yaw:0}]};
+    for (const flex of [0,3,14]) {
+        const r={...road,from:{x:-210,z:0},to:{x:210,z:0},via:[{x:0,z:.5,flex}]};
+        const v=await design({routes:[r]},city);
+        assert.equal(v.issues.some(i=>i.object==="70.4"),flex<14);
+        const guide=v.routes[0].alignment.guides?.[0];
+        if (guide) assert.ok(Math.abs(guide.to.z-.5)<=flex+.001);
+        if (flex===14) assert.ok(Math.abs(guide.to.z)>=9);
+    }
+});
+test("Move clears a near miss only within the requested budget and keeps both contacts fixed",async()=>{
+    const city={...flat(),roads:[{...surveyed,curve:[[-15,10],[-5,9.5],[5,9.5],[15,10]].map(([x,z])=>({x,z,y:0}))}]};
+    const r={...road,from:{x:-200,z:0},to:{x:200,z:0}};
+    for (const nudge of [0,.1,1]) {
+        const m=networkModel.parse(await design({routes:[r],nudge},city));
+        const a=m.routes[0];
+        assert.equal(a.solvers.includes("Move"),nudge===1);
+        assert.equal(m.issues.length,nudge===1?0:1);
+        assert.equal(a.start.z,0);
+        assert.equal(a.end.z,0);
+        if (nudge===1) assert.ok(Math.abs(a.alignment.nudge.dz)<=nudge);
+    }
+    const pinned=await design({routes:[{...r,via:[{x:0,z:0}]}],nudge:1},city);
+    assert.ok(!pinned.routes[0].solvers.includes("Move"));
 });
 test("stations use arc length and retain exact native cubic tangents at cuts",async()=>{
     const model=await design({routes:[highway]});
@@ -348,6 +505,41 @@ test("an anchored fork reuses a shared logical game node without replacing its o
     assert.equal(model.routes[0].start.x,85);
     assert.equal(model.routes[0].start.y,10.85);
     assert.equal(model.issues.length,0);
+});
+
+test("native alignment measures changes to the curve without losing the chosen controls",async()=>{
+    const {nativeReview,measuredModel}=await import("./native-review.mjs");
+    const spec=intent.parse({routes:[{...road,from:{x:0,z:0,y:2},to:{x:95,z:0,y:2}}]});
+    const model=await design(spec,site);
+    const planned=model.routes[0].alignment;
+    assert.equal(planned.minRadius,null);
+    planned.nudge={station:50,dx:.5,dz:0};
+    const native=model.sections.map(s=>({...s,part:s.id,curve:structuredClone(s.curve)}));
+    native[0].curve[1].z+=3;
+    const review=await nativeReview({model,site,spec},native);
+    const output=networkModel.parse(measuredModel(model,native,review,undefined,"preview"));
+    assert.ok(output.routes[0].alignment.minRadius>0);
+    assert.deepEqual(output.routes[0].alignment.nudge,planned.nudge);
+    assert.equal(planned.minRadius,null);
+});
+
+test("a steep game lane inside a flat rail switch is reported separately from the approach grades",async()=>{
+    const {nativeReview,measuredModel}=await import("./native-review.mjs");
+    const junction={id:"switch",bearing:90,length:44,gap:.5,at:{x:0,z:0}};
+    const spec=intent.parse({junctions:[junction],routes:[
+        {...rail,id:"west",from:{x:-300,z:0},to:{junction:"switch"}},
+        ...[1,-1].map((sign,i)=>({...rail,id:"track"+i,from:{junction:"switch",order:i},to:{x:320,z:sign*48}}))]});
+    const model=await design(spec,site);
+    const native=model.sections.map(s=>({...s,part:s.id}));
+    const sections=model.routes.map(r=>r.id==="west"?r.sections.at(-1):r.sections[0]);
+    const profiles=[{at:{x:7.33,z:0,y:0},peakLaneGrade:4.285,lanes:8,sections}];
+    const review=await nativeReview({model,site,spec},native,profiles);
+    const measured=networkModel.parse(measuredModel(model,native,review,undefined,"preview"));
+    assert.equal(measured.junctions[0].peakLaneGrade,4.285);
+    assert.equal(measured.junctions[0].laneGradeLimit,1.5);
+    assert.ok(measured.routes.every(r=>r.maxGrade===0));
+    assert.ok(measured.issues.some(i=>i.kind==="junction-grade" && i.route==="switch"));
+    assert.equal(model.junctions[0].peakLaneGrade,undefined);
 });
 
 test("game export preserves travel order after native splits on reversed roads and maps the support IDs",async()=>{

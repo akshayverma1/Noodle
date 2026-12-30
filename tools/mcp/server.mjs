@@ -23,6 +23,7 @@ const server = new McpServer({ name: "noodle", version: "0.1.0" }, {
         "Offline Noodle project. Call draft with no arguments to reopen the network or change named routes and junctions. Review and export designs without running Cities II." : [
         "Design in the currently loaded Cities II city. Survey first, using overview for large sites. Work in metres, x and z on the ground, offset relative to terrain.",
         "Read the user's brief and images to choose the topology. Use locate for place names, survey for existing edges, and draft for a custom graph of named routes. Use distance along a named route instead of hand-placing nodes.",
+        "Use auto for a gentle connection, slide only where a takeoff may shift, and ramp along a curved route until a point or auto. For close parallel branches set the junction gap and fit together. Inspect alignment and clearance before building. Only use nudge for small optional corrections.",
         "Read numbered clearance, grade, building and barrier reports. Use review_design on a draft before build_design. When a fork needs a Super Node, keep its original taper. Use plan for individual in-game tool actions.",
         "Use route_corridor for a new alignment and plan for existing road edits. A port's to list indexes the other ports from zero. A map shows buried routes as dashed lines.",
         "Look at affected assets, grade and lane routes before applying. Preserve existing structures unless asked to change them. Never assume a batch rolled back. Survey and capture to verify."
@@ -190,7 +191,7 @@ async function gameDesign({city,design:id,map,geometry,allowSideEffects},options
             if (preview.built) delete preview.built.supports;
         }
         try {
-            result.measured=await nativeReview(record,curves);
+            result.measured=await nativeReview(record,curves,preview.built?.junctionProfiles??preview.junctionProfiles);
             let actual=columns;
             if (columns && result.measured.issues) {
                 const check=(items,issues)=>checkColumns(model,record.site,curves,items,issues);

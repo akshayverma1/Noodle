@@ -113,12 +113,35 @@ function* deckStations(model,alignment,cap) {
         const first=distance(a[0],cap.at)<distance(a[3],cap.at)?0:3;
         const last=distance(b[0],cap.at)<distance(b[3],cap.at)?0:3;
         if (distance(a[first],b[last])>.1 || distance(a[first],cap.at)>cap.size.x/2) return;
-        // Sample the existing native cubics, never displace the network.
-        for (const [c,end] of [[a,first],[b,last]]) {
-            const n=Math.ceil(length(c));
-            for (let i=c===a ? 0 : 1;i<n-5 && i<=65;i++) {
-                const t=end ? 1-i/n : i/n;
-                yield {...at(c,t),bearing:tangent(c,t).bearing};
+        // Native splits can leave a post stranded directly over a track.
+        // Follow the continuous deck, stopping at a fork, portal or width
+        // change. Ignore storage direction and stay within the same run.
+        for (const [span,start] of [[spans[0],first],[spans[1],last]]) {
+            const route=model.sections[span.part]?.route;
+            let current=span,end=start,remaining=65;
+            const seen=new Set(spans);
+            while (remaining>0) {
+                const c=current.curve,tail=c[3-end],n=Math.ceil(length(c));
+                const next=[];
+                if (n<remaining+6 && route && current.structure==="elevated") {
+                    for (const e of alignment) {
+                        if (seen.has(e)) continue;
+                        for (const k of [0,3]) if (distance(e.curve[k],tail)<.05 && Math.abs(e.curve[k].y-tail.y)<.05)
+                            next.push([e,k]);
+                    }
+                }
+                const [other,k]=next[0]??[];
+                const continuous=next.length===1 && other.structure===current.structure &&
+                    other.width===current.width && model.sections[other.part]?.route===route;
+                for (let i=current===spans[0]?0:1;i<=remaining && i<=n-(continuous?0:6);i++) {
+                    const t=end ? 1-i/n : i/n;
+                    yield {...at(c,t),bearing:tangent(c,t).bearing};
+                }
+                if (!continuous) break;
+                seen.add(other);
+                current=other;
+                end=k;
+                remaining-=n;
             }
         }
     }

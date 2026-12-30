@@ -47,6 +47,22 @@ test("a sloping deck carries the whole assembly to a clear station without chang
     assert.equal(leg.size.y,cap.at.y);
     assert.equal(JSON.stringify([falling,bench]),before);
 });
+test("a generated split can be crossed only along the same continuous elevated deck",()=>{
+    const span=(x,d)=>({...deck,structure:"elevated",curve:line(x,0,18.65,d,0)});
+    const first=span(0,-4),last=span(0,4),next=span(48,-44);
+    for (const [extra,count] of [
+        [[next],1],[[{...next,width:18}],0],[[{...next,structure:"surface"}],0],
+        [[{...next,part:1}],0],[[next,{...next,curve:line(4,0,18.65,29,20)}],0]
+    ]) {
+        const spans=[first,last,...extra,rail];
+        const {changes,proposed}=seatColumns(plan,flat(),spans,bench);
+        assert.equal(changes.length,count);
+        if (count) {
+            assert.ok(proposed[0].at.x>5.5);
+            assert.equal(checkColumns(plan,flat(),spans,proposed,[]).conflicts,0);
+        }
+    }
+});
 test("outdoor lots can need a support adjustment even when the deck passes far overhead",()=>{
     const site={...flat(),objects:[{object:"12.9",kind:"building",name:"Tennis Court",at:{x:0,z:0,y:0},size:{x:14,z:20,y:2},yaw:18}]};
     const spans=falling.slice(0,2);

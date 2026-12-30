@@ -4,6 +4,7 @@ import { distance, sample } from "./site.mjs";
 import { measure, length, split, flip, heading, radians, polar, turn, at, tangent, station, portion, nearest } from "./curve.mjs";
 import { solve } from "./solver.mjs";
 import { placeJunctions } from "./junction.mjs";
+import { fitGuides, guideChanges, structureCost } from "./alignment.mjs";
 
 export const directions = ["north","northeast","east","southeast","south","southwest","west","northwest"];
 const bearing = b => typeof b === "number" ? b : directions.indexOf(b)*45;
@@ -134,41 +135,72 @@ function endpointGrade(p, fixed) {
     return p?.link && !fixed ? p.grade : undefined;
 }
 
-// A parallel exit can stay on a curved alignment through the taper. Noodle
-// solves the lateral profile in a local frame. Map the endpoint derivatives
-// through the reference curve, including its curvature, to avoid chord kinks.
-function mapFork(curves, source, start, sign) {
-    const project = p => {
-        const q = station(source,start+sign*p.x);
-        const h = q.bearing+(sign===1 ? 0 : 180);
-        const pos = polar(q,h+90,-p.z);
-        return { ...pos,y:q.y+p.y,h,scale:1+p.z*q.curvature*sign,grade:q.grade*sign };
-    };
-    const handle = (q,p,control) => {
-        const a = polar(q,q.h,(control.x-p.x)*q.scale);
-        return {...polar(a,q.h+90,p.z-control.z),y:q.y+control.y-p.y+(control.x-p.x)*q.grade/100};
-    };
-    return curves.map(([a,b,c,d]) => {
-        const first = project(a), last = project(d);
-        return [plain(first), handle(first,a,b), handle(last,d,c), plain(last)];
-    });
+// In construction order both off- and on-ramps run away from the
+// shared end. A separately drawn deck already supplies the mouth offset.
+function rampGuide(spec, origin, routes, fraction) {
+    if (!spec.follow && !spec.along && spec.until==null) return;
+    const parent = routes.get(spec.along ?? origin.link?.route);
+    if (!parent) throw new Error("Choose a route to follow.");
+    const separate = spec.along && spec.along!==origin.link?.route;
+    const shared = origin.link?.deck;
+    const s = !separate ? origin.link.s : shared && parent.links?.start?.deck===shared ? 0 :
+        shared && parent.links?.end?.deck===shared ? parent.length : nearest(parent,origin);
+    const p = station(parent,s);
+    const sign = Math.abs(turn(p.bearing,origin.bearing+(spec.entry ? 180 : 0)))>90 ? -1 : 1;
+    const heading = p.bearing+(sign<0?180:0);
+    const lateral = (origin.x-p.x)*Math.cos(radians(heading))-(origin.z-p.z)*Math.sin(radians(heading));
+    const room = sign>0 ? parent.length-s : s;
+    if (room<.01) throw new Error("Pick a starting point with more road ahead.");
+    // When the branch slides, the usable length changes too. Search a
+    // fraction of the remaining run, always keeping B on the parent.
+    const min=Math.min(room,spec.taper??(separate?Math.min(30,room*.4):110));
+    const finish = spec.until==="auto" ? s+sign*(min+fraction*(room-min)) :
+        typeof spec.until==="object" ? nearest(parent,spec.until) :
+        spec.until!=null ? station(parent,spec.until).s :
+        s+sign*((spec.taper??(separate?0:110))+(spec.run??0) || room);
+    if ((finish-s)*sign<.01 || (finish-s)*sign>room+.005)
+        throw new Error("Choose a release point ahead of the ramp in construction order.");
+    return {parent,s,separate,lateral,finish:Math.max(0,Math.min(parent.length,finish))};
 }
 
-async function arm(spec, origin, type, entry, routes, left) {
+async function arm(spec, origin, type, entry, guide, left, release) {
     if (origin.bearing==null) throw new Error("Start a ramp on a route or supply the approach bearing.");
     const direction = (spec.side ? spec.side==="right" : !left) ? 1 : -1;
-    const offset = direction*((origin.width ?? type.width)/2+type.width/2+(spec.gap ?? 4));
-    const source = routes.get(origin.link?.route);
-    const follow = spec.follow && source;
     const sign = entry ? -1 : 1;
-    const request = { kind:"ramp",points:[follow ? {x:0,z:0,y:0,bearing:90} : entry ? opposite(origin) : origin],
-        taper:spec.taper ?? 110, run:spec.run ?? 0, angle:spec.angle ?? 0, turn:(spec.turn ?? 0)*sign,
-        mouth:(spec.mouth ?? 0)*direction*sign, offset:offset*sign,
-        grade:follow ? 0 : spec.grade ?? origin.grade ?? 0 };
-    if (!follow) request.grade*=sign;
-    let {curves,solver} = await solve(request);
-    if (follow) curves = mapFork(curves,source,origin.link.s,sign);
-    return {curves:entry ? flip(curves) : curves,solver};
+    const width = guide?.parent.width ?? origin.width ?? type.width;
+    const gap = spec.gap ?? 4;
+    let offset = direction * sign * ((width+type.width)/2+gap);
+    let mouth = (spec.mouth ?? 0)*direction*sign;
+    const taper=spec.taper??110;
+    const run=guide ? Math.abs(release-guide.s)-taper : spec.run??0;
+    // With a free tip and room beyond the taper, use Ramp's own vertical
+    // eases. Grade in a design is signed in the direction of travel.
+    const afterTaper=run>.01 && !(entry?spec.from:spec.to) && (spec.grade!=null || spec.rise!=null);
+    const rise=afterTaper && spec.rise!=null ? spec.rise*sign : undefined;
+    let result, rampProfile=afterTaper;
+    if (guide) {
+        const {parent,s,separate,lateral} = guide;
+        if (separate) {
+            mouth = lateral;
+            offset = spec.gap==null ? mouth : (Math.sign(lateral)||direction*sign)*((width+type.width)/2+gap);
+        }
+        const constant = Math.abs(offset-mouth)<.005;
+        rampProfile=afterTaper && !constant;
+        result = await solve({kind:constant?"follow":"curvedRamp",curves:portion(parent,s,release),
+            mouth,offset,width:type.width,taper,angle:spec.angle??0,
+            grade:rampProfile && spec.grade!=null ? spec.grade*sign : undefined,rise});
+        if (separate) {
+            const [a,b] = result.curves[0];
+            if (distance(a,origin)>.05) throw new Error("The selected mouth is not beside this stretch.");
+            // Keep the real mouth exactly, even with rounded survey data.
+            for (const k of ["x","z","y"]) { b[k]+=origin[k]-a[k]; a[k]=origin[k]; }
+        }
+    } else {
+        result = await solve({kind:"ramp",points:[entry?opposite(origin):origin],
+            taper,run,angle:spec.angle??0,turn:(spec.turn??0)*sign,
+            mouth,offset,grade:(spec.grade??origin.grade??0)*sign,rise});
+    }
+    return {curves:entry ? flip(result.curves) : result.curves,solver:result.solver,rampProfile};
 }
 
 // Preserve tangents when changing the height of a route. VerticalCurve
@@ -183,7 +215,7 @@ export async function profile(path, pins, entry, exit) {
     });
 }
 
-async function routeFor(spec, routes, edgeMap, site, options, junctions) {
+async function routeFor(spec, routes, edgeMap, site, options, junctions, release) {
     if (spec.kind==="existing") return existing(spec,edgeMap);
     let from = resolve(spec.from,true,routes,edgeMap,site,junctions), to = resolve(spec.to,false,routes,edgeMap,site,junctions);
     const via = (spec.via ?? []).map(p=>resolve(p,true,routes,edgeMap,site));
@@ -191,7 +223,10 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions) {
     const type = networkType(spec,site);
     const limit = spec.maxGrade ?? options[type.mode+"Grade"] ?? (type.mode==="rail" ? 1.5 : 6);
     const solvers = [];
-    let head = [], tail = [], body = [];
+    const choice = {};
+    if (spec.from?.slide) choice.takeoff = from.link.s;
+    if (spec.to?.slide) choice.landing = to.link.s;
+    let head = [], tail = [], body = [], rampProfile = false;
     const first = from, last = to;
     if (spec.kind==="follow") {
         const ref = routes.get(spec.along);
@@ -213,7 +248,14 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions) {
             from = {...from,bearing:from.bearing ?? h};
         }
         if (spec.kind==="ramp") {
-            const result = await arm(spec, spec.entry ? to : from,type,spec.entry,routes,site.leftHandTraffic);
+            const origin = spec.entry ? to : from;
+            const guide = rampGuide(spec,origin,routes,release);
+            if (guide) {
+                choice.along = guide.parent.id;
+                choice.release = guide.finish;
+            }
+            const result = await arm(spec, origin,type,spec.entry,guide,site.leftHandTraffic,choice.release);
+            rampProfile = result.rampProfile;
             solvers.push(result.solver);
             if (spec.entry) { tail = result.curves; to = end(measure(tail),false); }
             else { head = result.curves; from = end(measure(head),true); }
@@ -222,7 +264,8 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions) {
             const result = await solve({kind:spec.kind==="loop" ? "loop" : "connect",points:[from,...via,to],
                 width:type.width,bend:spec.bend,straight:spec.straight,eased:spec.eased ?? options.eased,
                 entry:endpointGrade(from),exit:endpointGrade(to),ease:spec.ease,
-                radius:spec.radius,right:spec.side ? spec.side==="right" : undefined,
+                auto:spec.auto,preferredRadius:spec.preferredRadius,rail:type.mode==="rail",foot:type.mode==="path",
+                allowLoop:spec.allowLoop ?? spec.kind!=="ramp",radius:spec.radius,right:spec.side ? spec.side==="right" : undefined,
                 over:spec.crossing!=="under",clearance:spec.clearance,limit});
             body = result.curves;
             solvers.push(result.solver);
@@ -230,10 +273,12 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions) {
     }
     const curves = head.concat(body,tail);
     if (!curves.length) throw new Error("Supply the required start and destination.");
-    const route = {id:spec.id,...type,limit,links,solvers,quay:spec.quay,...measure(curves)};
+    const route = {id:spec.id,...type,limit,links,solvers,choice,quay:spec.quay,...measure(curves)};
+    if (spec.kind==="ramp") route.freeRun=[measure(head).length,route.length-measure(tail).length];
     const a = end(route,false), b = end(route,true);
     const specified = spec.grade!=null || spec.rise!=null;
-    if (specified || spec.profile==="terrain" || via.some((p,i)=>spec.via[i].y!=null || spec.via[i].offset!=null) ||
+    if (rampProfile) route.rampProfile = true;
+    else if (specified || spec.profile==="terrain" || via.some((p,i)=>spec.via[i].y!=null || spec.via[i].offset!=null) ||
         spec.kind==="ramp" && (first && last) || spec.kind==="follow" && spec.lift!=null) {
         const delta = spec.rise ?? (spec.grade ?? 0)*route.length/100;
         let y0 = a.y+(spec.lift ?? 0), y1 = b.y+(spec.lift ?? 0);
@@ -267,8 +312,73 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions) {
     return route;
 }
 
+// A slide window is an allowance, never an instruction to move a pick.
+// Search each degree of freedom in turn, refining the best interval.
+async function choose(spec,routes,edges,site,options,junctions,score) {
+    const trial = (r,release) => routeFor(r,routes,edges,site,options,junctions,release);
+    const controls = [];
+    for (const k of ["from","to"]) {
+        const ref = spec[k];
+        if (!ref?.slide) continue;
+        const path = routes.get(ref.route);
+        const s = resolve(ref,k==="from",routes,edges,site,junctions).s;
+        controls.push({k,ref,s,min:Math.max(0,s-ref.slide),max:Math.min(path.length,s+ref.slide)});
+    }
+    if (spec.until==="auto") controls.push({k:"release",s:0,min:0,max:1});
+    const auto = spec.auto ?? (controls.length>0);
+    if (!controls.length && !auto) return trial(spec);
+    let best, failure;
+    const initial = Object.fromEntries(controls.map(c=>[c.k,c.s]));
+    const tried = new Set();
+    async function consider(values) {
+        const id = JSON.stringify(values);
+        if (tried.has(id)) return;
+        tried.add(id);
+        const r = {...spec};
+        for (const {k,ref} of controls) if (ref) r[k]={...ref,near:undefined,at:values[k]};
+        const motion = controls.reduce((d,c)=>d+(c.ref?Math.abs(values[c.k]-c.s):0),0);
+        // Fitting the chosen line to native sections can tighten a bend.
+        // Compare the original Connect curve again with the finished grade,
+        // approach and nearby structures. Keep a required loop intact.
+        for (const search of auto ? [true,false] : [false]) {
+            let route;
+            try { route = await trial({...r,auto:search},values.release); }
+            catch (err) { failure ??= err; continue; }
+            const q = await score(route,spec);
+            const {grades} = await solve({kind:"grades",curves:route.curves});
+            const over = Math.max(0,...grades.map(g=>Math.abs(g.grade??1e6)-route.limit));
+            const cost = q.cost + over*4 + .001*motion;
+            if (!best || cost < best.cost-1e-6) best = {values,cost,route};
+            if (!route.solvers.includes("AlignmentSolver")) break;
+        }
+    }
+    await consider(initial);
+    for (const scale of [1,.25]) for (const c of controls) {
+        const centre = best?.values??initial;
+        const step=(c.max-c.min)*scale/6;
+        const start=scale===1 ? c.min : centre[c.k]-3*step;
+        for (let i=0; i<=6 && step>.01; ++i) {
+            const at = Math.min(c.max,Math.max(c.min,start+i*step));
+            await consider({...centre,[c.k]:at});
+        }
+    }
+    if (!best) throw failure;
+    return best.route;
+}
+
+export function quality(route,spec) {
+    return solve({kind:"quality",curves:route.curves,preferredRadius:spec.preferredRadius,
+        rail:route.mode==="rail",foot:route.mode==="path"});
+}
+
 export async function resolveRoutes(spec,site) {
     const edges = new Map(site.roads.map(e=>[e.edge,e]));
+    const penalty=structureCost(site);
+    const score=async(route,r)=>{
+        const q=await quality(route,r);
+        if (route.width) q.cost+=penalty(route);
+        return q;
+    };
     const junctions = placeJunctions(spec,site,networkType,bearing);
     const pending = new Map(), routes = new Map();
     for (const route of spec.routes) {
@@ -280,11 +390,30 @@ export async function resolveRoutes(spec,site) {
         for (const [id,r] of pending) {
             const refs = [r.from?.route,r.to?.route,r.along,...(r.via ?? []).map(p=>p.route)].filter(Boolean);
             if (refs.some(name=>pending.has(name))) continue;
-            try { routes.set(id, await routeFor(r,routes,edges,site,spec,junctions)); }
+            try { routes.set(id, await choose(r,routes,edges,site,spec,junctions,score)); }
             catch (err) { throw new Error(id + " · " + err.message); }
             pending.delete(id);
         }
         if (pending.size===before) throw new Error("Circular references between " + [...pending.keys()].join(", ") + ". Start with a through route.");
+    }
+    if (spec.junctions?.some(j=>j.fit) || spec.routes.some(r=>r.via?.some(p=>p.flex))) {
+        const fit = r=>choose(r,routes,edges,site,spec,junctions,score);
+        const edits=await fitGuides(spec,routes,fit,score);
+        // Re-evaluate dependants in graph order so no child attaches to
+        // an obsolete parent curve after an upstream guide moved.
+        const affected=new Set();
+        for (const id of routes.keys()) {
+            const original=spec.routes.find(r=>r.id===id);
+            const r=edits.get(id)??original;
+            if ([r.from?.route,r.to?.route,r.along].some(k=>affected.has(k))) {
+                routes.set(id,await fit(r));
+                affected.add(id);
+            }
+            if (edits.has(id)) {
+                affected.add(id);
+                routes.get(id).choice.guides=guideChanges(original,r);
+            }
+        }
     }
     return routes;
 }
