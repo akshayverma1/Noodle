@@ -1160,8 +1160,11 @@ namespace Noodle.Mod
             if (!handle && (Design.Pick == null || Design.Placing || Design.AwaitingEnd || run || Replacing != Repick.None) && OverMap &&
                 GetRaycastResult(out Entity entity, out RaycastHit hit))
             {
-                HighwayPick.TryPick(EntityManager, entity, hit.m_HitPosition, Design.Mode,
-                    config.leftHandTraffic, out hover, out var message, Design.Entry, Snap, Anchor?.First.Track,
+                string message;
+                if (Design.FollowRamp && !ReplacingStart)
+                    Design.TryFollowPoint(EntityManager, entity, hit.m_HitPosition, Snap, out hover, out message);
+                else HighwayPick.TryPick(EntityManager, entity, hit.m_HitPosition, Design.Mode,
+                    config.leftHandTraffic, out hover, out message, Design.Entry, Snap, Anchor?.First.Track,
                     Anchor?.First.Path);
                 if (hover != null && run && Anchor != null)
                 {
@@ -1183,7 +1186,7 @@ namespace Noodle.Mod
                     hover = null;
                     message = Anchor.First.NextHint;
                 }
-                if (hover != null && Design.Pair && hover.Node == Anchor?.Node)
+                if (hover != null && Design.Pair && !Design.FollowRamp && hover.Node == Anchor?.Node)
                 {
                     hover = null;
                     message = pressed ? "Choose a different node for the other end." :
@@ -1198,7 +1201,7 @@ namespace Noodle.Mod
             bool chooseEnd = Design.Pair && Anchor != null;
             bool ghost = hover != null && Design.Mode != WorkMode.Move &&
                 (Replacing != Repick.None || !run && Design.Pick == null ||
-                chooseEnd && hover.Node != Design.Pick.Node && hover.Node != Design.EndPick?.Node);
+                chooseEnd && (Design.FollowRamp || hover.Node != Design.Pick.Node && hover.Node != Design.EndPick?.Node));
             var lastHover = chooseEnd && !ReplacingStart ? aimDesign?.EndPick : aimDesign?.Pick;
             if (ghost && (lastHover == null || lastHover.First.Id != hover.First.Id ||
                 hover.FollowEdge != lastHover.FollowEdge || hover.Node != lastHover.Node ||

@@ -5,7 +5,7 @@ using static System.Math;
 namespace Noodle.Core
 {
     /// <summary>One branch of a native fork, measured away from its common junction.</summary>
-    public sealed class ParallelFork
+    public sealed partial class ParallelFork
     {
         public ConnectPath Path { get; }
         public IReadOnlyList<NativeSegment> Segments { get; }

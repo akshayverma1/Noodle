@@ -75,6 +75,7 @@ namespace Noodle.Mod
         }
 
         internal bool Straight { get; private set; }
+        internal bool AutoFit { get; private set; }
         internal bool Loop { get; private set; }
         internal bool ReversedA { get; private set; }
         internal bool ReversedB { get; private set; }
@@ -307,7 +308,7 @@ namespace Noodle.Mod
             Path = null;
             Error = message;
             AutomaticBalance = true;
-            Loop = Straight = ReversedA = ReversedB = false;
+            AutoFit = Loop = Straight = ReversedA = ReversedB = false;
             alignment = null;
             pendingLoop = null;
             Right = AlignA = AlignB = true;
@@ -670,8 +671,10 @@ namespace Noodle.Mod
             else if (command == "reverseB" && !Straight && !Loop && B?.CurveBranch == true) ReversedB = !ReversedB;
             else if (command == "alignA" && A?.Transition != null) AlignA = !AlignA;
             else if (command == "alignB" && B?.Transition != null) AlignB = !AlignB;
-            else if (command == "straight" || command == "curve" || command == "loop")
+            else if (command == "straight" || command == "curve" || command == "loop" || command == "auto")
             {
+                AutoFit = command == "auto";
+                if (AutoFit) Bend = 0;
                 explicitShape = true;
                 Straight = command == "straight";
                 Loop = command == "loop";
@@ -733,7 +736,7 @@ namespace Noodle.Mod
                 case "defaults":
                     ResetOverrides();
                     ClearLaneChanges();
-                    Straight = Eased = false;
+                    AutoFit = Straight = Eased = false;
                     JoinAngle = null;
                     Spiral = DesignValue.DefaultSpiral; Transition = DesignValue.DefaultTransition; break;
                 default: return;
@@ -741,8 +744,19 @@ namespace Noodle.Mod
             Refit();
         }
 
+        internal bool TryCurve(LanePose a, LanePose b, out ConnectPath path) =>
+            AutoFit && Bend == 0
+                ? AlignmentSolver.TryConnect(a, b, out path, AlignmentSolver.Preference(A.Rail, A.Path),
+                    Grade, Eased, Transition * .01, AutoGradeLimit)
+                : ConnectSolver.TrySolve(a, b, out path, Straight, Grade, Bend, Eased, Transition * .01);
+
         private void Refit(bool keepContacts = false)
         {
+            if (AutoFit && B != null && !keepContacts)
+            {
+                if (Bend != 0) AutoFit = false;
+                else Loop = !CanJoinDirectly(JoinPose(true, true, CanReverseA), JoinPose(false, true, CanReverseB));
+            }
             if (!keepContacts && (!CentreMoved || !Loop || B == null || !(UseStockForkA || UseStockForkB) || JoinAngle.HasValue))
                 branchRetries = 0;
             if (!keepContacts) { HoldingPicks = false; pendingLoop = null; supportRetries = 0; }
@@ -766,9 +780,15 @@ namespace Noodle.Mod
             }
             else if (!RoadCurve && !CanJoinDirectly(a, b))
                 Error = "These lanes face away from the connection. Choose Loop to turn back.";
-            else if (!ConnectSolver.TrySolve(a, b, out var path, Straight, Grade, Bend, Eased, Transition * .01))
+            else if (!TryCurve(a, b, out var path))
             {
-                if (!RoadCurve) Error = "No fit for these lanes. Reduce bend or change the picks.";
+                if (AutoFit)
+                {
+                    Loop = true;
+                    if (!fitAtContacts) FitLoop(JoinPose(true, false, false), JoinPose(false, false, false),
+                        A.Runway(LaneA, true), B.Runway(LaneB, false));
+                }
+                else if (!RoadCurve) Error = "No fit for these lanes. Reduce bend or change the picks.";
             }
             else
                 Path = Profile(path);

@@ -71,8 +71,18 @@ namespace Noodle.Mod
             return !requireRecolor || painter;
         }
 
-        internal bool ToolLabelsMatch => toolKeys.Count == 9 && toolKeys.TrueForAll(k =>
-            k.Label == ShortcutLabel(k.Binding) && !Game.Input.Usages.TestAny(k.Binding.usages, Mod.Settings.ToggleToolbar.usages));
+        internal bool ToolLabelsMatch
+        {
+            get
+            {
+                var expected = new HashSet<WorkMode>();
+                foreach (var item in Mod.Settings.ToolBindings())
+                    if (!expected.Add(item.Mode)) return false;
+                if (!expected.Contains(WorkMode.SuperNode) || toolKeys.Count != expected.Count) return false;
+                return toolKeys.TrueForAll(k => expected.Remove(k.Mode) && k.Label == ShortcutLabel(k.Binding) &&
+                    !Game.Input.Usages.TestAny(k.Binding.usages, Mod.Settings.ToggleToolbar.usages));
+            }
+        }
 
         internal bool CheckLoopProfile()
         {
@@ -475,6 +485,9 @@ namespace Noodle.Mod
                 retryBend = new Bezier4x3(P(8, -460), P(65, -460), P(115, -442), P(148, -403));
                 courses.Add(RoadPlan.Course(retryBend, Entity.Null, Entity.Null, 0, 1));
                 types.Add(tool.Highways.Stock(2).Prefab);
+                followBend = new Bezier4x3(P(60, -805), P(125, -805), P(182, -783), P(218, -741));
+                courses.Add(RoadPlan.Course(followBend, Entity.Null, Entity.Null, 0, 1));
+                types.Add(tool.Highways.Stock(2).Prefab);
                 tool.TestPlan = new RoadPlan(types[0], courses.ToArray(), types: types.ToArray());
             }
             if (step == 12) Apply("Seed interaction cases");
@@ -737,6 +750,13 @@ namespace Noodle.Mod
                 tool.Session.Pick(b);
                 tool.Command("set-b:3");
                 tool.Command("balance");
+            }
+            if (step == 251) tool.Command("auto");
+            if (step == 256)
+            {
+                Need(tool.Session.AutoFit && tool.Pending?.Reference != null, "Best fit produced no road");
+                Mod.Log.Info("PASS Best fit at balanced highway contacts");
+                tool.Command("curve");
             }
             if (step == 260)
             {

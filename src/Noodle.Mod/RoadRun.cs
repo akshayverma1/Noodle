@@ -535,13 +535,15 @@ namespace Noodle.Mod
             }
             double? initial = Chain.BoundaryGrade(em, true);
             double? final = Chain.BoundaryGrade(em, false);
-            bool keepShape = Bend == 0 && Smoothing == DefaultSmoothing && !EvenGrade &&
+            bool keepShape = Bend == 0 && Smoothing == DefaultSmoothing && Refit == 0 && !EvenGrade &&
                 Alignment == LaneAlignment.Keep && Chain.KeepAlignedFork();
             NativeSegment[] fitted = null;
             var survey = new LanePose[count][];
             for (int i = 0; i < count; i++) survey[i] = Points(axes[i]);
-            if (!keepShape && !ThroughSolver.TrySmooth(knots, Bend, Eased, EvenGrade, initial, final, out fitted, out _, survey, Smoothing))
-                return "This section doubles back too sharply. Pick a shorter stretch or reduce the bend.";
+            if (!keepShape && !ThroughSolver.TryRefit(knots, Bend, Eased, EvenGrade, initial, final, out fitted,
+                out _, survey, Smoothing, Refit * .01, AlignmentSolver.Preference(Pick.First.Rail, Pick.First.Path)))
+                return Refit > 0 ? "Try a shorter stretch or reduce Refit to keep this turn." :
+                    "This section doubles back too sharply. Pick a shorter stretch or reduce the bend.";
             var positions = new Dictionary<Entity, float3>();
             positions.Add(Chain.End, em.GetComponentData<Node>(Chain.End).m_Position);
             var curves = new LanePose[count][];
@@ -549,7 +551,7 @@ namespace Noodle.Mod
             for (int i = 0; i < count; ++i)
             {
                 var curve = SmoothGuide[i] = keepShape ? axes[i] : RoadPlan.Cubic(fitted[i], false);
-                if (!EvenGrade)
+                if (!EvenGrade && Refit == 0)
                 {
                     // A new horizontal fit normally recomputes both grade handles.
                     // Retain all four original elevations, including at a fork.

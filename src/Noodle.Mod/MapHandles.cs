@@ -324,6 +324,12 @@ namespace Noodle.Mod
                     if (!Design.Adjusting) Add(Grip.Move, Design.Placed ? Design.Target : Design.Pick.Position);
                     return;
                 }
+                if (Design.FollowRamp)
+                {
+                    var lift = new float3(0, .45f, 0);
+                    Add(Grip.A, Design.Pick.Position + lift);
+                    if (Design.EndPick != null) Add(Grip.B, Design.EndPick.Position + lift);
+                }
                 if (Design.EditingRun)
                 {
                     var lift = new float3(0, .45f, 0);
@@ -397,14 +403,21 @@ namespace Noodle.Mod
                 // The inner pavement edges straddle the gap equally even
                 // when the two carriageways have different widths.
                 var inset = divide ? outward * (.5f * (Design.First.Width + (float)Design.Gap)) : default;
-                Add(Grip.Run, end - inset, direction, Design.Run);
+                if (!Design.FollowRamp) Add(Grip.Run, end - inset, direction, Design.Run);
                 // Changing the taper moves its end along both headings.
-                var step = math.lerp(forward, direction, (float)ParallelFork.TurnFraction);
+                var atMark = path.At(Design.Mark);
+                var step = Design.FollowRamp ? new float2((float)atMark.Tx, -(float)atMark.Ty) :
+                    math.lerp(forward, direction, (float)ParallelFork.TurnFraction);
                 Add(Grip.Taper, taper - inset, step / math.lengthsq(step), Design.Taper);
                 if (divide) SpaceLastPair(new float3(-direction.x, 0, -direction.y));
                 float clear = (divide ? Design.First : Design.Second).Width * .5f + 6;
                 if (divide) clear = math.max(clear, Clearance(taper));
                 var gap = math.lerp(taper, end, .5f) + outward * clear;
+                if (Design.FollowRamp)
+                {
+                    Add(Grip.Gap, end + outward * clear, branchNormal, Design.Gap);
+                    return;
+                }
                 Add(Grip.Gap, gap, divide ? branchNormal * 2 : side, Design.Gap);
                 if (divide)
                 {
@@ -531,7 +544,7 @@ namespace Noodle.Mod
                 {
                     var grip = handles[i];
                     var uv = grip.Viewport;
-                    if (uv.z <= 0 || Design.EditingRun && (grip.Kind == Grip.A || grip.Kind == Grip.B)) continue;
+                    if (uv.z <= 0 || (Design.EditingRun || Design.FollowRamp) && (grip.Kind == Grip.A || grip.Kind == Grip.B)) continue;
                     float distance = math.length(new float2(rect.x + uv.x * rect.width - screen.x,
                         rect.y + uv.y * rect.height - screen.y));
                     if (distance > radius || distance >= best || !CursorAt(screen, grip.Point, out var cursor)) continue;
@@ -619,7 +632,7 @@ namespace Noodle.Mod
                     if (drag.Kind == Grip.Gap)
                     {
                         value = Math.Max(Design.GapFloor, value);
-                        if (Snap && Design.Mode == WorkMode.Split && !Design.Pick.First.Rail && !Design.Pick.First.Path &&
+                        if (Snap && Design.Mode == WorkMode.Split && !Design.FollowRamp && !Design.Pick.First.Rail && !Design.Pick.First.Path &&
                             Math.Abs(value - Design.TangentGap) <= .25)
                             value = Design.TangentGap;
                     }

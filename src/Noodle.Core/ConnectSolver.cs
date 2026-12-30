@@ -7,7 +7,7 @@ namespace Noodle.Core
     /// <summary>Directed corners, free curves and straight chords.</summary>
     public static class ConnectSolver
     {
-        private const double SampleSpacing = .83;
+        internal const double SampleSpacing = .83;
         internal const int MaxSamples = 65536; // Bound preview allocations even for pathological fits.
         private static readonly double[] Fractions = { .26, .18, .35, .43, .10 };
 

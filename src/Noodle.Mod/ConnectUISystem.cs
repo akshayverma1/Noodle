@@ -69,14 +69,14 @@ namespace Noodle.Mod
         private struct PanelState
         {
             public bool active, toolbarOnly, straight, loop, right, comb, canBuild, canReset, snap, snapAxis, intersections;
-            public bool slide, holdingPicks, centreMoved, eased, advanced, autoAngle;
-            public double angle, angleA, angleB, reach, bearing, smoothing;
+            public bool slide, holdingPicks, centreMoved, eased, advanced, autoAngle, autoFit;
+            public double angle, angleA, angleB, reach, bearing, smoothing, refit;
             public bool mixedWidths, hasFork, alignForks;
             public int alignment;
             public bool flipCopy, spread, evenGrade, whole, corner, canMark, adjusting, canRetune, interiorMove;
             public double stiffness;
             public int affectedNodes, selectedNodes, slopeMode, nodeMode;
-            public bool splitNodes, junctionLevel;
+            public bool splitNodes, junctionLevel, canFollow, followRamp, followHeight;
             public int selectedArms;
             public float mouthGap;
             public int strokes;
@@ -574,7 +574,7 @@ namespace Noodle.Mod
                     d.Mode == WorkMode.SuperNode ? d.Junction.Nodes.Count > 0 : d.Pick != null,
                 placing = drawing ? !draft.Review : d.Mode == WorkMode.SuperNode ? !d.Junction.Ready : d.Placing || d.AwaitingEnd,
                 flipCopy = d.FlipCopy,
-                spread = d.Spread, reach = d.Reach, smoothing = d.Smoothing, evenGrade = d.EvenGrade, bearing = d.Bearing,
+                spread = d.Spread, reach = d.Reach, smoothing = d.Smoothing, refit = d.Refit, evenGrade = d.EvenGrade, bearing = d.Bearing,
                 mixedWidths = d.Chain?.MixedWidths == true, alignment = (int)d.Alignment,
                 hasFork = d.Chain?.HasDedicatedFork == true, alignForks = d.AlignForks,
                 whole = d.Whole, corner = d.Sharp, canMark = d.CanMark, adjusting = d.Adjusting,
@@ -582,6 +582,7 @@ namespace Noodle.Mod
                 canRetune = tool.CanRetune, stiffness = d.Stiffness,
                 selectedNodes = d.Mode == WorkMode.SuperNode ? d.Junction.Nodes.Count : d.Selection.Length,
                 splitNodes = d.Junction.Separate, junctionLevel = d.Junction.Level,
+                canFollow = d.CanFollow, followRamp = d.FollowRamp, followHeight = d.FollowHeight,
                 selectedArms = d.Junction.Arms.Count, mouthGap = d.Junction.Gap,
                 strokes = d.Site.Strokes.Count, brushSize = d.Site.Radius,
                 nodeMode = d.Mode == WorkMode.Move ? (int)tool.NodeMode : 0,
@@ -662,7 +663,7 @@ namespace Noodle.Mod
                 approachA = s.Path?.Crossing?.BendRadius(true) ?? 0, approachB = s.Path?.Crossing?.BendRadius(false) ?? 0,
                 editedA = s.Path?.Crossing?.BendEdited(true) ?? false, editedB = s.Path?.Crossing?.BendEdited(false) ?? false,
                 minApproach = s.Path?.Crossing?.BendMinimum ?? 0,
-                loop = s.Loop, right = d.Active ? d.Right : s.Right, radius = s.Radius, minimumRadius = s.MinimumRadius,
+                autoFit = s.AutoFit, loop = s.Loop, right = d.Active ? d.Right : s.Right, radius = s.Radius, minimumRadius = s.MinimumRadius,
                 slide = s.Slide, holdingPicks = s.HoldingPicks, centreMoved = s.CentreMoved, eased = drawing ? draft.Eased : d.Active ? d.Eased : s.Eased, advanced = tool.Advanced,
                 angle = s.Angle, angleA = s.AngleA, angleB = s.AngleB, autoAngle = !s.JoinAngle.HasValue,
                 shiftA = s.ShiftA, shiftB = s.ShiftB, roomA = s.RoomA, roomB = s.RoomB,

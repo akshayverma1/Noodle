@@ -10,10 +10,19 @@ namespace Noodle.Core
         public static bool TrySmooth(IReadOnlyList<LanePose> original, double bend, bool eased, bool evenGrade,
             double? startGrade, double? endGrade, out NativeSegment[] segments, out ConnectPath design,
             IReadOnlyList<LanePose[]> survey = null, double smoothing = 160)
+            => TryRefit(original, bend, eased, evenGrade, startGrade, endGrade, out segments, out design,
+                survey, smoothing, 0, 0);
+
+        // Smoothing length filters local imperfections. Freedom separately
+        // releases the old route towards a fresh fit between fixed contacts.
+        public static bool TryRefit(IReadOnlyList<LanePose> original, double bend, bool eased, bool evenGrade,
+            double? startGrade, double? endGrade, out NativeSegment[] segments, out ConnectPath design,
+            IReadOnlyList<LanePose[]> survey, double smoothing, double freedom, double preferredRadius)
         {
             segments = null;
             design = null;
-            if (!Valid(original) || !LanePose.Finite(startGrade ?? 0) || !LanePose.Finite(endGrade ?? 0)) return false;
+            if (!Valid(original) || !LanePose.Finite(startGrade ?? 0) || !LanePose.Finite(endGrade ?? 0) ||
+                !(freedom >= 0 && freedom <= 1)) return false;
             int last = original.Count - 1;
             if (survey != null)
             {
@@ -23,7 +32,31 @@ namespace Noodle.Core
                         survey[i][3].DistanceTo(original[i + 1]) > .03) return false;
             }
             var fit = new SpiralFit(original, eased, bend, smoothing, survey);
-            if (!fit.Solve() || !TrySolve(fit.Knots, out design, eased, lockStart: true, lockEnd: true)) return false;
+            if (!fit.Solve()) return false;
+            if (freedom > 0)
+            {
+                var a = original[0];
+                var b = original[last];
+                ConnectPath direct;
+                if (!(Math.Abs(bend) >= .01
+                    ? ConnectSolver.TrySolve(a, b, out direct, bend: bend, eased: eased)
+                    : AlignmentSolver.TryConnect(a, b, out direct, preferredRadius, eased: eased))) return false;
+                // Retain the winding of a loop. A short cut straight across
+                // a full turn is never an intermediate smoothing position.
+                if (survey != null && (!AlignmentQuality.TryMeasure(survey, out var measured) ||
+                    Math.Abs(measured.Sweep - AlignmentQuality.Measure(direct).Sweep) > Math.PI)) return false;
+                var at = new double[last + 1];
+                for (int i = 0; i < last; ++i)
+                    at[i + 1] = at[i] + (survey == null ? original[i].DistanceTo(original[i + 1]) : MeasureRun(survey[i]));
+                for (int i = 1; i < last; ++i)
+                {
+                    var p = fit.Knots[i];
+                    var q = direct.At(at[i] / at[last] * direct.Length);
+                    fit.Knots[i] = new LanePose(p.X + freedom * (q.X - p.X), p.Y + freedom * (q.Y - p.Y),
+                        p.Z, p.Tx, p.Ty);
+                }
+            }
+            if (!TrySolve(fit.Knots, out design, eased, lockStart: true, lockEnd: true)) return false;
             if (evenGrade)
                 design = design.WithVertical(VerticalCurve.Between(original[0].Z, original[last].Z,
                     design.Length, startGrade ?? 0, endGrade ?? 0));

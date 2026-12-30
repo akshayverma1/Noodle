@@ -20,7 +20,7 @@ namespace Noodle.Mod
         internal bool EditingRun => Mode == WorkMode.Smooth || Mode == WorkMode.Slope || CopyBeside;
         internal bool SnapSlope;
         internal bool ChangeNodes => Mode == WorkMode.Slope ? SlideNodes : nodeChoice ?? Mode == WorkMode.Smooth;
-        internal bool Pair => EditingRun || Mode == WorkMode.Merge;
+        internal bool Pair => EditingRun || Mode == WorkMode.Merge || FollowRamp;
         internal bool AwaitingEnd => Pair && Pick != null && EndPick == null;
         internal bool Placing => Mode == WorkMode.Move && Pick != null && !Placed;
         internal bool Placed { get; private set; }
@@ -37,7 +37,7 @@ namespace Noodle.Mod
             RouteFromAnchor(pickedStartLast).Between(em, pickedStartLast ? Pick : EndPick, pickedStartLast);
         internal RoadRun Chain;
         private const double DefaultSmoothing = 160, DefaultStiffness = 45;
-        internal double Reach, Bend, Smoothing = DefaultSmoothing, ElevationStep = 10;
+        internal double Reach, Bend, Smoothing = DefaultSmoothing, Refit, ElevationStep = 10;
         internal LaneAlignment Alignment;
         internal bool AlignForks = true;
         internal bool Spread = true, EvenGrade, Eased;
@@ -111,11 +111,11 @@ namespace Noodle.Mod
         {
             WorkMode.Move => !Spread || Whole || Stiffness != DefaultStiffness || Adjusting ||
                 Along != 0 || Across != 0 || Height != 0 || CanMark && Sharp != Corners.Contains(Pick.Node),
-            WorkMode.Smooth => !ChangeNodes || Smoothing != DefaultSmoothing || Bend != 0 || EvenGrade ||
+            WorkMode.Smooth => !ChangeNodes || Smoothing != DefaultSmoothing || Refit != 0 || Bend != 0 || EvenGrade ||
                 Alignment != LaneAlignment.Keep || !AlignForks,
             WorkMode.Slope => SlopeValuesChanged,
             WorkMode.Parallel => ChangeNodes || Gap != DefaultGap || Right != DefaultRight || FlipCopy,
-            WorkMode.Split => ArmValuesChanged || Gap != DefaultGap || Right != DefaultRight ||
+            WorkMode.Split => FollowRamp || ArmValuesChanged || Gap != DefaultGap || Right != DefaultRight ||
                 TangentRamp || RampAngle != 0 || RampChange.HasValue || SecondChoice == 0 && SplitLanes != DefaultSplitLanes,
             WorkMode.Divide => ArmValuesChanged || Gap != DefaultGap || OneWayDivide && SplitLanes != DefaultSplitLanes,
             WorkMode.Merge => ArmValuesChanged,
@@ -138,10 +138,12 @@ namespace Noodle.Mod
             Whole = EvenGrade = false;
             Spread = true;
             Smoothing = DefaultSmoothing;
+            Refit = 0;
             Alignment = LaneAlignment.Keep;
             AlignForks = true;
             Bearing = Bend = 0;
             Run = DefaultRun;
+            if (FollowRamp) SetFollow(false);
             Taper = DefaultTaper;
             TangentRamp = false;
             RampAngle = 0;
@@ -178,6 +180,7 @@ namespace Noodle.Mod
 
         internal void Clear(string message = "")
         {
+            FollowRamp = FollowHeight = false;
             SeparateBarriers = false;
             Junction.Clear();
             Site.Painting = false;
@@ -207,7 +210,8 @@ namespace Noodle.Mod
             if (Pair && Pick != null && (!replaceStart || EndPick != null))
             {
                 var anchor = replaceStart ? EndPick : Pick;
-                if (source.Node == anchor.Node) { Message = "Choose a different node for the other end."; return; }
+                if (FollowRamp ? math.distancesq(source.Position, anchor.Position) < .01f : source.Node == anchor.Node)
+                { Message = "Choose a different point for the other end."; return; }
                 if (Mode != WorkMode.Slope && !source.First.SameNetwork(anchor.First))
                 {
                     Message = anchor.First.NextHint;
@@ -236,8 +240,10 @@ namespace Noodle.Mod
                 Message = "";
                 return;
             }
+            bool keepFollow = FollowRamp && replaceStart;
             Clear();
             Pick = source;
+            if (keepFollow && CanFollow) SetFollow(true);
             if (Mode == WorkMode.Move && !source.Interior) Selection = new[] { source };
             // Input events can arrive before the first preview. Offer the
             // road-width allowance immediately, then refine it with the
@@ -267,6 +273,7 @@ namespace Noodle.Mod
 
         internal NetworkDesign Candidate(HighwayPick source, bool replaceStart = false)
         {
+            if (FollowRamp && !replaceStart) PrepareFollowSearch();
             var copy = (NetworkDesign)MemberwiseClone();
             if (copy.Pick == null || copy.Pair) copy.Select(source, replaceStart);
             return copy;
@@ -344,11 +351,12 @@ namespace Noodle.Mod
                     case "bend": Bend = number; break;
                     case "alignment": Alignment = (LaneAlignment)DesignValue.Whole(number, 0, 3); break;
                     case "smoothing" when number >= 0: Smoothing = number; break;
+                    case "refit" when number >= 0 && number <= 100: Refit = number; break;
                     case "run" when number >= 0: Run = number; break;
                     case "taper" when number > 0: Taper = number; break;
                     case "gap": SetGap(number); break;
-                    case "grade": Grade = number; ByHeight = false; break;
-                    case "rise": Rise = number; ByHeight = true; break;
+                    case "grade": Grade = number; ByHeight = FollowHeight = false; break;
+                    case "rise": Rise = number; ByHeight = true; FollowHeight = false; break;
                     case "along" when Pick != null: Along = (float)number; Placed = true; break;
                     case "across" when Pick != null: Across = (float)number; Placed = true; break;
                     case "height" when Pick != null: SetMoveHeight((float)number); break;
@@ -386,6 +394,8 @@ namespace Noodle.Mod
                 case "reach-": case "reach+": Reach = DesignValue.StepReach(Reach, command == "reach+"); break;
                 case "smoothing-": Smoothing = Math.Max(0, Smoothing - 10); break;
                 case "smoothing+": Smoothing += 10; break;
+                case "refit-": Refit = Math.Max(0, Refit - 5); break;
+                case "refit+": Refit = Math.Min(100, Refit + 5); break;
                 case "bend-": Bend -= 2; break;
                 case "bend+": Bend += 2; break;
                 case "copySame": FlipCopy = false; break;
@@ -397,6 +407,7 @@ namespace Noodle.Mod
                 case "g2": case "g3": Eased = command == "g3"; break;
                 case "entry": case "exit":
                     if (Mode != WorkMode.Split) break;
+                    if (FollowRamp && Entry != (command == "entry")) { EndPick = null; ClearRoutes(); }
                     Entry = command == "entry";
                     if (Pick != null) Pick = Pick.AsRamp(Entry);
                     if (Pick != null && (Pick.Out < SplitLanes || Pick.Out < 2 && RampChange < 0))
@@ -417,6 +428,7 @@ namespace Noodle.Mod
                     break;
                 case "left": Right = false; break;
                 case "right": Right = true; break;
+                case "followRoad": case "freeRamp": SetFollow(command == "followRoad"); break;
                 case "run-": Run = Math.Max(0, Run - 5); break;
                 case "run+": Run += 5; break;
                 case "taper-": if (Taper > 5) Taper -= 5; break;
@@ -428,12 +440,13 @@ namespace Noodle.Mod
                     break;
                 case "gap-": SetGap(DesignValue.Step(Gap, false, 1)); break;
                 case "gap+": SetGap(DesignValue.Step(Gap, true, 1)); break;
-                case "byGrade": ByHeight = false; break;
-                case "byHeight": ByHeight = true; break;
+                case "followHeight" when FollowRamp: FollowHeight = true; ByHeight = false; break;
+                case "byGrade": ByHeight = FollowHeight = false; break;
+                case "byHeight": ByHeight = true; FollowHeight = false; break;
                 case "grade-":
-                case "grade+": Grade = DesignValue.Step(Grade, command == "grade+", .5); ByHeight = false; break;
+                case "grade+": Grade = DesignValue.Step(Grade, command == "grade+", .5); ByHeight = FollowHeight = false; break;
                 case "rise-": case "rise+":
-                    Rise = DesignValue.Step(Rise, command == "rise+", ElevationStep); ByHeight = true; break;
+                    Rise = DesignValue.Step(Rise, command == "rise+", ElevationStep); ByHeight = true; FollowHeight = false; break;
                 case "lanes-": case "lanes+":
                     if (Pick != null) Edit("set-lanes:" + (SplitLanes + (command == "lanes+" ? 1 : -1)), catalog);
                     break;
@@ -507,7 +520,7 @@ namespace Noodle.Mod
             }
             else if (split)
             {
-                LaneAction = Pick.SharedRamp ? 0 : RampChange ?? AutomaticRampChange(catalog);
+                LaneAction = Pick.SharedRamp ? 0 : RampChange ?? (FollowRamp ? 0 : AutomaticRampChange(catalog));
                 if (ThroughCount < 1 || CommonCount < SplitLanes)
                     return "The main road needs at least one lane. Add lanes, keep the current count or choose a narrower ramp.";
                 if (LaneAction > 0)
@@ -651,7 +664,7 @@ namespace Noodle.Mod
             double otherStart = split ? FirstOffset : OneWayDivide ? Pick.LaneCentre(!Entry, true, 1) -
                 (Entry ? -1 : 1) * ParallelFork.OutsideLane(second.DrivingOffsets, !Entry) : Pick.LaneCentre(false, !Right, 1) +
                 ParallelFork.OutsideLane(second.DrivingOffsets, Right);
-            if (ByHeight && Run == 0 && Rise != 0)
+            if (ByHeight && Run == 0 && Rise != 0 && !FollowRamp)
                 return "Lengthen the straight run to change elevation. The taper stays level.";
             // On two-way highways the junction cut must also accommodate
             // opposing lanes. Give it the longer first curve so the game's
@@ -672,6 +685,11 @@ namespace Noodle.Mod
                     out other, approach, clearJunction, Bearing))
                     return "Lengthen the taper or reduce the turn or side offset.";
                 Other = other.Path;
+            }
+            else if (FollowRamp)
+            {
+                string error = Follow(em, start, approach, clearJunction, lift, out main);
+                if (error != null) return error;
             }
             else if (!ParallelFork.TryCreate(ForkSolver.Offset(origin, start), SecondOffset - start, Taper, Run, Grade,
                 lift, out main, approach, clearJunction, side * RampAngle))

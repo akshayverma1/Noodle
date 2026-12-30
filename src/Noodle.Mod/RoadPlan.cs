@@ -241,8 +241,7 @@ namespace Noodle.Mod
                 start = from.Pose;
                 end = to.Pose;
             }
-            else if (!ConnectSolver.TrySolve(start, end, out path, s.Straight, s.Grade, s.Bend,
-                s.Eased, s.Transition * .01))
+            else if (!s.TryCurve(start, end, out path))
                 return "The curve cannot reach both ends. Adjust the bend or try a loop.";
             else path = s.Profile(path, from.LevelRun, to.LevelRun, from.AllowsLevelNode, to.AllowsLevelNode,
                 from.ContactGrade(), to.ContactGrade());

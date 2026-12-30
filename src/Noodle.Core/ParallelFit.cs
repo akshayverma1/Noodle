@@ -7,6 +7,7 @@ namespace Noodle.Core
     public static class ParallelFit
     {
         public enum Problem { None, Fold, Fit }
+        internal static double OffsetScale(LanePose p, double offset) => 1 - offset * p.Curvature;
         // More than one native cubic can be needed for an original section.
         // Retain the index and parameter interval for direction and validation.
         // A circular join belongs to the preceding road's end station [1,1].
@@ -29,7 +30,7 @@ namespace Noodle.Core
             internal Sample(NativeSegment curve, double t, double d)
             {
                 var p = curve.At(t, out var ds);
-                double scale = 1 - d * p.Curvature, u = 1 - t;
+                double scale = OffsetScale(p, d), u = 1 - t;
                 Pose = new LanePose(p.X - p.Ty * d, p.Y + p.Tx * d, p.Z, p.Tx, p.Ty,
                     p.Curvature / scale);
                 Speed = ds * scale;

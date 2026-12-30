@@ -849,17 +849,19 @@ function vertical(s) {
     const grade = crossing && !s.over ? "Exit grade" : middle ? "Entry grade" : s.mode === 1 ?
         s.rail || s.path ? "Branch grade" : "Ramp grade" : s.path ? "Path grade" : s.mode === 6 ? s.rail ? "Track grade" : "Road grade" : "Outbound grade";
     return div("noodle-block noodle-elevation",
-        row("Elevation", toggle(option("Grade %", "byGrade", !rise, "Keep the same slope when you change the length."),
+        row("Elevation", toggle(
+            ...(s.followRamp ? [option("Match", "followHeight", s.followHeight, "Follow the height of the main route all the way to B.")] : []),
+            option("Grade %", "byGrade", !rise && !s.followHeight, "Keep the same slope when you change the length."),
             option("Height m", "byHeight", rise, "Keep the same height difference " + where + "."))),
         rise ? stepField(false, s.elevationStep) : null,
-        rise ? field("rise", label, s.rise, { range: amount(s.rise), tip: "Height change " + where + ". Positive values go up." })
+        s.followHeight ? null : rise ? field("rise", label, s.rise, { range: amount(s.rise), tip: "Height change " + where + ". Positive values go up." })
             : field("grade", grade, s.grade, { unit: "%", range: amount(s.grade, 10),
                 prefix: middle ? fieldButton("Auto", "gradeAuto", s.autoGrade,
                     "Recalculate the grade from the selected ends.", false, "Automatic grade") : null,
                 restore: middle && s.autoGrade ? () => command("gradeAuto") : null,
                 tip: crossing ? (s.over ? "Slope from A to the lower crossing." : "Slope from the lower crossing to B.") +
                     " The road eases into this grade and matches the slope at the join." :
-                    s.mode === 1 || s.mode === 2 ? "The junction stays level. The slope starts on the straight section." +
+                    s.mode === 1 || s.mode === 2 ? "The junction stays level. The slope starts after the taper." +
                         (s.onRamp ? " Positive values raise the free end." : "") :
                         "A 4% grade climbs 4 m in 100 m. Use a negative value to go downhill." }));
 }
@@ -926,9 +928,10 @@ function curveEnds(s) {
 function shape(s) {
     return stack("noodle-shape",
         shapeToggle(
-            option(named("curve", "Curve"), "curve", !s.loop && !s.straight, "Follow both lanes through a smooth bend, a U-turn or a 270° ramp around a crossing."),
+            option("Best fit", "auto", s.autoFit, "Compare smooth turns and straight runs. Use a loop if the ends face away."),
+            option(named("curve", "Curve"), "curve", !s.autoFit && !s.loop && !s.straight, "Follow both lanes through a smooth bend, a U-turn or a 270° ramp around a crossing."),
             option(named("straight", "Straight"), "straight", s.straight, "Join aligned ends directly, or cut straight across between opposite directions."),
-            option(named("loop", "Loop"), "loop", s.loop, "Turn back over or under the entry. Drag the circle to adjust the loop.")),
+            option(named("loop", "Loop"), "loop", s.loop && !s.autoFit, "Turn back over or under the entry. Drag the circle to adjust the loop.")),
         curveEnds(s),
         s.loop ? loopControls(s) : s.b && !s.straight ?
             field("bend", "Bend", s.bend, { range: amount(s.bend, 60),
@@ -1091,7 +1094,7 @@ function selectionPoints(s, c, picked, complete) {
     const row = (...parts) => div("noodle-row noodle-points noodle-secondary", ...parts);
     const line = () => div("noodle-point-line");
     const merge = s.mode === 6;
-    const kind = merge ? "open end" : s.mode ? "node" : "point";
+    const kind = merge ? "open end" : s.mode && !s.followRamp ? "node" : "point";
     const pick = h("span", null, "Pick " + kind);
     if (!picked) return row(pick, badge("A", true), h("span", null,
         merge ? "on a track, path or one-way road." : "on a road, track or path."));
@@ -1121,7 +1124,8 @@ function selectionPoints(s, c, picked, complete) {
 
 function pickPrompt(s) {
     switch (s.mode) {
-        case 1: return "Pick a point on a road, track or path for the new branch.";
+        case 1: return s.followRamp ? "Pick B farther along the main road, track or path." :
+            "Pick a point on a road, track or path for the new branch.";
         case 2: return "Pick the open end of a road, two-way track or path to split it.";
         case 9: return s.splitNodes ? "Pick a junction to separate." : s.picked ?
             "Pick another node to include in the junction." : "Pick the node to keep as the centre.";
@@ -1204,6 +1208,8 @@ function network(s, c, open) {
                         "Line up the centers of the lane groups.", "Line up the rightmost lanes looking from A to B."][i])))) : null,
             field("smoothing", "Smoothing length", s.smoothing, { min: 0, range: [0, Math.max(400, s.smoothing)], precision: 1,
                 tip: "Increase this to smooth out longer bends. Set 0 to pass through every node." }),
+            field("refit", "Refit", s.refit ?? 0, { ...bounded(0, 100), unit: "%", precision: 0,
+                tip: "At 0% keep the smoothed route. Raise this to reshape the whole stretch between the two fixed ends." }),
             field("bend", "Bend", s.bend, { range: amount(s.bend, 60),
                 tip: "Move the middle of the curve sideways. Both ends stay in place." }));
         return stack("noodle-network",
@@ -1262,7 +1268,11 @@ function network(s, c, open) {
     const floor = split ? s.gapFloor ?? 0 : 0;
     const first = split && (s.path || s.rail || s.sharedRamp) ? null : roadControl(s, c, "firstRoad", open, "role");
     const second = roadControl(s, c, "secondRoad", open, "role");
-    return stack("noodle-network", ramp,
+    const follow = split && (s.canFollow || s.followRamp) ? row(s.onRamp ? "Before the merge" : "After the split", toggle(
+        option("Straight", "freeRamp", !s.followRamp, "Set the branch angle and length of the straight section."),
+        option("Follow", "followRoad", s.followRamp, "Pick B on the main route. Keep the gap as it bends, then end the branch beside B."))) : null;
+    if (split && s.followRamp && s.placing) return stack("noodle-network", ramp, follow);
+    return stack("noodle-network", ramp, follow,
         s.oneWayDivide && s.rampLimit > 1 ? field("lanes", "Left lanes", n, {
             min: 1, max: s.rampLimit, whole: true, unit: "",
             tip: "Looking away from the selected end, assign lanes to the left road. The right road gets the rest.",
@@ -1295,18 +1305,18 @@ function network(s, c, open) {
                 div("noodle-summary", s.outbound + " outbound · " + s.inbound + " inbound"),
         div("noodle-block",
             field("gap", s.path ? "Path gap" : s.rail ? "Track gap" : split || s.oneWayDivide ? "Road gap" : "Median gap", s.gap, { min: floor, range: [floor, Math.max(s.gap, 60)],
-                prefix: split && !s.rail && !s.path ? fieldButton("Tangent", "tangentRamp", s.tangentRamp,
+                prefix: split && !s.followRamp && !s.rail && !s.path ? fieldButton("Tangent", "tangentRamp", s.tangentRamp,
                     s.tangentRamp ? "Go back to the gap you set before choosing Tangent." :
                         "Continue straight from the outside lane as the main road bends away. This sets the gap to " + format(s.tangentGap) + " m.") : null,
                 tip: s.path ? "Set the gap between the path edges." : s.rail ? "Set the gap between the outer edges of the tracks." : split ? "Set how far the ramp runs from the main road. A negative gap brings their edges closer together." :
                     "Space between the road edges. At zero, the edges touch." }),
-            split ? field("rampAngle", "Branch angle", s.rampAngle || 0, {
+            split && !s.followRamp ? field("rampAngle", "Branch angle", s.rampAngle || 0, {
                 ...bounded(0, 90), precision: .5, unit: "°", icon: "rotate",
                 tip: "Turn the straight run outwards on the selected side. Use 0° for a parallel branch." }) : null,
             ...(split ? [] : forkAlignment(s)),
             field("taper", split && s.tangentRamp ? "Level length" : "Taper length", s.taper, { min: .001, range: [1, Math.max(s.taper, 300)],
                 tip: split && s.tangentRamp ? "Set how far the ramp stays level before the slope starts." : "Allow more distance for a gentler split or merge." }),
-            field("run", "Straight run", s.run, { min: 0, range: [0, Math.max(s.run, 300)],
+            s.followRamp ? null : field("run", "Straight run", s.run, { min: 0, range: [0, Math.max(s.run, 300)],
                 tip: s.path ? "Set the length of straight path beyond the taper." : s.rail ? "Set the length of straight track beyond the taper." : "Set the length of the straight section beyond the taper." })),
         vertical(s));
 }
@@ -1573,7 +1583,7 @@ function Workspace({ state: s, catalog: c }) {
                 iconButton("Help", "help", () => open("help"), s.practice ? "See how this tool works or try a practice example." : "See how to use this tool and which shortcuts work here.", helpOpen),
                 iconButton("Close", "close", "collapse", "Keep your draft and return to the toolbar. Reopen this tool to continue.")),
             s.historyReview || mode === 10 ? null : h(QuickOptions, { state: s, history }),
-            (!mode || mode >= 5 && mode <= 8) && !s.historyReview ? selectionPoints(s, c, picked, complete) : null,
+            (!mode || s.followRamp || mode >= 5 && mode <= 8) && !s.historyReview ? selectionPoints(s, c, picked, complete) : null,
             s.historyReview || !prompt && !controls ? null : div("noodle-content",
                 prompt ? div("noodle-prompt", prompt) : null,
                 controls),

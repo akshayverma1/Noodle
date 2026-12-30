@@ -57,6 +57,7 @@ namespace Noodle.Mod
     public sealed partial class MapSmokeTest
     {
         private Bezier4x3 retryBend;
+        private Bezier4x3 followBend;
 
         // Test transient links without waiting for a real city's cleanup pass.
         private void CheckReplacementData()
@@ -188,6 +189,96 @@ namespace Noodle.Mod
             }
 
             editorChecks.Enqueue(("Empty upgrade data and live attachments", 0, step => CheckReplacementData()));
+            foreach (bool bend in new[] { false, true })
+            {
+                float3 end = default;
+                float2 direction = default;
+                editorChecks.Enqueue((bend ? "Follow a highway bend to an interior B with a 0.5 m gap" :
+                    "Follow a highway across three sections to an interior B", 33, step =>
+                {
+                    if (step == 0)
+                    {
+                        tool.Command("split");
+                        tool.Command("reset");
+                        tool.Command("defaults");
+                        anarchy(true);
+                        var edge = GradeEdge(bend ? retryBend.a : EditorRow(0, 0), true);
+                        var target = bend ? edge : GradeEdge(EditorRow(3, 0), false);
+                        var c = em.GetComponentData<Game.Net.Curve>(target).m_Bezier;
+                        end = MathUtils.Position(c, .88f);
+                        direction = math.normalize(MathUtils.Tangent(c.xz, .88f));
+                        Pick(edge, MathUtils.Position(em.GetComponentData<Game.Net.Curve>(edge).m_Bezier, .18f));
+                        tool.Command("followRoad");
+                        if (!d.AwaitingEnd || !d.FollowRamp) throw new Exception("Follow did not ask for B");
+                        if (!d.TryFollowPoint(em, target, end, false, out var pick, out var reason))
+                            throw new Exception(reason);
+                        tool.PickNetwork(pick);
+                        tool.Command("set-gap:0.5");
+                        tool.Command("set-taper:68");
+                    }
+                    if (step == 17)
+                    {
+                        if (!d.FollowRamp || d.Path == null || tool.Pending == null || !tool.CanBuild)
+                            throw new Exception(d.Message + " " + tool.BuildStatus);
+                        var p = d.Path.At(d.Path.Length);
+                        var offset = (d.Right ? 1 : -1) * (.5f * (d.First.Width + d.Second.Width) + .5f);
+                        var desired = end.xz + MathUtils.Right(direction) * (float)offset;
+                        if (math.distance(desired, new float2((float)p.X, -(float)p.Y)) > .04f ||
+                            p.Tx * direction.x - p.Ty * direction.y < .99999)
+                            throw new Exception("The ramp missed its chosen gap or the tangent at B");
+                        if (!d.FollowHeight || Math.Abs(p.Z-end.y) > .05)
+                            throw new Exception("The ramp did not match the height at B");
+                        tool.Command("set-grade:4");
+                    }
+                    if (step == 33)
+                    {
+                        if (!tool.CanBuild || d.FollowHeight || !d.FollowRamp || Math.Abs(d.Grade-4)>.01 ||
+                            d.Rise<=0 || d.Path == null)
+                            throw new Exception("The rising ramp lost its guide or grade. " + tool.BuildStatus);
+                        tool.Command("followHeight");
+                        if (!d.FollowHeight) throw new Exception("Could not return to matching height");
+                        tool.Command("freeRamp");
+                        if (d.Pair || d.FollowHeight || d.EndPick != null || d.Pick == null)
+                            throw new Exception("Free ramp lost A or retained B");
+                        tool.Command("reset");
+                    }
+                }));
+            }
+            editorChecks.Enqueue(("Build a rising Follow ramp on a bend, verify both traffic paths", 42, step =>
+            {
+                if (step == 0)
+                {
+                    tool.Command("split");
+                    tool.Command("reset");
+                    tool.Command("defaults");
+                    anarchy(true);
+                    var edge = GradeEdge(followBend.a, true);
+                    Pick(edge, MathUtils.Position(followBend, .2f));
+                    tool.Command("followRoad");
+                    if (!d.TryFollowPoint(em, edge, MathUtils.Position(followBend,.9f), false, out var pick, out var reason))
+                        throw new Exception(reason);
+                    tool.PickNetwork(pick);
+                    tool.Command("set-gap:0.5");
+                    tool.Command("set-taper:70");
+                    tool.Command("set-grade:4");
+                }
+                if (step == 18)
+                {
+                    fork = tool.Pending;
+                    if (fork == null || !d.FollowRamp || d.EndPick == null || d.Rise <= 0)
+                        throw new Exception("No rising Follow ramp. " + tool.BuildStatus);
+                    Apply("Commit a curved Follow ramp");
+                }
+                if (step == 42)
+                {
+                    var a = GradeEdge(followBend.a, true);
+                    var through = GradeEdge(followBend.d, false);
+                    var end = GradeEdge(fork.Courses[fork.Courses.Length - 1].m_Curve.d, false);
+                    if (end == through || !PathProbe.Check(World, a, through, out _) || !PathProbe.Check(World, a, end, out _))
+                        throw new Exception("Through or ramp path missing after Follow");
+                    tool.Command("reset");
+                }
+            }));
             editorChecks.Enqueue(("Two-lane one-way bend, build, remove, replace, rebuild", 150, step =>
             {
                 if (step == 0)

@@ -197,7 +197,7 @@
 .noodle-policy { margin-top: var(--noodle-space-xs); }
 .noodle-policy .noodle-toggle, .noodle-shape-row .noodle-toggle, .noodle-node-tools .noodle-toggle { width: 100%; }
 .noodle-policy .noodle-toggle .noodle-button, .noodle-node-tools .noodle-toggle .noodle-button,
-.noodle-slope .noodle-shape-row .noodle-button, .noodle-draw .noodle-shape-row .noodle-button { flex-basis: auto; }
+.noodle-shape-row .noodle-toggle .noodle-button { flex-basis: auto; }
 .noodle-ramp-direction .noodle-toggle { flex-grow: 1; flex-shrink: 1; flex-basis: 0; }
 .noodle-ramp-direction .noodle-toggle + .noodle-toggle { margin-left: var(--noodle-space-m); }
 .noodle-section-title { font-size: 15rem; font-weight: bold; }

@@ -54,6 +54,7 @@ namespace Noodle.Tests
             BendTests.Run();
             LoopGradeTests.Run();
             SpiralFitTests.Run();
+            AlignmentTests.Run();
             SavedSpiralTests.Run();
             ParallelTests.Run();
             ElasticTests.Run();

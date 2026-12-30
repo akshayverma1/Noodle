@@ -12,10 +12,16 @@ namespace Noodle.Mod
         private readonly HighwaySection family;
         private readonly WorkMode mode;
         private readonly SectionSearch paths;
+        private readonly Entity excluded;
 
         internal SlopeRoute(HighwayPick first, WorkMode tool)
         {
-            start = first.Node;
+            // A ramp may start partway along an edge. Its first partial
+            // section is already known, so search forward from its far end.
+            var ahead = tool == WorkMode.Split ? first.Second ?? first.First : null;
+            start = ahead == null ? first.Node : first.Interior ?
+                first.FromEnd ? ahead.Ends.m_End : ahead.Ends.m_Start : first.Other;
+            excluded = ahead?.Id ?? Entity.Null;
             mode = tool;
             family = first.First;
             paths = new SectionSearch(start);
@@ -23,7 +29,7 @@ namespace Noodle.Mod
 
         private bool Eligible(EntityManager em, Entity id)
         {
-            if (!HighwaySection.HeightEdge(em, id)) return false;
+            if (id == excluded || !HighwaySection.HeightEdge(em, id)) return false;
             if (mode == WorkMode.Slope) return true;
             var prefab = em.GetComponentData<Game.Prefabs.PrefabRef>(id).m_Prefab;
             if (mode == WorkMode.Parallel && !HighwayCatalog.Available(em, prefab, family.Rail)) return false;
@@ -36,6 +42,8 @@ namespace Noodle.Mod
         {
             while (paths.Next(out var current))
             {
+                if (mode == WorkMode.Split && paths.TryGet(current, out var step) &&
+                    step.Depth >= Noodle.Core.NativeFit.MaxSegments - 1) continue;
                 if (HighwaySection.Degree(em, current) < 1) continue;
                 foreach (var link in em.GetBuffer<ConnectedEdge>(current, true))
                 {
@@ -51,7 +59,7 @@ namespace Noodle.Mod
         }
 
         private bool Fits(int count) => mode == WorkMode.Slope ||
-            count >= (mode == WorkMode.Parallel ? 1 : 2) && count <= Noodle.Core.NativeFit.MaxSegments;
+            count >= (mode == WorkMode.Parallel || mode == WorkMode.Split ? 1 : 2) && count <= Noodle.Core.NativeFit.MaxSegments;
 
         internal bool TooLong(Entity node) => mode != WorkMode.Slope &&
             paths.TryGet(node, out var step) && step.Depth > Noodle.Core.NativeFit.MaxSegments;

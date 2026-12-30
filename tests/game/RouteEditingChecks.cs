@@ -164,6 +164,7 @@ namespace Noodle.Mod
                             tool.Command("set-rise:1");
                         }
                         else tool.Command(mode == "parallel" ? "set-gap:7" : "set-smoothing:70");
+                        if (mode == "smooth") tool.Command("set-refit:75");
                     }
                     if (step == 12)
                     {
@@ -176,7 +177,7 @@ namespace Noodle.Mod
                         Need(d.Pick == first && d.EndPick == (step == 20 ? further : initial) &&
                             d.Chain?.Count == (step == 20 ? 4 : 2) && d.Path != null, "Wrong range after moving B");
                         Need(mode == "slope" ? d.SlideNodes && d.SlopeMode == Noodle.Core.SlopeShape.Crest :
-                            mode == "parallel" ? d.Gap == 7 : d.Smoothing == 70, "Lost settings");
+                            mode == "parallel" ? d.Gap == 7 : d.Smoothing == 70 && d.Refit == 75, "Lost settings");
                         if (step == 20)
                         {
                             if (mode == "slope") tool.Command("set-peak:195");
