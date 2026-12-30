@@ -1,7 +1,7 @@
-# A research session on an already detached copy, never a player save slot.
-# Uses the current playset as-is. The running copy system never calls Save().
+# Start a detached session, or verify a byte-identical newly installed copy.
+# Keep the current playset as-is and never call the game's slot writer.
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$Copy)
+param([Parameter(Mandatory=$true)][string]$Copy,[switch]$VerifyInstalledCopy)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $artifacts = Join-Path $root 'artifacts'
@@ -40,6 +40,21 @@ try {
     if ($meta.prefabReferences.Count -gt 0) { throw 'This city has embedded prefabs. Use a package-aware loader.' }
     $missing = @($meta.contentPrerequisites | Where-Object { $_ -like 'Mod:*' -and $_.Substring(4) -notin $ids })
     if ($missing) { throw "Missing content in the current playset: $($missing -join ', ')" }
+    # Only load a game-indexed package on an explicit check of a byte-for-byte
+    # duplicate. All writes still go to the disposable session.
+    if ($VerifyInstalledCopy) {
+        $copies = @(Get-ChildItem -LiteralPath (Join-Path $data 'Saves') -Recurse -File -Filter $source.Name |
+            Where-Object Name -CEQ $source.Name)
+        if ($meta.autoSave -or $copies.Count -ne 1 -or
+            (Get-FileHash -LiteralPath $source.FullName).Hash -ne (Get-FileHash -LiteralPath $copies[0].FullName).Hash) {
+            throw 'Expected an identical manual copy in a new local slot.'
+        }
+        $asset = $zip.GetEntry($info[0].FullName+'.cid')
+        $reader = [IO.StreamReader]::new($asset.Open())
+        try { $metadataId = $reader.ReadToEnd().Trim() } finally { $reader.Dispose() }
+        if ($metadataId -notmatch '^[0-9a-f]{32}$') { throw 'Expected a metadata asset ID.' }
+        [IO.File]::WriteAllText((Join-Path $out 'verify.id'),$metadataId)
+    }
     [IO.Compression.ZipFileExtensions]::ExtractToFile($map[0],(Join-Path $out 'input.bin'),$false)
 } finally { $zip.Dispose() }
 $build = Join-Path $root 'src\Noodle.Mod\bin\Smoke\net48'
@@ -55,6 +70,7 @@ try {
     $game = Start-Process -FilePath $application -WorkingDirectory $env:CSII_INSTALLATIONPATH -ArgumentList $arguments -WindowStyle Hidden -PassThru
     Write-Output "Running Cities II $($game.Id)"
     $game.WaitForExit()
+    Write-Output ("Cities II exit code {0} (0x{0:X8})" -f $game.ExitCode)
     $log = Join-Path $data 'Logs\Noodle.log'
     Copy-Item -LiteralPath $log -Destination $out
     if ($game.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'Planner copy ready' -Quiet) -or

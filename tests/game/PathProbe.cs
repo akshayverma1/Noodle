@@ -70,7 +70,7 @@ namespace Noodle.Mod
         }
 
         internal static bool TrackTarget(EntityManager em, NativePathfindData graph, Entity edge, bool forward,
-            bool start, out PathTarget target)
+            bool start, out PathTarget target, int skip = 0)
         {
             target = default;
             foreach (var sub in em.GetBuffer<SubLane>(edge, true))
@@ -84,6 +84,7 @@ namespace Noodle.Mod
                 bool shared = (em.GetComponentData<TrackLane>(lane).m_Flags & TrackLaneFlags.Twoway) != 0;
                 if (reversed && !shared || ((start != reversed) ? range.x : range.y) == .5f ||
                     !graph.GetEdge(lane, out _)) continue;
+                if (skip-- > 0) continue;
                 target = new PathTarget(edge, lane, start != reversed ? .1f : .9f, 0f);
                 return true;
             }
