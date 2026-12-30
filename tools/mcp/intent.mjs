@@ -3,6 +3,7 @@
 import { distance, sample } from "./site.mjs";
 import { measure, length, split, flip, heading, radians, polar, turn, at, tangent, station, portion, nearest } from "./curve.mjs";
 import { solve } from "./solver.mjs";
+import { placeJunctions } from "./junction.mjs";
 
 export const directions = ["north","northeast","east","southeast","south","southwest","west","northwest"];
 const bearing = b => typeof b === "number" ? b : directions.indexOf(b)*45;
@@ -15,12 +16,13 @@ export function networkType(spec, site) {
     const type = site.catalog?.find(n => n.network===name || n.label===name || n.alias===name);
     const road = site.roads.find(e => e.network===name);
     const lanes = /^highway-([1-5])$/.exec(name)?.[1];
-    if (site.city && !type && !road && !lanes && name !== "path")
+    if ((site.city || site.catalog) && !type && !road && !lanes && name !== "path")
         throw new Error("Select a network from the city catalog. Unknown network " + name + ".");
     const mode = type ? type.kind==="path" ? "path" : ["street","highway"].includes(type.kind) ? "road" : "rail" :
         road?.mode ?? spec.mode ?? (/rail|track|train|subway|tram/i.test(name) ? "rail" : /path/i.test(name) ? "path" : "road");
     const width = type?.width ?? road?.width ?? spec.width ?? (lanes ? 4*Number(lanes)+6 : mode==="rail" ? 12 : mode==="path" ? 4 : 14);
-    return { network:type?.network ?? name, mode, width, estimatedWidth:!type && !road && !spec.width,
+    return { network:type?.network ?? name, mode, width, bridgeSpan:type?.bridgeSpan,
+        elevationLimit:type?.elevationLimit,bridgeOnly:type?.bridgeOnly,estimatedWidth:!type && !road && !spec.width,
         forward:type?.lanes ?? road?.forward ?? Number(lanes ?? 1), back:type?.back ?? road?.back ?? 0 };
 }
 
@@ -100,8 +102,9 @@ function existing(spec, edgeMap) {
         ...measure(pieces.map(p=>p.curve)),solvers:[]};
 }
 
-function resolve(p, first, routes, edgeMap, site) {
+function resolve(p, first, routes, edgeMap, site, junctions) {
     if (!p) return;
+    if (p.junction) return junctions.get(p);
     let pose;
     if (p.route) {
         const route = routes.get(p.route);
@@ -180,9 +183,9 @@ export async function profile(path, pins, entry, exit) {
     });
 }
 
-async function routeFor(spec, routes, edgeMap, site, options) {
+async function routeFor(spec, routes, edgeMap, site, options, junctions) {
     if (spec.kind==="existing") return existing(spec,edgeMap);
-    let from = resolve(spec.from,true,routes,edgeMap,site), to = resolve(spec.to,false,routes,edgeMap,site);
+    let from = resolve(spec.from,true,routes,edgeMap,site,junctions), to = resolve(spec.to,false,routes,edgeMap,site,junctions);
     const via = (spec.via ?? []).map(p=>resolve(p,true,routes,edgeMap,site));
     const links = {start:from?.link,end:to?.link};
     const type = networkType(spec,site);
@@ -258,7 +261,7 @@ async function routeFor(spec, routes, edgeMap, site, options) {
     for (const [endpoint,link] of Object.entries(links)) {
         if (!link) continue;
         const p = endpoint==="start" ? first : last;
-        link.point = plain(p);
+        link.point ??= plain(p);
         link.width = p.width;
     }
     return route;
@@ -266,6 +269,7 @@ async function routeFor(spec, routes, edgeMap, site, options) {
 
 export async function resolveRoutes(spec,site) {
     const edges = new Map(site.roads.map(e=>[e.edge,e]));
+    const junctions = placeJunctions(spec,site,networkType,bearing);
     const pending = new Map(), routes = new Map();
     for (const route of spec.routes) {
         if (pending.has(route.id)) throw new Error("Duplicate route name " + route.id + ".");
@@ -276,7 +280,7 @@ export async function resolveRoutes(spec,site) {
         for (const [id,r] of pending) {
             const refs = [r.from?.route,r.to?.route,r.along,...(r.via ?? []).map(p=>p.route)].filter(Boolean);
             if (refs.some(name=>pending.has(name))) continue;
-            try { routes.set(id, await routeFor(r,routes,edges,site,spec)); }
+            try { routes.set(id, await routeFor(r,routes,edges,site,spec,junctions)); }
             catch (err) { throw new Error(id + " · " + err.message); }
             pending.delete(id);
         }

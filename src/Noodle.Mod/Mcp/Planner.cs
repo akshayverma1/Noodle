@@ -6,6 +6,7 @@ using Colossal.Mathematics;
 using Game;
 using Game.Net;
 using Game.Prefabs;
+using Game.SceneFlow;
 using Newtonsoft.Json.Linq;
 using Unity.Collections;
 using Unity.Entities;
@@ -34,6 +35,7 @@ namespace Noodle.Mod
             Design.Site.Clear();
             mailbox?.Finish("The city changed.");
             mailbox = null;
+            pendingSupports = null;
             capturedView = null;
         }
 
@@ -73,7 +75,17 @@ namespace Noodle.Mod
                         }
                     }
                     var view = new CapturedView(cameras.activeCamera);
-                    ScreenCapture.CaptureScreenshot(mailbox.CapturePath);
+                    // Photo mode suppresses the HUD only for the rendered
+                    // frame. Restore its previous state, including on timeout.
+                    var ui = GameManager.instance.userInterface?.view;
+                    bool hide = (bool?)request["clean"] == true && ui != null && ui.enabled;
+                    try
+                    {
+                        if (hide) { ui.enabled = false; yield return null; }
+                        ScreenCapture.CaptureScreenshot(mailbox.CapturePath);
+                        yield return null;
+                    }
+                    finally { if (hide && ui != null) ui.enabled = true; }
                     while (!File.Exists(mailbox.CapturePath)) yield return null;
                     yield return null;
                     (view.Width, view.Height) = CompactCapture(mailbox.CapturePath);
@@ -82,7 +94,24 @@ namespace Noodle.Mod
                     reply["width"] = view.Width;
                     reply["height"] = view.Height;
                     yield break;
-                case "plan": break;
+                case "seatSupports":
+                    while (cancelRequested) yield return null;
+                    var placement = World.GetExistingSystemManaged<SupportPlacementSystem>();
+                    SupportBatch batch = null;
+                    Exception failure = null;
+                    placement.Place = () =>
+                    {
+                        try { if (mailbox.Current) batch = MoveSupports(request); }
+                        catch (Exception ex) { failure = ex; }
+                    };
+                    try { while (placement.Place != null) yield return null; }
+                    finally { placement.Place = null; }
+                    if (failure != null) throw failure;
+                    if (batch == null) throw new OperationCanceledException("Support adjustment cancelled.");
+                    yield return null;
+                    reply["supports"] = LayoutSupports(batch.Roads, batch.Roads.Count, false, batch.NewOwners);
+                    yield break;
+                case "plan": pendingSupports = null; break;
                 default: throw new InvalidOperationException("Unknown planner action.");
             }
             // Switching back to the default tool takes another system update.
@@ -208,7 +237,7 @@ namespace Noodle.Mod
             step["warning"] = RoutingNote;
             step["cost"] = BuildCost;
             step["sections"] = plan?.NativeCount;
-            if (plan?.Layout == true && geometry.Count > 0) step["modelDelta"] = ModelDelta();
+            if (plan?.Layout == true) step["modelDelta"] = ModelDelta(op);
             if (ExceedsGrade) step["maxGrade"] = Steepest;
             step["review"] = NeedsReview;
             if (NeedsReview)
@@ -245,6 +274,7 @@ namespace Noodle.Mod
             if (expected.Count > 0)
             {
                 if (map) step["alignment"] = PreviewCurves();
+                if (map && plan.Layout) step["supports"] = LayoutSupports(geometry.Roads, geometry.Count, true);
                 InspectNetwork(step, geometry.Roads, geometry.Count, plan.Layout || plan.Junction);
                 CheckBuildings(step);
                 step["start"] = Position(expected[0].curve.a);
@@ -253,6 +283,7 @@ namespace Noodle.Mod
             if (apply)
             {
                 bool trace = plan.Layout || plan.Junction;
+                var ends = step["supports"] == null ? null : NewEnds();
                 int before = applicationNumber;
                 PlannerCommand(NeedsReview ? "confirm-" + ReviewRevision : "build");
                 yield return null;
@@ -278,6 +309,7 @@ namespace Noodle.Mod
                 {
                     var built = new JObject();
                     InspectNetwork(built, ids, ids.Count, true, true);
+                    if (ends != null) RecordSupports(built, ids, ends, (bool?)op["seatSupports"] == true);
                     step["built"] = built;
                 }
             }

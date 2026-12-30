@@ -18,7 +18,7 @@ namespace Noodle.Mod
 {
     public sealed partial class ConnectTool
     {
-        private EntityQuery districts, supports;
+        private EntityQuery districts, supports, previewSupports;
         private NameSystem placeNames;
         private static readonly string[] Compass = { "north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest" };
 
@@ -27,8 +27,10 @@ namespace Noodle.Mod
             placeNames = World.GetOrCreateSystemManaged<NameSystem>();
             districts = GetEntityQuery(ComponentType.ReadOnly<Game.Areas.District>(), ComponentType.ReadOnly<Game.Areas.Geometry>(),
                 ComponentType.Exclude<Temp>(), ComponentType.Exclude<Deleted>());
-            supports = GetEntityQuery(ComponentType.ReadOnly<Game.Objects.Pillar>(), ComponentType.ReadOnly<Transform>(),
-                ComponentType.ReadOnly<PrefabRef>(), ComponentType.Exclude<Temp>(), ComponentType.Exclude<Deleted>());
+            EntityQuery Pillars(ComponentType filter) => GetEntityQuery(ComponentType.ReadOnly<Game.Objects.Pillar>(),
+                ComponentType.ReadOnly<Transform>(), ComponentType.ReadOnly<PrefabRef>(), filter, ComponentType.Exclude<Deleted>());
+            supports = Pillars(ComponentType.Exclude<Temp>());
+            previewSupports = Pillars(ComponentType.ReadOnly<Temp>());
         }
 
         private static string SearchKey(string name)
@@ -180,6 +182,36 @@ namespace Noodle.Mod
             result["compass"] = "North +Z, east +X. Directions measured from your reference or the camera.";
         }
 
+        private JObject ReadSupport(Entity id, Transform t, ref TerrainHeightData ground)
+        {
+            var type = EntityManager.GetComponentData<PrefabRef>(id).m_Prefab;
+            var size = ObjectSize(type);
+            var role = EntityManager.HasComponent<PillarData>(type)
+                ? EntityManager.GetComponentData<PillarData>(type).m_Type : PillarType.None;
+            // The vertical mesh stretches down from its pivot. The cap
+            // stays just below the deck, leaving space for traffic below.
+            var foot = t.m_Position;
+            if (role == PillarType.Vertical || role == PillarType.Standalone)
+            {
+                foot.y = math.min(foot.y, TerrainUtils.SampleHeight(ref ground, foot));
+                size.y = t.m_Position.y - foot.y;
+            }
+            var item = new JObject { ["object"] = EntityKey(id), ["name"] = AssetName(type),
+                ["support"] = true, ["role"] = role.ToString().ToLowerInvariant(), ["kind"] = "prop", ["at"] = Position(foot),
+                ["selected"] = !Design.Site.Empty && Design.Site.Contains(foot.xz),
+                ["size"] = Position(size), ["yaw"] = math.degrees(math.atan2(math.forward(t.m_Rotation).x, math.forward(t.m_Rotation).z)) };
+            if (EntityManager.HasComponent<Owner>(id))
+                item["owner"] = EntityKey(EntityManager.GetComponentData<Owner>(id).m_Owner);
+            if (EntityManager.HasComponent<Game.Objects.Aligned>(id))
+                item["group"] = EntityManager.GetComponentData<Game.Objects.Aligned>(id).m_SubObjectIndex;
+            if (EntityManager.HasComponent<Game.Objects.Attached>(id))
+            {
+                var parent = EntityManager.GetComponentData<Game.Objects.Attached>(id).m_Parent;
+                if (parent != Entity.Null) item["attached"] = EntityKey(parent);
+            }
+            return item;
+        }
+
         private void SurveySupports(float3 center, float radius, JArray objects)
         {
             var ground = terrain.GetHeightData(true);
@@ -188,21 +220,43 @@ namespace Noodle.Mod
             {
                 var t = EntityManager.GetComponentData<Transform>(id);
                 if (math.any(math.abs(t.m_Position.xz-center.xz) > radius+40)) continue;
-                var type = EntityManager.GetComponentData<PrefabRef>(id).m_Prefab;
-                var size = ObjectSize(type);
-                // Pillars have their origin under the deck. The prefab often
-                // has height zero because its mesh stretches down to ground.
-                var foot = t.m_Position;
-                foot.y = math.min(foot.y, TerrainUtils.SampleHeight(ref ground, foot));
-                size.y = t.m_Position.y - foot.y;
-                var item = new JObject { ["object"] = EntityKey(id), ["name"] = AssetName(type),
-                    ["support"] = true, ["kind"] = "prop", ["at"] = Position(foot),
-                    ["selected"] = !Design.Site.Empty && Design.Site.Contains(foot.xz),
-                    ["size"] = Position(size), ["yaw"] = math.degrees(math.atan2(math.forward(t.m_Rotation).x, math.forward(t.m_Rotation).z)) };
-                if (EntityManager.HasComponent<Owner>(id))
-                    item["owner"] = EntityKey(EntityManager.GetComponentData<Owner>(id).m_Owner);
-                objects.Add(item);
+                objects.Add(ReadSupport(id,t,ref ground));
             }
+        }
+
+        private JArray LayoutSupports(IList<Entity> roads, int count, bool preview,
+            HashSet<Entity> created = null, SupportBatch batch = null)
+        {
+            var owners = new Dictionary<Entity, List<int>>();
+            void Add(Entity node, int index)
+            {
+                if (!owners.TryGetValue(node, out var entries)) owners[node] = entries = new List<int>();
+                entries.Add(index);
+            }
+            for (int i = 0; i < count; ++i)
+            {
+                var ends = EntityManager.GetComponentData<Edge>(roads[i]);
+                Add(ends.m_Start,i);
+                Add(ends.m_End,i);
+                Add(roads[i],i);
+            }
+            var ground = terrain.GetHeightData(true);
+            var result = new JArray();
+            using var ids = (preview ? previewSupports : supports).ToEntityArray(Allocator.Temp);
+            foreach (var id in ids)
+            {
+                if (!EntityManager.HasComponent<Owner>(id)) continue;
+                if (preview && (EntityManager.GetComponentData<Temp>(id).m_Flags & TempFlags.Delete) != 0) continue;
+                var owner = EntityManager.GetComponentData<Owner>(id).m_Owner;
+                if (!owners.TryGetValue(owner, out var entries)) continue;
+                var t = EntityManager.GetComponentData<Transform>(id);
+                var item = ReadSupport(id, t, ref ground);
+                item["sections"] = new JArray(entries);
+                if (preview ? !NewInPreview(owner) : !created.Contains(owner)) item["retained"] = true;
+                else if (batch != null) batch.Parts[EntityKey(id)] = (id, owner, t);
+                result.Add(item);
+            }
+            return result;
         }
     }
 }

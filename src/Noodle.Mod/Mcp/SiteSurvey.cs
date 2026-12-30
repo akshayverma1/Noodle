@@ -145,6 +145,7 @@ namespace Noodle.Mod
 
         private void Survey(JObject request, JObject result)
         {
+            Anarchy.Enter(World, toolID);
             var centre = request["center"] == null ? (float3)cameras.gamePlayController.pivot : XZ(request["center"]);
             float radius = (float?)request["radius"] ?? 250;
             if ((bool?)request["selection"] == true || request["selection"] == null && request["center"] == null && !Design.Site.Empty)
@@ -224,6 +225,12 @@ namespace Noodle.Mod
                 if (!Design.Site.Empty) item["selected"] = Design.Site.Touches(c, road.Width);
                 item["start"] = EntityKey(road.Ends.m_Start);
                 item["end"] = EntityKey(road.Ends.m_End);
+                // Offset mouths can be metres away from the shared logical
+                // node. Keep both locations for drafting a new branch.
+                var start = EntityManager.GetComponentData<Node>(road.Ends.m_Start).m_Position;
+                var end = EntityManager.GetComponentData<Node>(road.Ends.m_End).m_Position;
+                if (math.distance(start, c.a) > .01f) item["startNode"] = Position(start);
+                if (math.distance(end, c.d) > .01f) item["endNode"] = Position(end);
                 item["startDegree"] = HighwaySection.Degree(EntityManager, road.Ends.m_Start);
                 item["endDegree"] = HighwaySection.Degree(EntityManager, road.Ends.m_End);
                 roads.Add(item);
@@ -301,11 +308,16 @@ namespace Noodle.Mod
                 RefreshCatalog();
                 foreach (var r in Highways.Entries)
                     if (Match(r.Name) || Match(r.PrefabName))
+                    {
+                        var geometry = EntityManager.GetComponentData<NetGeometryData>(r.Prefab);
                         list.Add(new JObject { ["network"] = r.PrefabName, ["label"] = r.Name,
                             ["alias"] = r == Highways.PavementPath ? "path" :
                                 r.Lanes > 0 && r.Lanes <= 5 && Highways.Stock(r.Lanes) == r ? "highway-" + r.Lanes : null,
                             ["lanes"] = r.Lanes, ["back"] = r.Back, ["width"] = r.Width,
+                            ["bridgeSpan"] = geometry.m_ElevatedLength, ["elevationLimit"] = geometry.m_ElevationLimit,
+                            ["bridgeOnly"] = (geometry.m_Flags & Game.Net.GeometryFlags.RequireElevated) != 0,
                             ["kind"] = r.Rail ? r.Track.ToString() : r.Path ? "path" : r.Highway ? "highway" : "street" });
+                    }
             }
             return list;
         }

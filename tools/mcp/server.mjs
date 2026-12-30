@@ -9,10 +9,18 @@ import { planting } from "./site.mjs";
 import * as schema from "./schema.mjs";
 import * as draftSchema from "./design-schema.mjs";
 import { brief, design, drawing, flat, mergeIntent, operation } from "./model.mjs";
-import { nativeReview } from "./native-review.mjs";
+import { nativeReview, measuredModel } from "./native-review.mjs";
+import { checkColumns, seatColumns } from "./supports.mjs";
+import { bindIntent, exportIntent } from "./bindings.mjs";
+import { readProject, snapshot } from "./project.mjs";
+
+// File access is selected at process startup only. The offline server
+// exposes no game operations and accepts no file paths through MCP.
+const project=process.argv[2]==="--project" ? await readProject(process.argv[3]) : undefined;
 
 const server = new McpServer({ name: "noodle", version: "0.1.0" }, {
-    instructions: [
+    instructions: project ?
+        "Offline Noodle project. Call draft with no arguments to reopen the network or change named routes and junctions. Review and export designs without running Cities II." : [
         "Design in the currently loaded Cities II city. Survey first, using overview for large sites. Work in metres, x and z on the ground, offset relative to terrain.",
         "Read the user's brief and images to choose the topology. Use locate for place names, survey for existing edges, and draft for a custom graph of named routes. Use distance along a named route instead of hand-placing nodes.",
         "Read numbered clearance, grade, building and barrier reports. Use review_design on a draft before build_design. When a fork needs a Super Node, keep its original taper. Use plan for individual in-game tool actions.",
@@ -29,6 +37,7 @@ const current = id => {
 };
 
 function tool(name, description, inputSchema, run, readOnlyHint = true) {
+    if (project && name!=="draft" && name!=="export_design") return;
     server.registerTool(name, { description, inputSchema, annotations: { readOnlyHint, openWorldHint: false } },
         async (input, { signal }) => {
             try {
@@ -118,15 +127,18 @@ async function mapOf(city,options,curves,area) {
     return siteMap(site,curves);
 }
 
-tool("draft","Fast, read-only Noodle.Core mockup. Omit city for flat ground or reuse a detailed survey. Compose named connect, extend, ramp, follow and loop routes. An existing route can use a street name and compass direction or surveyed edge IDs. Set over/under to resolve crossings before a game preview. Returns stations, grades, crossings, timed changes and numbered issues. Revise a base draft with only changed routes.",draftSchema.draft,
+tool("draft","Fast, read-only Noodle.Core mockup. Omit city for flat ground or reuse a detailed survey. Compose named connect, extend, ramp, follow and loop routes. Use named junctions for custom splits and merges. An existing route can use a street name and compass direction or surveyed edge IDs. Set over/under to resolve crossings before a game preview. Returns stations, grades, crossings, timed changes and numbered issues. Revise a base draft with only the changes.",draftSchema.draft,
     async ({city,base,drop,map,geometry,ground,leftHandTraffic,...changes})=>{
         const start=performance.now();
-        const previous=base && current(base);
+        if (project && (city || ground!=null || leftHandTraffic!=null))
+            throw new Error("This offline session uses the saved project's site and driving side.");
+        const previous=base ? current(base) : project && {site:project.site,spec:project.intent};
         const target=city ?? previous?.site.city;
         const site=city ? surveyed : previous?.site ?? flat(ground,leftHandTraffic);
         if (!site || site.city!==target || !site.roads)
             throw new Error("Survey the site in this session first with compact=true or overview=false.");
-        const spec=mergeIntent(previous?.spec,{...(!previous && site.defaults),...changes},drop);
+        const baseSpec=previous && previous.site!==site ? exportIntent(previous.spec,previous.site) : previous?.spec;
+        const spec=bindIntent(mergeIntent(baseSpec,{...(!previous && site.defaults),...changes},drop),site);
         const model=await design(spec,site);
         const id=randomUUID();
         drafts.set(id,{site,spec,model});
@@ -141,32 +153,82 @@ tool("draft","Fast, read-only Noodle.Core mockup. Omit city for flat ground or r
         return result;
     });
 
-tool("export_design","Export editable intent or the solved 3D model with logical nodes, cubic curves, clearances and issues. Use schema for input JSON Schema, model-schema for output JSON Schema, or svg for a layered plan.",draftSchema.exportDesign,
-    async ({design:id,format})=>{
-        const {model,site,spec}=current(id);
+tool("export_design","Export editable intent or the solved 3D model with logical nodes, cubic curves, clearances and issues. Use schema for input JSON Schema, model-schema for output JSON Schema, or svg for a layered plan. Project includes intent and the complete cached survey to reopen offline with server.mjs --project file.json.",draftSchema.exportDesign,
+    async ({design:id,format,source})=>{
+        const {model:draft,site,spec,measured}=current(id);
+        const model=source==="game" ? measured : draft;
+        if (!model && (format==="svg" || format==="model"))
+            throw new Error("Run review_design or build_design successfully before exporting game geometry.");
         if (format==="svg") return {svg:(await import("./svg.mjs")).svg(model,site)};
-        if (format==="intent") return {intent:spec};
+        if (format==="intent") return {intent:exportIntent(spec,site)};
+        if (format==="project") return {project:snapshot(spec,site)};
         if (format==="schema") return {schema:draftSchema.intentSchema()};
         if (format==="model-schema") return {schema:draftSchema.modelSchema()};
         return {model};
     });
 
-async function gameDesign({city,design:id,map,allowSideEffects},options,apply) {
+async function gameDesign({city,design:id,map,geometry,allowSideEffects},options,apply) {
     const record=current(id), {model}=record;
     if (city!==model.city || city!==surveyed?.city) throw new Error("Draft against a survey of the loaded city first.");
-    const result=await send("plan",{city,apply,map:true,steps:[operation(model,allowSideEffects)]},{...options,timeout:120000});
+    const adjust=record.spec.supports==="slide" || (record.spec.supports==null && record.spec.resolve===true);
+    const op=operation(model,allowSideEffects);
+    if (adjust && apply) op.seatSupports=true;
+    record.measured=undefined;
+    const result=await send("plan",{city,apply,map:true,steps:[op]},{...options,timeout:120000});
     const preview=result.steps?.[0];
     result.design=id;
     result.stage=preview?.applied ? "built" : "game preview";
     result.advisories=model.issues;
     if (preview?.alignment) {
         const curves=preview.alignment;
-        delete preview.alignment;
+        const columns=preview.built?.supports ?? preview.supports;
+        const batch=preview.built?.supportBatch;
+        if (preview.built) delete preview.built.supportBatch;
+        if (!geometry) {
+            delete preview.alignment;
+            delete preview.supports;
+            if (preview.built) delete preview.built.supports;
+        }
         try {
             result.measured=await nativeReview(record,curves);
+            let actual=columns;
+            if (columns && result.measured.issues) {
+                const check=(items,issues)=>checkColumns(model,record.site,curves,items,issues);
+                const before=[];
+                const original=check(columns,before);
+                const report={...original,stage:preview.applied ? "built" : "preview"};
+                if (adjust && result.anarchy && original.conflicts && (!apply || batch)) {
+                    const {proposed,changes}=seatColumns(model,record.site,curves,columns);
+                    if (changes.length) {
+                        report.originalConflicts=original.conflicts;
+                        if (geometry) report.originalIssues=before;
+                        if (!apply) {
+                            actual=proposed;
+                            report.stage="proposed";
+                            report.proposed=changes.length;
+                            if (geometry) preview.proposedSupports=proposed;
+                        } else {
+                            // Only this build's new supports can move. The game
+                            // has already built, so surface that fact on failure.
+                            try {
+                                const readback=await send("seatSupports",{city,batch,moves:changes.flat()},options);
+                                if (readback.error || !readback.supports) throw new Error(readback.error??"No readback.");
+                                actual=readback.supports;
+                                report.adjusted=changes.length;
+                                if (geometry) preview.built.supports=actual;
+                            } catch (e) {
+                                result.supportWarning="The network was built. Survey supports before retrying. "+e.message;
+                            }
+                        }
+                    }
+                }
+                result.measured.supports={...report,...check(actual,result.measured.issues)};
+            }
+            record.measured=measuredModel(model,curves,result.measured,actual,preview.applied?"built":"preview");
             if (map) {
                 const {framing}=await import("./map.mjs");
-                Object.assign(result,await siteMap(record.site,curves,result.measured.issues,framing(curves)));
+                const lines=record.measured ? drawing(record.measured) : curves;
+                Object.assign(result,await siteMap(record.site,lines,result.measured.issues??[],framing(lines)));
             }
         } catch (e) { result.reviewWarning=e.message; }
     }

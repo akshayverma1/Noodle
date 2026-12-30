@@ -1,7 +1,8 @@
 import { distance, obstacles, round, sample, depth } from "./site.mjs";
 import { at, length, measure, mix, nearest, split, station, tangent, turn } from "./curve.mjs";
-import { profile } from "./intent.mjs";
 import { solve } from "./solver.mjs";
+import { decks } from "./junction.mjs";
+import { contact as overlap, deckSlice } from "./footprint.mjs";
 
 const point = p => ({x:round(p.x),z:round(p.z),y:round(p.y)});
 const clamp = x => Math.max(0, Math.min(1,x));
@@ -21,7 +22,7 @@ function closest(l,r) {
     return [mix(l.a,l.b,s),mix(r.a,r.b,t),l.s+s*l.length,r.s+t*r.length];
 }
 
-function flatten(route,fn) {
+export function flatten(route,fn) {
     function span(c,s) {
         const chord = distance(c[0],c[3]);
         if (chord<.0001 && distance(c[0],c[1])+distance(c[0],c[2])<.001) return s;
@@ -35,14 +36,14 @@ function flatten(route,fn) {
             const [a,b] = split(c,.5);
             return span(b,span(a,s));
         }
-        if (chord>.0001) fn({route,a:c[0],b:c[3],s,length:chord});
+        if (chord>.0001) fn({route,a:c[0],b:c[3],da:difference(c[1],c[0]),db:difference(c[3],c[2]),s,length:chord});
         return s+chord;
     }
     for (let i=0;i<route.curves.length;i++) span(route.curves[i],route.stations[i]);
 }
 
 function targets(routes,site) {
-    const result = [...routes.values()].filter(r=>!r.existing);
+    const result = [...routes.values()].filter(r=>!r.existing).concat(decks(routes));
     const used = new Set();
     for (const r of routes.values()) if (r.existing) {
         for (const p of r.pieces) used.add(p.edge);
@@ -58,19 +59,23 @@ function endpoint(r,last) {
 }
 function attachments(routes,site) {
     const out = [];
+    for (const deck of decks(routes)) for (const arm of deck.live??[]) {
+        const e=site.roads.find(e=>e.edge===arm.edge);
+        out.push({a:deck.id,b:e.edge,sa:0,sb:arm.t?length(e.curve):0,reach:(e.width+deck.width)/2+3});
+    }
     for (const route of routes.values()) {
         if (route.existing) continue;
         for (const [end,link] of Object.entries(route.links)) {
             if (!link) continue;
             const edge = link.edge && site.roads.find(e=>e.edge===link.edge);
-            const parent = routes.get(link.route) ?? {...edge,id:link.edge,...measure([edge.curve])};
+            const parent = link.deck ?? routes.get(link.route) ?? {...edge,id:link.edge,...measure([edge.curve])};
             const s = link.s ?? length(split(edge.curve,link.t)[0]);
             const atEnd = end==="end";
             const child = atEnd ? route.length : 0;
             const radius = (parent.width+route.width)*.5;
             const junction = {a:route.id,b:parent.id,sa:child,sb:s,reach:radius+3};
             out.push(junction);
-            if (route.solvers.includes("ParallelFork")) {
+            if (!link.deck && route.solvers.includes("ParallelFork")) {
                 const p = station(parent,s);
                 const a = station(route,child);
                 const sign = (atEnd ? -1 : 1)*(Math.abs(turn(a.bearing,p.bearing))<90 ? 1 : -1);
@@ -133,11 +138,13 @@ export function encounters(routes,site,options,joins = attachments(routes,site))
         const id = key(a.id,b.id);
         if (!contacts.has(id)) contacts.set(id,[]);
         const found = contacts.get(id);
-        const pos = {a:a.id,b:b.id,sa,sb,yA:p.y,yB:q.y,delta,actual,required,gap,at:point(mix(p,q,.5))};
+        const hit=overlap(l,r,gap<.00001 ? {sa,sb,yA:p.y,yB:q.y,delta,actual,gap,at:mix(p,q,.5)} : undefined);
+        if (!hit) return;
+        const pos = {a:a.id,b:b.id,...hit,required,at:point(hit.at)};
         // Several grid cells can discover the edges of the same crossing
         // in a different order. Coalesce touching station intervals on
         // both paths, keeping the least clearance across their full width.
-        const contact = {closest:pos,worst:pos,minA:sa,maxA:sa,minB:sb,maxB:sb};
+        const contact = {closest:{...pos,gap},worst:pos,minA:sa,maxA:sa,minB:sb,maxB:sb,samples:[pos]};
         const reach = Math.max(10,limit);
         for (let i=found.length-1;i>=0;i--) {
             const other = found[i];
@@ -148,6 +155,8 @@ export function encounters(routes,site,options,joins = attachments(routes,site))
             contact.minB=Math.min(contact.minB,other.minB);
             contact.maxB=Math.max(contact.maxB,other.maxB);
             if (other.closest.gap<contact.closest.gap) contact.closest=other.closest;
+            if (other.samples.length>contact.samples.length) [contact.samples,other.samples]=[other.samples,contact.samples];
+            for (const sample of other.samples) contact.samples.push(sample);
             const l=other.worst, r=contact.worst;
             if (l.actual<r.actual-.00001 || l.actual<=r.actual && l.gap<r.gap) contact.worst=l;
             found.splice(i,1);
@@ -159,6 +168,7 @@ export function encounters(routes,site,options,joins = attachments(routes,site))
     for (const route of targets(routes,site)) {
         if (route.existing) existing.add(route.id);
         flatten(route,span=>{
+            span.corners=deckSlice(span,options.margin??0);
             const pad = route.width/2+(options.margin ?? 0)+.06;
             const low = axis=>Math.floor((Math.min(span.a[axis],span.b[axis])-pad)/48);
             const high = axis=>Math.floor((Math.max(span.a[axis],span.b[axis])+pad)/48);
@@ -175,8 +185,8 @@ export function encounters(routes,site,options,joins = attachments(routes,site))
             }
         });
     }
-    const pairs = [...contacts.values()].flat().map(({closest,worst}) => ({
-        ...worst, crosses:closest.gap<.07, centre:closest.at, existing:existing.has(worst.b)
+    const pairs = [...contacts.values()].flat().map(({closest,worst,samples}) => ({
+        ...worst, samples, crosses:closest.gap<.07, centre:closest.at, existing:existing.has(worst.b)
     }));
     return {pairs,joins};
 }
@@ -196,65 +206,112 @@ function deficit(spec,pair) {
     return pair.required - (direction ? pair.delta*direction : pair.actual);
 }
 
-// Only vary the vertical profile. Stations at joined routes and both ends
-// are fixed. An explicit layer order outranks the current vertical order.
-export async function improve(routes,site,spec) {
-    let pass = encounters(routes,site,spec);
-    const changes = [];
-    if (spec.resolve===false) return {...pass,changes};
-    const specs = new Map(spec.routes.map(r=>[r.id,r]));
-    function error(pairs) { return pairs.reduce((s,p)=>s+Math.max(0,deficit(spec,p))**2,0); }
-    const original = new Map([...routes].map(([name,r])=>[name,r.curves]));
-    const accepted = new Map();
-    for (let i=0;i<6;i++) {
-        const score = error(pass.pairs);
-        if (score<.0001) break;
-        const tasks = pass.pairs.filter(p=>deficit(spec,p)>.01).sort((a,b)=>deficit(spec,b)-deficit(spec,a));
-        let changed = false;
-        for (const pair of tasks) {
-            if (pair.a===pair.b) continue;
-            let best;
-            for (const [name,s,otherY,side] of [[pair.a,pair.sa,pair.yB,1],[pair.b,pair.sb,pair.yA,-1]]) {
-                const r = routes.get(name), intent = specs.get(name);
-                if (!r || r.existing || intent.lockHeight || intent.grade!=null || intent.rise!=null ||
-                    intent.kind==="loop" || intent.via?.some(p=>p.y!=null || p.offset!=null)) continue;
-                const order = orderFor(spec,pair)*side;
-                if (!order && !spec.resolve) continue;
-                const fixed = [0,r.length,...pass.joins.filter(j=>j.b===name).map(j=>j.sb)];
-                // Moving the lightest route by default keeps rail grades low.
-                const bias = r.mode==="rail" ? 12 : 1;
-                for (const sign of order ? [order] : [1,-1]) {
-                    if (fixed.some(k=>Math.abs(k-s)<5)) continue;
-                    const target = otherY+sign*(pair.required+.45);
-                    const pins = fixed.map(k=>({s:k,y:station(r,k).y}));
-                    const earlier = (accepted.get(name)??[]).filter(p=>Math.abs(p.s-s)>16);
-                    pins.push(...earlier,{s,y:target});
-                    pins.sort((a,b)=>a.s-b.s);
-                    const unique = pins.filter((p,i)=>!i || p.s-pins[i-1].s>.01);
-                    if (unique.some((p,i)=>i && Math.abs(p.y-unique[i-1].y)*100/(p.s-unique[i-1].s)>r.limit+.005)) continue;
-                    const curves = await profile(r,unique,r.links.start ? tangent(original.get(name)[0],0).grade : undefined,
-                        r.links.end ? tangent(original.get(name).at(-1),1).grade : undefined);
-                    const {grades} = await solve({kind:"grades",curves});
-                    const maxGrade = Math.max(...grades.map(g=>Math.abs(g.grade ?? Infinity)));
-                    if (maxGrade>r.limit+.005) continue;
-                    const proposed = new Map(routes);
-                    proposed.set(name,{...r,curves});
-                    const next = encounters(proposed,site,spec);
-                    const gain = score-error(next.pairs);
-                    if (gain<.001) continue;
-                    const merit = gain/(bias*(1+maxGrade/r.limit));
-                    if (!best || merit>best.merit) best = {name,curves,merit,next,earlier,s,target,maxGrade};
-                }
-            }
-            if (!best) continue;
-            routes.get(best.name).curves=best.curves;
-            accepted.set(best.name,[...best.earlier,{s:best.s,y:best.target}]);
-            pass=best.next;
-            changes.push({route:best.name,station:round(best.s),target:round(best.target),peakGrade:round(best.maxGrade)});
-            changed = true;
-            break;
+// Fit all crossing envelopes along a route together. Keep both ends and
+// every junction with a child at their original height and grade.
+async function fitRoute(r,pass,spec,reverse,gradeOnly=false) {
+    const bounds=[],fixedNodes=[];
+    for (const j of pass.joins) if (j.b===r.id) {
+        const index=r.stations.findIndex(s=>Math.abs(s-j.sb)<.01);
+        if (index<0) return;
+        fixedNodes.push(index);
+    }
+    for (const pair of gradeOnly ? [] : pass.pairs) {
+        if (pair.a===pair.b || (pair.a!==r.id && pair.b!==r.id)) continue;
+        const first=pair.a===r.id, order=orderFor(spec,pair);
+        const adjust=deficit(spec,pair)>.01;
+        if (adjust && !order && !spec.resolve) continue;
+        const sign=(first ? 1 : -1)*(order || (pair.delta<0?-1:1)*(reverse===pair?-1:1));
+        // Include the edges of a long, oblique crossing and protect clear
+        // neighbours. Limit coincident requests to one per six metres.
+        const byStation=new Map();
+        for (const p of pair.samples) {
+            const s=first?p.sa:p.sb, y=first?p.yA:p.yB;
+            const target=(first?p.yB:p.yA)+sign*(pair.required+(adjust ? .18 : .02));
+            const key=Math.floor(s/6), need=(target-y)*sign;
+            if (!byStation.has(key) || byStation.get(key).need<need) byStation.set(key,{s,target,need});
         }
-        if (!changed) break;
+        for (const {s,target} of byStation.values()) {
+            const {i,t}=station(r,Math.max(0,Math.min(r.length,s)));
+            bounds.push({span:i,t,height:target,above:sign>0});
+        }
+    }
+    if (!gradeOnly && !bounds.length) return;
+    const result=await solve({kind:"clearance",curves:r.curves,bounds,fixedNodes,limit:r.limit});
+    if (result.maxGrade>r.limit+.005) {
+        const {grades}=await solve({kind:"grades",curves:r.curves});
+        if (result.maxGrade>Math.max(...grades.map(g=>Math.abs(g.grade)))+.005) return;
+    }
+    return result;
+}
+
+export async function improve(routes,site,spec) {
+    const changes=[];
+    if (spec.resolve===false) return {...encounters(routes,site,spec),changes};
+    const specs=new Map(spec.routes.map(r=>[r.id,r]));
+    const canFit=r=>{
+        if (!r || r.existing) return false;
+        const intent=specs.get(r.id);
+        return !intent.lockHeight && intent.grade==null && intent.rise==null &&
+            intent.kind!=="loop" && !intent.via?.some(p=>p.y!=null || p.offset!=null);
+    };
+    function use(r,curves,s,maxGrade) {
+        r.curves=curves;
+        if (!r.solvers.includes("ClearanceFit")) r.solvers.push("ClearanceFit");
+        changes.push({route:r.id,station:round(s),target:round(station(r,s).y),peakGrade:round(maxGrade)});
+    }
+    const joins=attachments(routes,site);
+    if (spec.resolve) {
+        const eligible=[...routes.values()].filter(canFit);
+        const {grades}=await solve({kind:"grades",curves:eligible.flatMap(r=>r.curves)});
+        let offset=0;
+        for (const r of eligible) {
+            const local=grades.slice(offset,offset+=r.curves.length);
+            const peak=local.reduce((a,b)=>Math.abs(a.grade)>=Math.abs(b.grade)?a:b);
+            if (Math.abs(peak.grade)<=r.limit+.005) continue;
+            const fit=await fitRoute(r,{joins},spec,null,true);
+            if (!fit || fit.maxGrade>=Math.abs(peak.grade)-.005) continue;
+            const index=local.indexOf(peak);
+            use(r,fit.curves,r.stations[index]+length(split(r.curves[index],peak.t)[0]),fit.maxGrade);
+        }
+    }
+    let pass=encounters(routes,site,spec,joins);
+    const error=pairs=>pairs.reduce((s,p)=>s+Math.max(0,deficit(spec,p))**2,0);
+    for (let iteration=0;iteration<8;iteration++) {
+        const score=error(pass.pairs);
+        if (score<.0001) break;
+        const tasks=new Map();
+        for (const pair of pass.pairs) {
+            if (pair.a===pair.b || deficit(spec,pair)<=.01 || (!orderFor(spec,pair)&&!spec.resolve)) continue;
+            for (const name of [pair.a,pair.b]) {
+                if (!canFit(routes.get(name))) continue;
+                if (!tasks.has(name) || deficit(spec,pair)>deficit(spec,tasks.get(name))) tasks.set(name,pair);
+            }
+        }
+        let best;
+        for (const [name,pair] of tasks) {
+            const r=routes.get(name);
+            // Prefer moving a road to disturbing a railway. Never silently
+            // reverse a specified layer order to achieve better clearance.
+            const bias=r.mode==="rail" ? 12 : 1;
+            for (const reverse of orderFor(spec,pair) ? [null] : [null,pair]) {
+                const fit=await fitRoute(r,pass,spec,reverse);
+                if (!fit) continue;
+                const {curves,maxGrade}=fit;
+                const proposed=new Map(routes);
+                proposed.set(name,{...r,curves});
+                const next=encounters(proposed,site,spec,pass.joins);
+                const gain=score-error(next.pairs);
+                if (gain<.001) continue;
+                const merit=gain/(bias*(1+maxGrade/r.limit));
+                const s=pair.a===name ? pair.sa : pair.sb;
+                if (!best || merit>best.merit) best={name,curves,merit,next,s,maxGrade};
+                if (gain>=score-.0001) break;
+            }
+        }
+        if (!best) break;
+        const r=routes.get(best.name);
+        use(r,best.curves,best.s,best.maxGrade);
+        pass=best.next;
     }
     return {...pass,changes};
 }
@@ -280,7 +337,7 @@ export async function review(routes,site,spec,pass) {
             (j.separated ? "Preview a Super Node here." : "Give the branch more room to clear the deck."),
             {a:j.a,b:j.b,overlap:round(j.overlap),heightChange:round(j.rise),suggest:j.separated ? "supernode" : "increase-run"});
     }
-    const planned = [...routes.values()].filter(r=>!r.existing);
+    const planned = [...routes.values()].filter(r=>!r.existing).concat(decks(routes));
     const {grades} = await solve({kind:"grades",curves:planned.flatMap(r=>r.curves)});
     let atGrade=0;
     const items = new Map(site.objects.map(o=>[o.object,o]));

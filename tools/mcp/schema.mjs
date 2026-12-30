@@ -87,7 +87,8 @@ export const locate = {query:name.optional().describe("Street, district, buildin
 export const inspect = { city, edges: z.array(id).min(1).optional().describe("If given, inspect only these network sections."),
     center: point.optional(), radius: number.positive().default(250) };
 export const plan = { city, map, steps: z.array(step).min(1), apply: z.boolean().default(false) };
-export const capture = { city, center: point.optional(), map: flag.describe(
+export const capture = { city, center: point.optional(), clean:z.boolean().default(true)
+    .describe("Use the game's photo view without interface overlays. Set false to inspect the HUD."), map: flag.describe(
     "Draw a square site map with tunnels, structures and terrain. Leaves the camera alone and ignores pitch and yaw."), yaw: number.default(0),
     pitch: number.default(88), width: number.positive().default(650) };
 export const catalog = { city, query: z.string().default(""), kind: z.enum(["networks", "objects", "tree", "building", "prop"]).default("networks"),

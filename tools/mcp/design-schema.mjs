@@ -4,11 +4,20 @@ import {directions} from "./intent.mjs";
 
 const num=z.number(), positive=num.positive(), flag=z.boolean().optional(), name=z.string().min(1);
 const edge=z.string().regex(/^\d+\.-?\d+$/);
+const xyz=point.extend({y:num});
+const curve=z.array(xyz).length(4).describe("3D cubic Bézier ordered as start, control 1, control 2, end.");
 const bearing=z.union([num,z.enum(directions)]).describe("Compass direction or degrees clockwise from north (+Z).");
 const at=z.union([num,z.enum(["start","end"])]).describe("Metres from start, negative metres back from end, start, or end.");
 const free=point.extend({y:num.optional(),offset:num.optional(),bearing:bearing.optional()})
     .refine(p=>p.y==null || p.offset==null,"Choose absolute y or offset from terrain.");
+const junction=z.strictObject({id:name,at:z.union([point.extend({y:num.optional(),offset:num.optional()}),
+    z.strictObject({edge,t:z.union([z.literal(0),z.literal(1)])})]),bearing,
+    length:positive.optional(),gap:num.nonnegative().optional(),grade:num.optional()})
+    .refine(j=>j.at.y==null || j.at.offset==null,"Choose absolute y or offset from terrain.")
+    .describe("Shared junction centred at a point, or extending from an existing edge end towards the front. Length is the span between approaches. Grade follows the bearing, in percent.");
 const target=z.union([free,
+    z.strictObject({junction:name,side:z.enum(["back","front"]).optional(),order:num.optional(),bearing:bearing.optional()})
+        .describe("Meet a shared junction. Depart from front or arrive at back by default. Order runs left to right looking along the junction bearing."),
     z.strictObject({route:name,at:at.optional(),near:point.optional(),reverse:flag,bearing:bearing.optional()})
         .refine(p=>p.at==null || !p.near,"Use a distance or the nearest point."),
     z.strictObject({edge,t:num.min(0).max(1),reverse:flag,bearing:bearing.optional()})]);
@@ -54,6 +63,10 @@ const route=z.discriminatedUnion("kind",[
 });
 export const intent=z.strictObject({
     routes:z.array(route).min(1),
+    junctions:z.array(junction).optional(),
+    bindings:z.array(z.strictObject({edge,network:name,curve})).optional()
+        .describe("Saved section geometry from export_design. Keep these when reopening an intent on a fresh survey."),
+    supports:z.enum(["slide","keep"]).optional().describe("Slide new bridge supports along the deck to avoid traffic and lots with Anarchy on. Defaults to slide for resolve=true and keep otherwise."),
     roadGrade:positive.optional(),railGrade:positive.optional(),pathGrade:positive.optional(),
     clearance:positive.optional().describe("Target vertical separation between road surfaces, in metres. Default 8."),
     railClearance:positive.optional().describe("Target separation at rail crossings in metres. Default 10."),
@@ -62,27 +75,33 @@ export const intent=z.strictObject({
 });
 const design=z.string().uuid();
 export const draft={city:city.optional().describe("Use the cached survey. Omit for an offline flat site."),
-    base:design.optional().describe("Revise a previous draft by ID. Supplied named routes replace only those entries."),
-    drop:z.array(name).optional(),...intent.shape,
+    base:design.optional().describe("Revise a draft by ID. Supply only the changed routes, junctions or settings."),
+    drop:z.array(name).optional().describe("Remove named routes or junctions from the base design."),
+    ...intent.shape,routes:intent.shape.routes.optional(),
     ground:num.optional().describe("Absolute ground level for a flat mockup."),leftHandTraffic:flag,
     map:flag,geometry:flag.describe("Include the full network model inline. export_design also returns it.")};
 export const getDesign={design};
-export const exportDesign={design,format:z.enum(["model","svg","intent","schema","model-schema"]).default("model")};
-export const checkDesign={city,design,map:flag};
+export const exportDesign={design,source:z.enum(["draft","game"]).default("draft")
+    .describe("Game uses the most recent successful preview or build, including native subdivisions and support positions."),format:z.enum(["model","svg","intent","project","schema","model-schema"]).default("model")};
+export const checkDesign={city,design,map:flag,geometry:flag.describe("Include native curves and generated supports. By default return measurements and issues.")};
 export const buildDesign={...checkDesign,allowSideEffects:flag};
 export const intentSchema=()=>z.toJSONSchema(intent);
 
 // Consumer contract for solved geometry. Do not accept these coordinates
 // as build commands. Only a draft solved against the current city can build.
-const xyz=point.extend({y:num});
-const curve=z.array(xyz).length(4).describe("3D cubic Bézier ordered as start, control 1, control 2, end.");
 const index=z.int().nonnegative();
 const mode=z.enum(["road","rail","path"]);
+const shared={at:xyz,length:num,changeInHeight:num,mouths:z.array(xyz),
+    approaches:z.array(z.strictObject({route:name,width:num,mode,curves:z.array(curve)}))};
 const summary={id:name,network:name,mode,width:positive,length:num.nonnegative()};
 const crossing=z.strictObject({a:name,b:name,at:xyz,stationA:num,stationB:num,existing:z.boolean(),
     above:name.nullable(),actual:num,required:positive,centreDistance:num});
 export const networkModel=z.strictObject({
     schema:z.literal("noodle.network/1"), units:z.literal("m"),
+    stage:z.enum(["preview","built"]).optional(),
+    supportStage:z.enum(["proposed","preview","built"]).optional(),
+    supports:z.array(z.strictObject({role:name,at:xyz,size:xyz,yaw:num,sections:z.array(index)}))
+        .optional().describe("Pivot of each cap, foot and height of each column, and indices of the sections carried."),
     axes:z.strictObject({x:z.literal("east"),z:z.literal("north"),y:z.literal("up"),bearing:z.literal("clockwise from north")}),
     city:city.optional(),site:z.union([z.strictObject({ground:num}),z.strictObject({center:xyz,radius:positive})]),
     leftHandTraffic:z.boolean(),
@@ -92,14 +111,17 @@ export const networkModel=z.strictObject({
     routes:z.array(z.union([
         z.strictObject({...summary,existing:z.literal(true),edges:z.array(z.strictObject({edge,reverse:z.boolean(),curve}))}),
         z.strictObject({...summary,estimatedWidth:z.boolean(),solvers:z.array(name),sections:z.array(index),
+            quay:side.describe("Requested quay side where this route is raised. See each section for its resulting structure."),
             start:xyz,end:xyz,startBearing:num,endBearing:num,maxGrade:num,limit:positive,peakAt:num})
     ])),
     sections:z.array(z.strictObject({id:index,route:name,network:name,mode,width:positive,forward:index,back:index,
-        start:index,end:index,station:num,endStation:num,structure:z.enum(["surface","elevated","tunnel","quay-left","quay-right"]),curve}))
+        start:index,end:index,sourceSection:index.optional(),station:num,endStation:num,structure:z.enum(["surface","elevated","tunnel","quay-left","quay-right"]),curve}))
         .describe("Start and end index the node list. Stations are horizontal metres from the route start. Grades use percent."),
     changes:z.array(z.strictObject({route:name,station:num,target:num,peakGrade:num})),
-    junctions:z.array(z.strictObject({kind:z.literal("supernode"),route:name,parent:name,at:xyz,length:num,changeInHeight:num,
-        mouths:z.array(xyz),approaches:z.array(z.strictObject({route:name,width:num,mode,curves:z.array(curve)}))})),
+    junctions:z.array(z.discriminatedUnion("kind",[
+        z.strictObject({kind:z.literal("supernode"),route:name,parent:name,...shared}),
+        z.strictObject({kind:z.literal("junction"),id:name,bearing:num,width:positive,grade:num,...shared})
+    ])),
     crossings:z.array(crossing).describe("Surface separation at the least-clear point of each contact."),
     issues:z.array(z.looseObject({kind:name,number:index,at:xyz,message:name}))
 });

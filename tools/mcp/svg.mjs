@@ -42,7 +42,16 @@ export function svg(model,site) {
             `<path d="${d}" stroke="${paint}" stroke-width="${e.width}"${e.structure==="tunnel"?' stroke-dasharray="10 6" opacity=".72"':""}/>`,
             '</g>');
     }
-    items.push('</g></g><g id="markers" text-anchor="middle" font-size="16" font-weight="600">');
+    items.push('</g>');
+    if (model.supports?.length) {
+        items.push('<g id="supports" fill="#243c45" stroke="#f5e6ba" stroke-width=".55">');
+        for (const o of model.supports) {
+            if (o.role!=="vertical" && o.role!=="standalone") continue;
+            items.push(`<circle cx="${o.at.x}" cy="${o.at.z}" r="${Math.max(o.size.x,o.size.z)/2}"><title>Support · ${round(o.size.y)} m</title></circle>`);
+        }
+        items.push('</g>');
+    }
+    items.push('</g><g id="markers" text-anchor="middle" font-size="16" font-weight="600">');
     for (const issue of model.issues) items.push(`<g transform="translate(${round(600+(issue.at.x-center.x)*scale)} ${round(top+560-(issue.at.z-center.z)*scale)})"><title>${text(issue.message)}</title><circle r="14" fill="${ink}" stroke="#ff735b" stroke-width="3"/><text y="6">${issue.number}</text></g>`);
     items.push('</g></g>');
     let x=40;

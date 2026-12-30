@@ -45,6 +45,7 @@ namespace Noodle.Mod
             updateSystem.UpdateAfter<ReleasePreviewAnchorsSystem, Game.Tools.NodeReductionSystem>(SystemUpdatePhase.Modification2B);
             updateSystem.UpdateAfter<JunctionGradeSystem, Game.Net.GeometrySystem>(SystemUpdatePhase.Modification4);
             updateSystem.UpdateBefore<JunctionGradeSystem, Game.Net.LaneSystem>(SystemUpdatePhase.Modification4);
+            updateSystem.UpdateAt<SupportPlacementSystem>(SystemUpdatePhase.Modification4B);
             updateSystem.UpdateAt<ConnectUISystem>(SystemUpdatePhase.UIUpdate);
 #if NOODLE_SMOKE
             if (MapSmokeTest.Requested())

@@ -26,6 +26,7 @@ namespace Noodle.Mod
         internal int Count { get; private set; }
         internal int PartIndex(int road) => parts[road].Part;
         internal string Problem { get; private set; }
+        internal int IncompletePart { get; private set; } = -1;
         internal float3? Requested, Actual;
         internal int First(int part)
         {
@@ -37,6 +38,7 @@ namespace Noodle.Mod
         internal void Reset()
         {
             Count = nodeCount = 0;
+            IncompletePart = -1;
             Requested = Actual = null;
             Problem = "The game reshaped part of the planned route. Try changing the bend.";
         }
@@ -242,6 +244,7 @@ namespace Noodle.Mod
             int k = 0;
             for (int i = 0; i < plan.Courses.Length; ++i)
             {
+                IncompletePart = i;
                 float t = 0;
                 if (k == Count || parts[k].Part != i) return false;
                 while (k < Count && parts[k].Part == i)
@@ -259,6 +262,7 @@ namespace Noodle.Mod
                 }
                 if (t < .9999f) return false;
             }
+            IncompletePart = -1;
             if (k != Count) return false;
             if (plan.Drawing?.Closed == true && (k < 3 || parts[k - 1].Ends.m_End != parts[0].Ends.m_Start)) return false;
             for (int i = 0; i < nodeCount; ++i)

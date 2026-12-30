@@ -29,7 +29,9 @@ namespace Noodle.Mod
         // Restore only the displaced ends of our own new preview curves.
         private void RestoreMouths(RoadPlan plan)
         {
-            bool Offset(float3 p, CoursePos n) => n.m_Entity == Entity.Null &&
+            // A layout may also fan out from the end of a retained bridge.
+            // Restore its new approach mouths without touching the live road.
+            bool Offset(float3 p, CoursePos n) => (plan.Layout || n.m_Entity == Entity.Null) &&
                 math.distancesq(p.xz, n.m_Position.xz) > .01f && math.abs(p.y - n.m_Position.y) > .001f;
             for (int i = 0; i < plan.Courses.Length; ++i)
             {

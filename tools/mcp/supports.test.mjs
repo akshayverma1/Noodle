@@ -1,0 +1,71 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { flat } from "./model.mjs";
+import { checkColumns, seatColumns } from "./supports.mjs";
+
+const line=(x,z,y,dx,dz)=>[0,1,2,3].map(i=>({x:x+dx*i/3,z:z+dz*i/3,y}));
+const plan={sections:[{id:0,route:"Overpass"},{id:1,route:"Rail"}],junctions:[]};
+const deck={width:12,part:0,mode:"road",curve:line(-50,0,20,100,0)};
+const rail={width:8,part:1,mode:"rail",curve:line(0,-100,4,0,200)};
+const column=(x,z)=>({sections:[0],role:"vertical",size:{x:3,z:3,y:17},at:{x,z,y:0}});
+test("the measured preview reports a column inside a clear rail underpass once per post",()=>{
+    const issues=[{number:1,kind:"grade"}];
+    const result=checkColumns(plan,flat(),[deck,rail],[column(5,0),column(6,0),{...column(0,0),role:"horizontal"}],issues);
+    assert.deepEqual(result,{columns:2,conflicts:1});
+    assert.equal(issues.length,2);
+    assert.deepEqual(issues[1].below,["Rail"]);
+    assert.equal(issues[1].number,2);
+    assert.equal(issues[1].at.y,4);
+    assert.equal(issues[1].route,"Overpass");
+});
+test("support checks include retained streets, skip deep tunnels and respect the actual end face",()=>{
+    const road={...rail,edge:"12.3",name:"Walnut",mode:"road",curve:line(0,0,0,0,60)};
+    const site={...flat(),roads:[road,{...road,edge:"8.3",curve:line(0,-80,-15,0,160)}]};
+    const issues=[];
+    const result=checkColumns(plan,site,[deck],[column(0,-2),column(0,0)],issues);
+    assert.equal(result.conflicts,1);
+    assert.deepEqual(issues[0].below,["12.3"]);
+    assert.match(issues[0].message,/Walnut/);
+});
+
+const falling=[
+    {...deck,curve:line(-45,0,20,45,0).map((p,i)=>({...p,y:20-.45*i}))},
+    {...deck,curve:line(0,0,18.65,45,0).map((p,i)=>({...p,y:18.65-.45*i}))},rail];
+const bench=[
+    {...column(0,0),sections:[0,1],object:"1.1",owner:"11.2",size:{x:3,z:3,y:15.65},yaw:90},
+    {role:"horizontal",owner:"11.2",object:"2.1",sections:[0,1],size:{x:10,y:2,z:3},at:{x:0,y:15.65,z:0},yaw:90}];
+test("a sloping deck carries the whole assembly to a clear station without changing its curves",()=>{
+    const before=JSON.stringify([falling,bench]);
+    const {changes,proposed}=seatColumns(plan,flat(),falling,bench);
+    assert.equal(changes.length,1);
+    assert.equal(changes[0].length,2);
+    assert.equal(checkColumns(plan,flat(),falling,proposed,[]).conflicts,0);
+    const [leg,cap]=proposed;
+    assert.ok(Math.abs(cap.at.x)>5.5);
+    assert.equal(leg.at.x,cap.at.x);
+    assert.ok(Math.abs(cap.at.y+cap.at.x*.03-15.65)<1e-6);
+    assert.equal(leg.size.y,cap.at.y);
+    assert.equal(JSON.stringify([falling,bench]),before);
+});
+test("outdoor lots can need a support adjustment even when the deck passes far overhead",()=>{
+    const site={...flat(),objects:[{object:"12.9",kind:"building",name:"Tennis Court",at:{x:0,z:0,y:0},size:{x:14,z:20,y:2},yaw:18}]};
+    const spans=falling.slice(0,2);
+    const issues=[];
+    assert.equal(checkColumns(plan,site,spans,bench,issues).conflicts,1);
+    assert.match(issues[0].message,/Tennis Court/);
+    const {changes,proposed}=seatColumns(plan,site,spans,bench);
+    assert.equal(changes.length,1);
+    assert.equal(checkColumns(plan,site,spans,proposed,[]).conflicts,0);
+});
+test("a retained support, an incomplete assembly or a wholly occupied span stays unchanged",()=>{
+    for (const [spans,assembly] of [
+        [falling,bench.map(p=>({...p,retained:true}))],
+        [falling,[bench[0]]],
+        [[...falling.slice(0,2),{...rail,width:110}],bench]
+    ]){
+        const {changes,proposed}=seatColumns(plan,flat(),spans,assembly);
+        assert.deepEqual(changes,[]);
+        assert.deepEqual(proposed,assembly);
+        assert.equal(checkColumns(plan,flat(),spans,proposed,[]).conflicts,1);
+    }
+});

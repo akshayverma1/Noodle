@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import { mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { intent, intentSchema, networkModel } from "./design-schema.mjs";
@@ -8,6 +11,8 @@ import { design, flat, mergeIntent, operation } from "./model.mjs";
 import { measure, station, portion, tangent } from "./curve.mjs";
 import { step } from "./schema.mjs";
 import { svg } from "./svg.mjs";
+import { bindIntent, exportIntent } from "./bindings.mjs";
+import { snapshot } from "./project.mjs";
 
 const road = {id:"ramp",kind:"connect",network:"highway-1",from:{x:-600,z:5,y:2},to:{x:600,z:-5,y:2}};
 const rail = {id:"rail",kind:"connect",network:"Double Train Track",from:{x:0,z:-500},to:{x:0,z:500}};
@@ -15,6 +20,44 @@ const highway = {id:"highway",kind:"connect",network:"highway-3",from:{x:-600,z:
 const exit = {id:"exit",kind:"ramp",network:"highway-1",from:{route:"highway",at:210},follow:true,taper:148};
 const site=flat();
 const main = (model,id)=>model.routes.find(r=>r.id===id);
+const surveyed = {edge:"25.1",network:"highway-1",width:10,mode:"road",start:"a",end:"b",
+    curve:[0,20,40,60].map(x=>({x,z:0,y:5}))};
+test("editable exports follow the same curves when the game reassigns edge IDs",async()=>{
+    const s={...flat(),roads:[surveyed]};
+    const spec={routes:[{kind:"extend",id:"branch",network:surveyed.network,from:{edge:"25.1",t:1},length:120}]};
+    const saved=intent.parse(exportIntent(spec,s));
+    const shape=await design(spec,s);
+    const renamed={...surveyed,edge:"311.7"};
+    const rebuilt=await design(saved,{...s,roads:[renamed,{...surveyed,curve:surveyed.curve.map(p=>({...p,y:40}))}]});
+    assert.equal(rebuilt.nodes[0].anchor.edge,renamed.edge);
+    assert.deepEqual(rebuilt.sections,shape.sections);
+    assert.equal(saved.routes[0].from.edge,surveyed.edge);
+    assert.ok(intentSchema().properties.bindings);
+    assert.deepEqual(exportIntent({routes:[rail]},s),{routes:[rail]});
+});
+test("bindings cover junctions, chains and crossing constraints, leaving route names alone",()=>{
+    const host={edge:"25.1",t:0};
+    const spec={routes:[{id:"25.2",kind:"existing",edges:[host.edge]},
+        {...road,from:host,to:host,over:["25.2"],under:[host.edge]}],
+        junctions:[{id:"deck",at:host,bearing:"east"}]};
+    const saved=exportIntent(spec,{roads:[surveyed]});
+    assert.equal(saved.bindings.length,1);
+    const next=bindIntent(saved,{roads:[{...surveyed,edge:"11.3"}]});
+    assert.deepEqual(next.routes[0].edges,["11.3"]);
+    assert.deepEqual(next.routes[1].over,["25.2"]);
+    assert.deepEqual(next.routes[1].under,["11.3"]);
+    for (const end of [next.junctions[0].at,next.routes[1].to,next.routes[1].from])
+        assert.equal(end.edge,"11.3");
+});
+test("changed or ambiguous approaches cannot silently reattach a saved intent",()=>{
+    const saved=exportIntent({routes:[{...road,to:{edge:surveyed.edge,t:1}}]},{roads:[surveyed]});
+    const moved=structuredClone(surveyed);
+    moved.curve[1].y+=.1;
+    for (const r of [moved,{...surveyed,network:"highway-2"},{...surveyed,curve:surveyed.curve.slice().reverse()}])
+        assert.throws(()=>bindIntent(saved,{roads:[r]}),/No section matches/);
+    assert.throws(()=>bindIntent(saved,{roads:[surveyed,{...surveyed,edge:"201.2"}]}),/Several sections/);
+    assert.deepEqual(bindIntent({...saved,routes:[road]},flat()),{routes:[road]});
+});
 test("conflicting rail and road decks have named, metric, numbered diagnostics",async()=>{
     const model=await design({routes:[road,rail]});
     assert.equal(model.issues.length,1);
@@ -189,5 +232,160 @@ test("unregistered stdio client can draft, revise and export without the game",a
         assert.equal(networkModel.parse(exported).issues.length,1);
         assert.ok((await call("export_design",{design:n.design,format:"model-schema"})).schema.properties.sections);
         assert.ok((await call("export_design",{design:n.design,format:"svg"})).svg.startsWith("<svg"));
+        const {project}=await call("export_design",{design:n.design,format:"project"});
+        assert.equal(project.schema,"noodle.project/1");
+        assert.equal(project.site.flat,true);
     } finally { await client.close(); }
+});
+
+test("a portable project opens without live operations, retaining surveyed elevations and route edits",async()=>{
+    const directory=await mkdtemp(join(tmpdir(),"noodle-project-"));
+    const path=join(directory,"city.json");
+    const server=fileURLToPath(new URL("server.mjs",import.meta.url));
+    const client=new Client({name:"portable",version:"1"});
+    const spec={routes:[{...road,from:{x:0,z:100},to:{x:100,z:100}}]};
+    const site={...flat(43),flat:false,center:{x:0,z:0,y:43},city:"a".repeat(32),roads:[surveyed]};
+    const project=snapshot(spec,site);
+    assert.ok(!("city" in project.site));
+    await writeFile(path,JSON.stringify({project}),{flag:"wx"});
+    try {
+        await client.connect(new StdioClientTransport({command:process.execPath,args:[server,"--project",path]}));
+        const {tools}=await client.listTools();
+        assert.deepEqual(tools.map(t=>t.name).sort(),["draft","export_design"]);
+        const run=async args=>{
+            const reply=await client.callTool({name:"draft",arguments:args});
+            assert.ok(!reply.isError,reply.content[0].text.slice(0,300));
+            return JSON.parse(reply.content[0].text);
+        };
+        const m=await run({});
+        assert.equal(m.routes[0].start.y,43);
+        assert.equal(m.city,undefined);
+        const n=await run({base:m.design,routes:[{...spec.routes[0],grade:4}]});
+        assert.equal(n.routes[0].end.y,47);
+        assert.ok((await client.callTool({name:"draft",arguments:{city:site.city}})).isError);
+    } finally {
+        await client.close();
+        await unlink(path);
+        await rmdir(directory);
+    }
+});
+
+const fork={
+    junctions:[{id:"viaduct",at:{x:0,z:0,y:10},bearing:"east",length:100,grade:2}],
+    routes:[
+        {kind:"connect",id:"main",network:"highway-2",from:{x:-400,z:0,y:5},to:{junction:"viaduct"}},
+        {kind:"connect",id:"exit",network:"highway-1",from:{junction:"viaduct",order:2},to:{x:410,z:-55,y:12}},
+        {kind:"connect",id:"incoming",network:"highway-1",to:{junction:"viaduct",side:"front",order:1},from:{x:410,z:55,y:12}}
+    ]
+};
+test("shared junctions order mouths by width and maintain grade in either direction",async()=>{
+    const model=networkModel.parse(await design(fork));
+    assert.equal(model.issues.length,0);
+    const [j]=model.junctions;
+    assert.equal(j.kind,"junction");
+    assert.equal(j.changeInHeight,2);
+    assert.equal(j.mouths.length,3);
+    assert.equal(model.nodes.filter(n=>n.degree===3).length,1);
+    const incoming=main(model,"incoming"),exit=main(model,"exit");
+    assert.equal(incoming.end.z-exit.start.z,incoming.width/2+exit.width/2+1);
+    assert.equal(exit.start.y,11);
+    assert.equal(incoming.endBearing,270);
+    assert.equal(exit.startBearing,90);
+    assert.equal(model.sections[incoming.sections.at(-1)].end,model.sections[exit.sections[0]].start);
+    assert.ok(Math.abs(tangent(model.sections[incoming.sections.at(-1)].curve,1).grade+2)<.01);
+});
+test("crossings through a shared deck are checked, including after revising only the junction",async()=>{
+    const base=mergeIntent(null,{...fork,routes:[...fork.routes,{...rail,from:{x:0,z:-160,y:9},to:{x:0,z:160,y:9}}]});
+    const model=await design(base);
+    assert.equal(model.issues.length,1);
+    assert.equal(model.issues[0].b,"viaduct");
+    assert.equal(model.issues[0].required,10);
+    assert.equal(model.issues[0].kind,"clearance");
+    const moved=mergeIntent(base,{junctions:[{...fork.junctions[0],at:{x:0,z:0,y:21}}]});
+    assert.equal(moved.routes.length,4);
+    assert.equal((await design(moved)).issues.filter(i=>i.kind==="clearance").length,0);
+    assert.equal(mergeIntent(moved,{railGrade:1.3}).railGrade,1.3);
+    await assert.rejects(design(mergeIntent(moved,{},["viaduct"])),/Unknown junction/);
+    await assert.rejects(design(mergeIntent(moved,{},["main"])),/each side/);
+});
+
+test("a flyover can clear two tracks in one pass with unchanged approach slopes",async()=>{
+    const tracks=[-85,85].map((x,i)=>({...rail,id:"line"+i,from:{x,z:-200},to:{x,z:200}}));
+    const proposal={routes:[{...road,over:tracks.map(r=>r.id)},...tracks]};
+    const base=await design({...proposal,resolve:false}),m=await design(proposal);
+    assert.equal(base.issues.length,2);
+    assert.equal(m.issues.length,0);
+    assert.equal(m.changes.length,1);
+    const r=main(m,"ramp");
+    assert.ok(r.solvers.includes("ClearanceFit"));
+    assert.ok(r.maxGrade<=r.limit);
+    for (const i of r.sections) for (const [k,p] of m.sections[i].curve.entries()) {
+        const q=base.sections[i].curve[k];
+        assert.equal(p.x,q.x);
+        assert.equal(p.z,q.z);
+        if (i===r.sections[0]&&k<2 || i===r.sections.at(-1)&&k>1) assert.equal(p.y,q.y);
+    }
+});
+test("two finite road ends do not project past their actual terminal faces",async()=>{
+    const a={...road,from:{x:-100,z:0},to:{x:0,z:0}};
+    const b={...road,id:"gap",from:{x:2,z:0},to:{x:100,z:0}};
+    assert.equal((await design({routes:[a,b]})).issues.length,0);
+    assert.equal((await design({routes:[a,{...b,from:{x:-2,z:0}}]})).issues.length,1);
+});
+test("an anchored fork reuses a shared logical game node without replacing its offset approaches",async()=>{
+    const host={edge:"80.5",start:"a",end:"s",width:10,mode:"road",network:"highway-1",
+        endNode:{x:0,z:0,y:10},curve:[-90,-60,-30,0].map(x=>({x,y:10,z:5}))};
+    const back={...host,edge:"82.5",start:"s",end:"b",curve:host.curve.map(p=>({...p,z:-5})).reverse()};
+    const model=networkModel.parse(await design({junctions:[{id:"riverside",at:{edge:host.edge,t:1},
+        length:85,bearing:90,grade:1}],routes:[1,-1].map((sign,i)=>({kind:"connect",id:"side"+i,
+            network:host.network,from:{junction:"riverside",order:i},to:{x:400,z:sign*100,y:8}}))},
+        {...flat(),roads:[host,back]}));
+    const fixed=model.nodes.filter(n=>n.anchor);
+    assert.equal(fixed.length,1);
+    assert.deepEqual(fixed[0].at,host.endNode);
+    assert.deepEqual(fixed[0].anchor.point,host.curve[3]);
+    assert.equal(fixed[0].degree,2);
+    assert.equal(model.routes[0].start.x,85);
+    assert.equal(model.routes[0].start.y,10.85);
+    assert.equal(model.issues.length,0);
+});
+
+test("game export preserves travel order after native splits on reversed roads and maps the support IDs",async()=>{
+    const {measuredModel}=await import("./native-review.mjs");
+    const {split}=await import("./curve.mjs");
+    const model=await design({routes:[{...road,from:{x:0,z:0,y:14},to:{x:150,z:0,y:14}}]});
+    const draft=JSON.stringify(model);
+    const first=model.sections[0], [a,b]=split(first.curve,.5);
+    const native=[{...first,structure:"surface",curve:b},{...first,curve:a},...model.sections.slice(1)]
+        .map(s=>({width:s.width,curve:s.curve.slice().reverse(),part:s.id,structure:s.structure,reversed:true}));
+    const review={routes:[],issues:[],crossings:[],supports:{stage:"proposed"}};
+    const column={role:"vertical",size:{x:2,z:2,y:10},at:{x:33,z:0,y:0},yaw:90,sections:[0]};
+    const v=networkModel.parse(measuredModel(model,native,review,[column],"preview"));
+    assert.equal(v.stage,"preview");
+    assert.equal(v.supportStage,"proposed");
+    assert.deepEqual(v.sections[0].curve,a);
+    assert.equal(v.sections[0].end,v.sections[1].start);
+    assert.deepEqual(v.sections[1].curve,b);
+    assert.equal(v.sections[1].sourceSection,0);
+    assert.deepEqual(v.supports[0].sections,[1]);
+    assert.equal(v.sections[1].structure,"surface");
+    assert.match(svg(v,site),/id="supports"/);
+    assert.equal(JSON.stringify(model),draft);
+});
+test("catalog deck thresholds guide a mockup before native review",async()=>{
+    const network="Example",live={...flat(),catalog:[{network,kind:"highway",width:8,lanes:1,elevationLimit:4}]};
+    const fixed=y=>design({routes:[{...road,network,from:{x:0,z:0,y},to:{x:120,z:0,y}}]},live)
+        .then(d=>d.sections[0].structure);
+    assert.equal(await fixed(7),"surface");
+    assert.equal(await fixed(9),"elevated");
+    assert.equal(await fixed(-13),"tunnel");
+});
+test("a quay request follows the route, including sections estimated to stay at ground level",async()=>{
+    const live={...flat(),catalog:[{network:"Example",kind:"highway",width:8,lanes:1,elevationLimit:5}]};
+    const fixed=y=>design({routes:[{...road,network:"Example",quay:"right",from:{x:0,z:0,y},to:{x:120,z:0,y}}]},live);
+    for (const [y,expected] of [[-18,"tunnel"],[4,"surface"],[6,"quay-right"]]) {
+        const model=networkModel.parse(await fixed(y));
+        assert.ok(model.sections.every(s=>s.structure===expected));
+        assert.ok(operation(model).sections.every(s=>s.quay==="right"));
+    }
 });

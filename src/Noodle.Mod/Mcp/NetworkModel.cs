@@ -141,25 +141,48 @@ namespace Noodle.Mod
             return model;
         }
 
-        private JObject ModelDelta()
+        private JObject ModelDelta(JObject op)
         {
+            JObject Describe(int id, float3 p)
+            {
+                var info = new JObject { ["section"] = id, ["at"] = Position(p) };
+                if (op["sections"] is JArray parts && id < parts.Count) info["route"] = parts[id]["route"];
+                return info;
+            }
+            var delta = new JObject();
+            int missing = geometry.IncompletePart;
+            if (missing >= 0 && missing < plan.Courses.Length)
+                delta["incomplete"] = Describe(missing, MathUtils.Position(plan.Courses[missing].m_Curve,.5f));
             float horizontal = 0, vertical = 0;
             int changed = 0;
             for (int i = 0; i < geometry.Count; ++i)
             {
-                var expected = plan.Courses[geometry.PartIndex(i)].m_Curve;
+                int part = geometry.PartIndex(i);
+                var expected = plan.Courses[part].m_Curve;
                 var actual = EntityManager.GetComponentData<Curve>(geometry.Roads[i]).m_Bezier;
                 if (!CourseSlice.Match(expected, actual, out _, out var slice)) { ++changed; continue; }
                 for (int j = 0; j <= 8; j++)
                 {
                     float t = j / 8f;
-                    var d = MathUtils.Position(slice, t) - MathUtils.Position(actual, t);
-                    vertical = math.max(vertical, math.abs(d.y));
-                    horizontal = math.max(horizontal, math.length(d.xz));
+                    var p = MathUtils.Position(slice, t);
+                    var d = p - MathUtils.Position(actual, t);
+                    if (math.abs(d.y) > vertical)
+                    {
+                        vertical = math.abs(d.y);
+                        if (vertical > .01f) delta["heightAt"] = Describe(part, p);
+                    }
+                    if (math.length(d.xz) > horizontal)
+                    {
+                        horizontal = math.length(d.xz);
+                        if (horizontal > .01f) delta["planAt"] = Describe(part, p);
+                    }
                 }
             }
-            return new JObject { ["maxPlanShift"] = horizontal, ["maxHeightShift"] = vertical,
-                ["unmatched"] = changed, ["previewSections"] = geometry.Count };
+            delta["maxPlanShift"] = horizontal;
+            delta["maxHeightShift"] = vertical;
+            delta["unmatched"] = changed;
+            delta["previewSections"] = geometry.Count;
+            return delta;
         }
     }
 }

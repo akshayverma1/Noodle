@@ -28,13 +28,14 @@ record Point(double X, double Z, double Y, double? Bearing = null, double Curvat
     public static object World(NativePoint p) => new { x = p.X, z = -p.Y, y = p.Z };
 }
 
+record Bound(int Span, double T, double Height, bool Above);
 record Request(string Kind, Point[]? Points, Point[][]? Curves, double Width = 10,
     double Bend = 0, double Turn = 0, double Grade = 0, double? Rise = null,
     double? Entry = null, double? Exit = null, double? Ease = null, bool Straight = false,
     bool Eased = true, double? Taper = null, double Run = 0, double Offset = 0,
     double Mouth = 0, double Angle = 0, double? Radius = null, bool? Right = null,
     bool Over = true, double Clearance = 10, double Limit = 6, double[]? Stations = null,
-    double[]? Heights = null, double[]? Samples = null)
+    double[]? Heights = null, double[]? Samples = null, int[]? FixedNodes = null, Bound[]? Bounds = null)
 {
     static object[] Geometry(IEnumerable<NativeSegment> spans) => spans.Select(c =>
         new[] { Point.World(c.A), Point.World(c.B), Point.World(c.C), Point.World(c.D) }).ToArray();
@@ -48,6 +49,13 @@ record Request(string Kind, Point[]? Points, Point[][]? Curves, double Width = 1
     public object Solve()
     {
         if (Kind == "grades") return new { grades = Curves!.Select(Measure) };
+        if (Kind == "clearance")
+        {
+            var curves = ClearanceFit.Fit(Curves!.Select(s => s.Select(p => p.Native()).ToArray()).ToArray(),
+                Bounds!.Select(b => (b.Span,b.T,b.Height,b.Above)).ToArray(), FixedNodes!, Limit);
+            var peaks = curves.Select(q => GradeExtrema.Measure(q[0],q[1],q[2],q[3]).Magnitude);
+            return new { curves = curves.Select(q => q.Select(Point.World)), maxGrade = peaks.Max() };
+        }
         if (Kind == "profile")
         {
             var curve = VerticalCurve.Terrain(Stations!, Heights!, false,
@@ -100,9 +108,20 @@ record Request(string Kind, Point[]? Points, Point[][]? Curves, double Width = 1
             path = path.WithVertical(VerticalCurve.Between(a.Z, target, path.Length,
                 Entry ?? average, Exit ?? average, Ease ?? Math.Min(40, path.Length / 5)));
         }
-        if (!NativeFit.TryFitDrawing(path, out var fit, NativeFit.PreferredSpan(Width)) &&
+        double preferred=NativeFit.PreferredSpan(Width);
+        if (!NativeFit.TryFitDrawing(path, out var fit, preferred) &&
             !(Kind == "loop" && NativeFit.TryTightLoop(path, out fit)))
             throw new ArgumentException("The curve needs more room to place its nodes.");
+        // Compact fits may approximate a short ease across one long span.
+        // Keep vertical transition cuts when that approximation alone would
+        // put the native curve over the requested grade.
+        static double Peak(NativeFit f) => f.Segments.Max(c => GradeExtrema.Measure(c.A,c.B,c.C,c.D).Magnitude);
+        if (path.Vertical is { Knots.Count: > 2 } profile && Peak(fit)>Limit+.005)
+        {
+            var cuts=profile.Knots.Where(s => s>=preferred && s<=path.Length-preferred).ToArray();
+            if (cuts.Length>0 && NativeFit.TryFitWithFallback(path,out var alternative,preferred,requiredNodes:cuts)
+                && Peak(alternative)<Peak(fit)-.005) fit=alternative;
+        }
         return new { solver, curves = Geometry(fit.Segments) };
     }
 }

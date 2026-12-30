@@ -49,6 +49,7 @@ namespace Noodle.Tests
             CheckDivideAngles();
             PlainsReplay.CheckAll();
             SlopeTests.Run();
+            ClearanceTests.Run();
             ConnectTurnTests.Run();
             BendTests.Run();
             LoopGradeTests.Run();
