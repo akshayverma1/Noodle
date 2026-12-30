@@ -130,7 +130,7 @@ namespace Noodle.Mod
         }
 
         internal bool HistoryTool => Design.Mode == WorkMode.Connect || Design.Mode == WorkMode.Move ||
-            Design.Mode == WorkMode.Smooth || Design.Mode == WorkMode.Slope;
+            Design.Mode == WorkMode.Smooth || Design.Mode == WorkMode.Slope || Design.Mode == WorkMode.SuperNode;
 
         private void ReplayEdit(bool redo)
         {
@@ -192,7 +192,8 @@ namespace Noodle.Mod
         {
             if (replay != null) FrameHistoryEdit(plan);
             pendingMove = plan.Moves;
-            confirming = replay ?? (plan.Start != null ? (EditRecord)new ConnectRecord(EntityManager, plan, geometry) :
+            confirming = replay ?? (plan.Junction ? (EditRecord)new JunctionRecord(EntityManager, plan, geometry) :
+                plan.Start != null ? (EditRecord)new ConnectRecord(EntityManager, plan, geometry) :
                 plan.RunCuts != null ? new RunCutRecord(EntityManager, plan, geometry) :
                 pendingMove == null ? (EditRecord)new RunRecord(EntityManager, plan) : new MoveRecord(plan));
             confirmDirection = replay == null ? 0 : replayForward ? 1 : -1;

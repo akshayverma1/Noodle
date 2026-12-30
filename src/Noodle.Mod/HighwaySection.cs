@@ -10,7 +10,7 @@ using Unity.Mathematics;
 
 namespace Noodle.Mod
 {
-    internal enum WorkMode { Connect, Split, Divide, Move, Draw, Smooth, Merge, Slope, Parallel }
+    internal enum WorkMode { Connect, Split, Divide, Move, Draw, Smooth, Merge, Slope, Parallel, SuperNode }
 
     // Capture the undisturbed road and its physical lane count in each
     // direction. A stale selection is discarded before any Apply.

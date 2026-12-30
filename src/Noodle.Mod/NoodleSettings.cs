@@ -25,6 +25,7 @@ namespace Noodle.Mod
     [SettingsUIKeyboardAction(nameof(SelectSlope), ActionType.Button, EditorUsage)]
     [SettingsUIKeyboardAction(nameof(SelectSmooth), ActionType.Button, EditorUsage)]
     [SettingsUIKeyboardAction(nameof(SelectParallel), ActionType.Button, EditorUsage)]
+    [SettingsUIKeyboardAction(nameof(SelectSuperNode), ActionType.Button, EditorUsage)]
     public sealed class NoodleSettings : ModSetting
     {
         internal const string General = "General", Grades = "GradeLimits", Geometry = "Geometry";
@@ -94,6 +95,10 @@ namespace Noodle.Mod
         [SettingsUIKeyboardBinding(BindingKeyboard.P, nameof(SelectParallel), shift: true)]
         public ProxyBinding SelectParallel { get; set; }
 
+        [SettingsUISection(General, Shortcuts)]
+        [SettingsUIKeyboardBinding(BindingKeyboard.J, nameof(SelectSuperNode), shift: true)]
+        public ProxyBinding SelectSuperNode { get; set; }
+
         internal IEnumerable<(WorkMode Mode, string Action, ProxyBinding Binding)> ToolBindings()
         {
             yield return (WorkMode.Move, nameof(SelectMove), SelectMove);
@@ -105,6 +110,7 @@ namespace Noodle.Mod
             yield return (WorkMode.Slope, nameof(SelectSlope), SelectSlope);
             yield return (WorkMode.Smooth, nameof(SelectSmooth), SelectSmooth);
             yield return (WorkMode.Parallel, nameof(SelectParallel), SelectParallel);
+            yield return (WorkMode.SuperNode, nameof(SelectSuperNode), SelectSuperNode);
         }
 
         [SettingsUISection(General, Geometry)]
@@ -244,7 +250,7 @@ namespace Noodle.Mod
                 "While Noodle is open, use its tool shortcuts even when the game or another mod uses the same keys. Leave off to keep those shortcuts available.");
             foreach (var tool in settings.ToolBindings())
             {
-                string name = tool.Mode == WorkMode.Split ? "Ramp" : tool.Mode.ToString();
+                string name = tool.Mode == WorkMode.Split ? "Ramp" : tool.Mode == WorkMode.SuperNode ? "Super Node" : tool.Mode.ToString();
                 Shortcut(tool.Action, name, $"Switch to {name} while Noodle is open.");
             }
             Add(NoodleSettings.ToggleAction, "Toggle Noodle toolbar",

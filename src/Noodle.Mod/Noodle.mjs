@@ -80,10 +80,10 @@ const badge = (id, pending = false) => h("div", {
     className: "noodle-badge noodle-" + id.toLowerCase() + (pending ? " noodle-pending" : ""),
     role: "img", "aria-label": id.toUpperCase()
 }, icon(id.toLowerCase(), 0, true));
-const modes = ["Connect", "Ramp", "Divide", "Move", "Draw", "Smooth", "Merge", "Slope", "Parallel"];
-const toolbarOrder = [3, 4, 0, 1, 2, 6, 7, 5, 8];
+const modes = ["Connect", "Ramp", "Divide", "Move", "Draw", "Smooth", "Merge", "Slope", "Parallel", "Super Node"];
+const toolbarOrder = [3, 4, 0, 1, 2, 6, 7, 5, 8, 9];
 const shortcut = bindValue("noodle", "shortcut", "");
-const supportsHistory = mode => !mode || mode === 3 || mode === 5 || mode === 7;
+const supportsHistory = mode => !mode || mode === 3 || mode === 5 || mode === 7 || mode === 9;
 const version = bindValue("noodle", "version", "");
 const instructions = [
     "Pick two points on roads, tracks or paths. You can use existing junctions. Join them with a straight, a curve or a loop.",
@@ -94,7 +94,8 @@ const instructions = [
     "Pick two nodes to smooth out the bends between them. Both ends stay in place.",
     "Join two one-way roads, two opposing tracks or two open paths.",
     "Pick the first node, then hover to preview the route through junctions and road changes. Click to set the other end.",
-    "Pick two nodes to copy the road, track or path between them. Drag across the original to switch sides."
+    "Pick two nodes to copy the road, track or path between them. Drag across the original to switch sides.",
+    "Combine nearby nodes into one junction or separate the approaches to an existing junction."
 ];
 
 // Keep a key that the game has already processed scoped to its original
@@ -1121,6 +1122,8 @@ function pickPrompt(s) {
     switch (s.mode) {
         case 1: return "Pick a point on a road, track or path for the new branch.";
         case 2: return "Pick the open end of a road, two-way track or path to split it.";
+        case 9: return s.splitNodes ? "Pick a junction to separate." : s.picked ?
+            "Pick another node to include in the junction." : "Pick the node to keep as the centre.";
     }
 }
 
@@ -1153,6 +1156,19 @@ function nodeToolbar(s) {
 
 function network(s, c, open) {
     const split = s.mode === 1;
+    if (s.mode === 9) return stack("noodle-network",
+        row("Junction", toggle(
+            option("Combine", "joinNodes", !s.splitNodes, "Keep each approach and remove the sections between selected nodes."),
+            option("Separate", "splitNodes", s.splitNodes, "Restore separate ends or choose which approaches to detach."))),
+        s.splitNodes ? s.picked ? div("noodle-guide", s.selectedArms ?
+            s.selectedArms + " selected. Click an approach to change the group." :
+            "Click an approach to detach it or separate all existing groups.") : null :
+            row("Approaches", toggle(
+                option("Keep slope", "junctionGrade", !s.junctionLevel, "Keep the height and slope at each approach. The game shapes the crossing."),
+                option("Level", "junctionLevel", s.junctionLevel, "Bring every approach to the height of the first node."))),
+        s.splitNodes && s.selectedArms ? field("mouthGap", "Gap", s.mouthGap, { min: 0, range: [0, 50],
+            tip: "Trim this distance from selected approaches that start at the centre." }) : null,
+        !s.splitNodes && s.selectedNodes > 1 ? div("noodle-guide", s.selectedNodes + " nodes selected. Roads between them will be removed.") : null);
     if (s.mode === 7) return slopeControls(s, c);
     if (s.mode === 8) return stack("noodle-network",
             nodeChoice(s, "Line up the copy’s nodes with the original, including bridge supports.",
@@ -1389,7 +1405,8 @@ function HelpPanel({ state: s, mode, close }) {
         s.path ? "Choose two open path ends. For one-way bicycle paths, choose one incoming and one outgoing end." :
             s.rail ? "Choose two open track ends of the same kind. Auto merges two double tracks into four running lines when available. Otherwise they can share a double track." : "Each side keeps its lane count. Use Turn and Side offset to line up the new road with the rest of your network.",
         "Each section shows its current grade → proposed grade from A to B. Zoom in to separate nearby labels. Turn off Snap to drag a crest, dip or level run freely. Placing it between nodes selects Change. Undo and Redo also cover Connect, Move and Smooth.",
-        "Click another grey node to move B. The gap is measured between the nearest edges. Switching sides keeps the direction you chose. If an inside corner overlaps, reduce the gap."
+        "Click another grey node to move B. The gap is measured between the nearest edges. Switching sides keeps the direction you chose. If an inside corner overlaps, reduce the gap.",
+        "Combine keeps each approach where it is and removes sections between the selected nodes. Click a node again to deselect it. Separate detaches groups where the roads meet the junction. Use Undo to restore the original sections."
     ];
     return div("noodle-panel noodle-inspector",
         div("noodle-row noodle-header", div("noodle-title", "Help · " + modes[mode]), iconButton("Hide help", "close", close, "Close help.")),
@@ -1423,7 +1440,8 @@ function Workspace({ state: s, catalog: c }) {
     const action = s.historyReview ? s.historyReview > 0 ? "Confirm redo" : "Confirm undo" :
         s.needsReview ? "Confirm changes" : mode === 3 && s.nodeMode ? nodeTools[s.nodeMode][1] + " node" :
         mode === 3 ? s.adjusting ? "Apply stiffness" : "Move" :
-        mode === 5 ? "Apply smoothing" : mode === 7 ? "Apply slope" : "Build";
+        mode === 5 ? "Apply smoothing" : mode === 7 ? "Apply slope" :
+        mode === 9 ? s.splitNodes ? "Separate nodes" : "Combine nodes" : "Build";
     const advisory = s.canBuild && s.routingNote ? div("noodle-move-note", s.routingNote) : null;
     const issue = s.error || (s.status && !s.status.startsWith("Built ") ? s.status : "");
     const info = s.repick ? "Choose a new point or press Esc to keep the current selection." : issue ||
@@ -1485,9 +1503,9 @@ function Workspace({ state: s, catalog: c }) {
     const shown = s.historyNotice || tip?.text || notice || (!menu && s.hint) || "";
 
     const tab = i => {
-        const id = modes[i].toLowerCase(), label = modes[i];
+        const id = modes[i].toLowerCase().replace(" ", ""), label = modes[i];
         const selected = !s.toolbarOnly && mode === i;
-        return pressButton(icon(id), selected ? "collapse" : i === 1 ? "split" : id,
+        return pressButton(icon(i === 9 ? "superNode" : id), selected ? "collapse" : i === 1 ? "split" : id,
             selected, "noodle-tool", instructions[i], false, { "aria-label": label, "data-noodle-title": label,
                 "data-noodle-shortcut": s.toolShortcuts?.[i] || undefined });
     };
@@ -1525,7 +1543,7 @@ function Workspace({ state: s, catalog: c }) {
         mode === 4 && s.review && !s.tiedEnd ? button(s.closed ? "Reopen" : "Extend", "extend", "noodle-quiet", false,
             "Continue drawing from the last point.") : null;
     const historyTool = supportsHistory(mode);
-    const drawIssue = mode === 4 && complete && !s.dragging && !s.canBuild && !issue.startsWith("Checking ") && issue;
+    const drawIssue = (mode === 4 || mode === 9) && complete && !s.dragging && !s.canBuild && !issue.startsWith("Checking ") && issue;
     const note = !s.historyReview && (drawIssue || historyTool &&
         (s.moveNote || (pendingMove && showBuild && !canBuild && (s.status || s.error) ? info : "")));
     const history = historyTool ? div("noodle-row",
@@ -1545,7 +1563,7 @@ function Workspace({ state: s, catalog: c }) {
                 iconButton("Help", "help", () => open("help"), s.practice ? "See how this tool works or try a practice example." : "See how to use this tool and which shortcuts work here.", helpOpen),
                 iconButton("Close", "close", "collapse", "Keep your draft and return to the toolbar. Reopen this tool to continue.")),
             s.historyReview ? null : h(QuickOptions, { state: s, history }),
-            (!mode || mode >= 5) && !s.historyReview ? selectionPoints(s, c, picked, complete) : null,
+            (!mode || mode >= 5 && mode <= 8) && !s.historyReview ? selectionPoints(s, c, picked, complete) : null,
             s.historyReview || !prompt && !controls ? null : div("noodle-content",
                 prompt ? div("noodle-prompt", prompt) : null,
                 controls),
