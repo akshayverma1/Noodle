@@ -32,7 +32,7 @@ namespace Noodle.Mod
         internal string Warning { get; private set; }
         private bool safeOnly;
 
-        private bool Usable(Entity e, bool transit = false)
+        internal static bool Usable(EntityManager em, Entity e, bool transit = false)
         {
             if (!em.HasComponent<CarLane>(e) || !em.HasComponent<Lane>(e) ||
                 em.HasComponent<Deleted>(e) || em.HasComponent<MasterLane>(e) || em.HasComponent<SecondaryLane>(e))
@@ -66,7 +66,7 @@ namespace Noodle.Mod
             foreach (var sub in em.GetBuffer<SubLane>(edge, true))
             {
                 var e = sub.m_SubLane;
-                if (!em.HasComponent<EdgeLane>(e) || !Usable(e, transit)) continue;
+                if (!em.HasComponent<EdgeLane>(e) || !Usable(em, e, transit)) continue;
                 var delta = em.GetComponentData<EdgeLane>(e).m_EdgeDelta;
                 if ((incoming ? delta.y : delta.x) != (start ? 0 : 1)) continue;
                 var lane = em.GetComponentData<Lane>(e);
@@ -87,7 +87,7 @@ namespace Noodle.Mod
             {
                 var lane = sub.m_SubLane;
                 track |= em.HasComponent<TrackLane>(lane);
-                if (!em.HasComponent<NodeLane>(lane) || !Usable(lane, transit)) continue;
+                if (!em.HasComponent<NodeLane>(lane) || !Usable(em, lane, transit)) continue;
                 if ((em.GetComponentData<NodeLane>(lane).m_Flags &
                     (NodeLaneFlags.StartBicycleOnly | NodeLaneFlags.EndBicycleOnly)) != 0) continue;
                 if ((em.GetComponentData<CarLane>(lane).m_Flags & CarLaneFlags.Unsafe) != 0)

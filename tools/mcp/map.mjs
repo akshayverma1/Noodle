@@ -1,21 +1,25 @@
 // Diagram of actual Cities II curves. Draw everything in the same map frame
 // so a mark on a preview is also a valid location for a subsequent edit.
-import { createCanvas } from "@napi-rs/canvas";
+import { createCanvas, Path2D } from "@napi-rs/canvas";
 import { distance, sample, depth, round } from "./site.mjs";
-import { laneDividers,laneLabels,laneSchedule } from "./lane-labels.mjs";
+import { planInk,paint } from "./plan-ink.mjs";
+import { issueMarkers,laneDividers,laneLabels,laneSchedule } from "./lane-labels.mjs";
 
 const width = 1200, size = 1152, x0 = 24, y0 = 80, bottom = y0+size+90;
 const ink = "#0e1c26", paper = "#edf3ef", muted = "#a7b8bf";
 const palette = {
-    road:paper, elevated:"#ffb267", tunnel:"#cfabff", rail:"#55dafa", path:"#a6e68e",
-    existing:"#8b9ea5", building:"#f5c693", prop:"#b3aa98", tree:"#395e42"
+    ...paint,
+    existing:"#546a72", building:"#8e8979", prop:"#918a7f", tree:"#395e42"
 };
 
 export function framing(curves) {
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    for (const line of curves) for (const {x,z} of line.curve) {
-        x0 = Math.min(x0,x); x1 = Math.max(x1,x);
-        z0 = Math.min(z0,z); z1 = Math.max(z1,z);
+    for (const line of curves) {
+        if (line.context) continue;
+        for (const {x,z} of line.curve) {
+            x0 = Math.min(x0,x); x1 = Math.max(x1,x);
+            z0 = Math.min(z0,z); z1 = Math.max(z1,z);
+        }
     }
     return {center:{x:(x0+x1)/2,z:(z0+z1)/2},radius:Math.max(x1-x0,z1-z0)*.56+30};
 }
@@ -116,8 +120,8 @@ export function renderMap(site,curves=[],frame=site,issues=[],routes=[]) {
                 stroke(r,color+"55",w);
                 stroke(r,color,Math.max(2,w*.56),[7,8]);
             } else stroke(r,color,w);
-            if (!existing) for (const line of laneDividers(r,site.leftHandTraffic,scale))
-                stroke(line,ink+"9e",line.median?1.25:.7,line.median?[]:[4,5]);
+            for (const line of laneDividers(r,site.leftHandTraffic))
+                stroke(line,existing?"#93a9b0":ink+"9e",line.median?1.05:.64,line.median?[]:[4,5]);
             if (existing || r.structure==="tunnel" || Boolean(r.forward)===Boolean(r.back) ||
                 distance(r.curve[0],r.curve[3])*scale<Math.max(32,w*4) || w<5) continue;
             const [a,b,c,d] = r.curve.map(point);
@@ -130,7 +134,24 @@ export function renderMap(site,curves=[],frame=site,issues=[],routes=[]) {
         }
     }
     networks(site.roads,curves.length!==0);
-    networks(curves,false);
+    ctx.save();
+    ctx.translate(x0+size/2,y0+size/2);
+    ctx.scale(scale,-scale);
+    ctx.translate(-center.x,-center.z);
+    ctx.lineCap="butt";
+    for (const {shapes} of planInk(curves,site.leftHandTraffic,scale)) for (const s of shapes) {
+        const path=new Path2D(s.d);
+        if (s.fill) {
+            ctx.fillStyle=s.fill;
+            ctx.fill(path);
+        } else {
+            ctx.lineWidth=s.width;
+            ctx.strokeStyle=s.color;
+            ctx.setLineDash(s.dash??[]);
+            ctx.stroke(path);
+        }
+    }
+    ctx.restore();
     if (site.selection?.strokes) for (const stroke of site.selection.strokes) {
         const path=stroke.points.map(point);
         if (!path.length) continue;
@@ -140,7 +161,7 @@ export function renderMap(site,curves=[],frame=site,issues=[],routes=[]) {
         ctx.lineWidth=2*stroke.radius*scale;
         ctx.lineCap="round"; ctx.setLineDash([]); ctx.strokeStyle="#4dcdff51"; ctx.stroke();
     }
-    for (const tag of laneLabels(curves,site.roads,point,[x0,y0,x0+size,y0+size],issues)) {
+    if (!curves.length) for (const tag of laneLabels(curves,site.roads,point,[x0,y0,x0+size,y0+size],issues)) {
         const {x,y,w,angle,d,text,context}=tag;
         ctx.save();
         if (context && curves.length) ctx.globalAlpha=.76;
@@ -159,8 +180,14 @@ export function renderMap(site,curves=[],frame=site,issues=[],routes=[]) {
         label(text,0,5,14,context?stroke:paper,"center");
         ctx.restore();
     }
-    for (const issue of issues) {
-        const [x,y] = point(issue.at);
+    const pins=issueMarkers(issues,point,[x0,y0,x0+size,y0+size]);
+    for (const {a,b,x,y} of pins) {
+        ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(a,b); ctx.lineTo(x,y);
+        ctx.strokeStyle=ink; ctx.lineWidth=3; ctx.stroke();
+        ctx.strokeStyle="#ff7463"; ctx.lineWidth=1.5; ctx.stroke();
+        ctx.fillStyle="#ff7463"; ctx.beginPath(); ctx.arc(a,b,3,0,2*Math.PI); ctx.fill();
+    }
+    for (const {issue,x,y} of pins) {
         ctx.beginPath(); ctx.arc(x,y,13,0,2*Math.PI);
         ctx.fillStyle=ink; ctx.fill(); ctx.setLineDash([]); ctx.lineWidth=3; ctx.strokeStyle="#ff7463"; ctx.stroke();
         label(String(issue.number),x,y+5,15,"#fff","center");
@@ -177,7 +204,7 @@ export function renderMap(site,curves=[],frame=site,issues=[],routes=[]) {
         label(name,left+24,baseline);
         left+=ctx.measureText(name).width+48;
     }
-    label("←2  3→   Lanes in each direction      ·      Dashed lines run underground",x0,baseline+31,15,muted);
+    label(curves.length?"Dashed lines divide lanes    ·    Gold marks opposing traffic":"←2  3→   Lanes in each direction      ·      Dashed lines run underground",x0,baseline+31,15,muted);
     label("Centre   "+round(center.x)+"   /   "+round(center.z),width-x0,baseline+31,15,muted,"right");
     const end = width-x0, start = end-grid*scale;
     ctx.fillStyle=paper; ctx.fillRect(start,baseline-7,end-start,3);

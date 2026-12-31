@@ -5,6 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { randomUUID } from "node:crypto";
 import { send } from "./mailbox.mjs";
 import { corridor } from "./planning.mjs";
+import { corridorReport, corridorSummary } from "./corridor.mjs";
 import { registerTraces, referenceFit } from "./reference.mjs";
 import { planting } from "./site.mjs";
 import * as schema from "./schema.mjs";
@@ -28,7 +29,8 @@ const server = new McpServer({ name: "noodle", version: "0.1.0" }, {
         "Use auto for a gentle connection, slide only where a takeoff may shift, and ramp along a curved route until a point or auto. For close parallel branches set the junction gap and fit together. Inspect alignment and clearance before building. Only use nudge for small optional corrections.",
         "Check groundOffset at shared junctions. A deep open cut can show through the pavement. For a surface fork, try shifting the split along the slope or adjusting the junction grade. Inspect the low point and both ends after building. Keep any requested spot grading separate from the network.",
         "Read numbered clearance, grade, building and barrier reports. Use review_design on a draft before build_design. When a fork needs a Super Node, keep its original taper. Use plan for individual in-game tool actions.",
-        "Use route_corridor for a new alignment and plan for existing road edits. A port's to list indexes the other ports from zero. A map shows buried routes as dashed lines.",
+        "Use route_corridor for a new alignment and plan for existing road edits. A port's to list indexes the other ports from zero.",
+        "Link consecutive Connect routes in corridors where the highway or track should flow through forks. Check steering across each corridor and the game paths through its junctions. Use export_design with format png and junctions for close-ups. Lane counts come from the plan or game. Markings are schematic.",
         "Look at affected assets, grade and lane routes before applying. Preserve existing structures unless asked to change them. Never assume a batch rolled back. Survey and capture to verify."
     ].join(" ")
 });
@@ -94,7 +96,7 @@ tool("catalog", "Search currently available roads, rail, paths or static objects
 tool("inspect_routes", "Check the live lane graph for a list of sections or a square around a centre. Reports grade, bridges, tunnels, directed routes and open ports you can use as anchors. Ports and routes are relative to the selected sections. This checks lane connectivity, not simulated traffic.", schema.inspect,
     (spec,options)=>send("inspect_routes",spec,options));
 
-tool("align_reference", "Map image pixels to editable routes. Match two landmarks for a plan or four for perspective, or use a capture view. Mark each route in travel order and link shared ends explicitly. Use ramp with a release mark to follow a curved parent, loop for a crossing turn or follow for parallel tracks. Pixel v grows down. Pass the returned draft to draft with the survey city if available. Keep reference to check drift and crossing changes. Draw steps remain available for single lines.", draftSchema.reference,
+tool("align_reference", "Map image pixels to editable routes. Match two landmarks for a plan or four for perspective, or use a capture view. Mark each route in travel order and link shared ends explicitly. Use corridors to align through routes across forks. Use ramp with a release mark to follow a curved parent, loop for a crossing turn or follow for parallel tracks. Pixel v grows down. Pass the returned draft to draft with the survey city if available. Keep reference to check drift and crossing changes. Draw steps remain available for single lines.", draftSchema.reference,
     async (spec,options)=>{
         if (!spec.view) return registerTraces(spec);
         if (spec.landmarks) throw new Error("Choose a view or landmarks.");
@@ -132,7 +134,7 @@ async function mapOf(city,options,curves,area) {
     return siteMap(site,curves);
 }
 
-tool("draft","Fast, read-only Noodle.Core mockup. Omit city for flat ground or reuse a detailed survey. Compose named connect, extend, ramp, follow and loop routes. Specify lanes in route order and laneChanges by station. Inspect laneRuns and directional laneChecks for shared or missing lanes. Named junctions support aligned through roads. Existing routes can use a street name and compass direction or surveyed edge IDs. Set over/under to resolve crossings. Returns grades, crossings and numbered issues. Revise a base draft with only the changes.",draftSchema.draft,
+tool("draft","Fast, read-only Noodle.Core mockup. Omit city for flat ground or reuse a detailed survey. Compose named connect, extend, ramp, follow and loop routes. Specify lanes in route order and laneChanges by station. Inspect laneRuns and directional laneChecks for shared or missing lanes. Group consecutive Connect routes in corridors to keep the curve through forks and switches. Check corridor counterTurn and lane paths on preview. Existing routes can use a street name and compass direction or surveyed edge IDs. Set over/under to resolve crossings. Returns grades, crossings and numbered issues. Revise a base draft with only the changes.",draftSchema.draft,
     async ({city,base,drop,map,geometry,ground,leftHandTraffic,...changes})=>{
         const start=performance.now();
         if (project && (city || ground!=null || leftHandTraffic!=null))
@@ -152,20 +154,24 @@ tool("draft","Fast, read-only Noodle.Core mockup. Omit city for flat ground or r
         if (spec.reference?.length) result.referenceFit=referenceFit(model,spec.reference);
         if (geometry) result.model=model;
         if (map) {
-            const lines=drawing(model);
+            const lines=drawing(model,site);
             const {framing}=await import("./map.mjs");
             Object.assign(result,await siteMap(site,lines,model.issues,lines.length ? framing(lines) : site,model.routes));
         }
         return result;
     });
 
-tool("export_design","Export editable intent or the solved 3D model with logical nodes, cubic curves, clearances and issues. Use schema for input JSON Schema, model-schema for output JSON Schema, or svg for a layered plan. Project includes intent and the complete cached survey to reopen offline with server.mjs --project file.json.",draftSchema.exportDesign,
-    async ({design:id,format,source,showReference})=>{
+tool("export_design","Export an editable project, intent, schema, model-schema or solved 3D model. Use svg for a layered plan or png for an image. List junctions for lane close-ups. Choose source game after reviewing to use actual lane curves. A project includes the cached survey for server.mjs --project file.json.",draftSchema.exportDesign,
+    async ({design:id,format,source,showReference,junctions})=>{
         const {model:draft,site,spec,measured}=current(id);
         const model=source==="game" ? measured : draft;
-        if (!model && (format==="svg" || format==="model"))
+        if (!model && (format==="svg" || format==="png" || format==="model"))
             throw new Error("Run review_design or build_design successfully before exporting game geometry.");
-        if (format==="svg") return {svg:(await import("./svg.mjs")).svg(model,site,showReference?spec.reference:undefined)};
+        if (format==="svg" || format==="png") {
+            const {svg,sheetPng}=await import("./svg.mjs");
+            const sheet=svg(model,site,showReference?spec.reference:undefined,junctions);
+            return format==="png"?sheetPng(sheet):{svg:sheet};
+        }
         if (format==="intent") return {intent:exportIntent(spec,site)};
         if (format==="project") return {project:snapshot(spec,site)};
         if (format==="schema") return {schema:draftSchema.intentSchema()};
@@ -187,13 +193,18 @@ async function gameDesign({city,design:id,map,geometry,allowSideEffects},options
     result.advisories=model.issues;
     if (preview?.alignment) {
         const curves=preview.alignment;
+        const lanes=preview.built?.laneGeometry??preview.laneGeometry;
         const columns=preview.built?.supports ?? preview.supports;
         const batch=preview.built?.supportBatch;
         if (preview.built) delete preview.built.supportBatch;
         if (!geometry) {
             delete preview.alignment;
             delete preview.supports;
-            if (preview.built) delete preview.built.supports;
+            delete preview.laneGeometry;
+            if (preview.built) {
+                delete preview.built.supports;
+                delete preview.built.laneGeometry;
+            }
         }
         try {
             result.measured=await nativeReview(record,curves,preview.built?.junctionProfiles??preview.junctionProfiles);
@@ -230,12 +241,16 @@ async function gameDesign({city,design:id,map,geometry,allowSideEffects},options
                 }
                 result.measured.supports={...report,...check(actual,result.measured.issues)};
             }
-            record.measured=measuredModel(model,curves,result.measured,actual,preview.applied?"built":"preview");
+            record.measured=measuredModel(model,curves,result.measured,actual,preview.applied?"built":"preview",lanes);
+            if (record.measured && record.spec.corridors?.length) {
+                record.measured.corridors=await corridorReport(record.measured,record.spec);
+                result.measured.corridors=corridorSummary(record.measured.corridors);
+            }
             if (record.measured && record.spec.reference?.length)
                 result.measured.referenceFit=referenceFit(record.measured,record.spec.reference);
             if (map) {
                 const {framing}=await import("./map.mjs");
-                const lines=record.measured ? drawing(record.measured) : curves;
+                const lines=record.measured ? drawing(record.measured,record.site) : curves;
                 Object.assign(result,await siteMap(record.site,lines,result.measured.issues??[],framing(lines),record.measured?.routes));
             }
         } catch (e) { result.reviewWarning=e.message; }

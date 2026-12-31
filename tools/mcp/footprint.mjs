@@ -7,11 +7,12 @@ export function deckSlice(span,margin) {
     const {route,a,b,da,db,s,length}=span;
     function ends(p,d,station) {
         const f=Math.min(1,station/route.length);
-        const width=route.widths ? lerp(...route.widths,f*f*(3-2*f)) : span.width??route.width;
+        const reach=side=>route.bounds ? lerp(route.bounds[0][side],route.bounds[1][side],f*f*(3-2*f))
+            : (span.width??route.width)*.5;
         const norm=Math.hypot(d.x,d.z);
-        const h=(width+margin)/2/(norm||length);
-        const x=h*(norm ? d.z : b.z-a.z), z=h*(norm ? d.x : b.x-a.x);
-        return [{x:p.x-x,z:p.z+z},{x:p.x+x,z:p.z-z}];
+        const shift=s=>({x:p.x+s*(norm ? d.z : b.z-a.z)/(norm||length),
+            z:p.z-s*(norm ? d.x : b.x-a.x)/(norm||length)});
+        return [shift(-reach("left")-margin*.5),shift(reach("right")+margin*.5)];
     }
     const [l0,r0]=ends(a,da,s), [l1,r1]=ends(b,db,s+length);
     return [l0,r0,r1,l1];

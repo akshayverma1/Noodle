@@ -453,6 +453,8 @@ export async function review(routes,site,spec,pass,measureAlignment=true) {
     function flag(kind,at,message,data) {
         issues.push({number:issues.length+1,kind,at:point(at),message,...data});
     }
+    const edges = new Map(site.roads.map(e=>[e.edge,e]));
+    const display=id=>edges.get(id)?.name || id;
     for (const p of pass.pairs) {
         const record = {a:p.a,b:p.b,at:p.at,stationA:round(p.sa),stationB:round(p.sb),existing:p.existing,
             above:p.actual<.0005 ? null : p.delta>0 ? p.a : p.b,actual:round(p.actual),required:p.required,centreDistance:round(p.gap)};
@@ -460,7 +462,7 @@ export async function review(routes,site,spec,pass,measureAlignment=true) {
         if (deficit(spec,p)>.01) {
             const wrong = p.delta*orderFor(spec,p)<0;
             flag(wrong ? "layer-order" : "clearance",p.at,
-                p.a+" and "+p.b+" have "+round(p.actual)+" m of vertical separation. "+
+                display(p.a)+" and "+display(p.b)+" have "+round(p.actual)+" m of vertical separation. "+
                 (wrong ? "Reverse their vertical order." : "Allow "+p.required+" m."),record);
         }
     }
@@ -473,7 +475,6 @@ export async function review(routes,site,spec,pass,measureAlignment=true) {
     const {grades} = await solve({kind:"grades",curves:planned.flatMap(r=>r.curves)});
     let atGrade=0;
     const items = new Map(site.objects.map(o=>[o.object,o]));
-    const edges = new Map(site.roads.map(e=>[e.edge,e]));
     for (const route of planned) {
         const {id,curves,limit} = route;
         let max = 0, peak = null, outside = false, buried = false, wet = false;

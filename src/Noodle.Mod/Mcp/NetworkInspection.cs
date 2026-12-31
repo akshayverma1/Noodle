@@ -93,6 +93,11 @@ namespace Noodle.Mod
                         selected.Add(id);
             }
             InspectNetwork(result, selected, selected.Count, true, true);
+            if ((bool?)request["geometry"] == true)
+            {
+                result["edges"] = new JArray(selected.ConvertAll(EntityKey));
+                result["laneGeometry"] = LaneGeometry(selected, selected.Count);
+            }
         }
 
         private static double PeakGrade(Bezier4x3 curve)

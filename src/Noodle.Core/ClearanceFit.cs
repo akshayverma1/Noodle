@@ -196,6 +196,42 @@ namespace Noodle.Core
                 }
                 if (clear) break;
             }
+            // A tight set of bounds can leave a small residual grade
+            // excess. Keep the feasible part of the correction instead of
+            // losing the entire crossing. With fixed horizontal controls,
+            // grade at every parameter is affine in this one fraction.
+            // Use one fraction for all spans to keep tangent continuity.
+            double Peak(IReadOnlyList<NativePoint[]> curves)
+            {
+                double high = 0;
+                foreach (var c in curves)
+                    high = Max(high, GradeExtrema.Measure(c[0],c[1],c[2],c[3]).Magnitude);
+                return high;
+            }
+            if (Peak(output) > limit+.001 && Peak(spans) <= limit+.001)
+            {
+                var adjusted = (NativePoint[][])output.Clone();
+                void Blend(double amount)
+                {
+                    for (int i = 0; i < n; ++i)
+                    {
+                        var p = spans[i];
+                        var row = output[i];
+                        for (int k = 0; k < 4; ++k)
+                            row[k] = Move(p[k], (adjusted[i][k].Z-p[k].Z)*amount);
+                    }
+                }
+                for (int i = 0; i < n; ++i) output[i] = new NativePoint[4];
+                double low = 0, high = 1;
+                for (int i = 0; i < 16; ++i)
+                {
+                    double mid = (low+high)/2;
+                    Blend(mid);
+                    if (Peak(output) <= limit+.001) low = mid;
+                    else high = mid;
+                }
+                Blend(low);
+            }
             return output;
         }
     }

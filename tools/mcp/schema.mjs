@@ -94,6 +94,7 @@ export const locate = {query:name.optional().describe("Street, district, buildin
     near:point.optional(),direction:z.enum(["north","northeast","east","southeast","south","southwest","west","northwest"]).optional(),
     radius:number.positive().optional(),limit:z.int().positive().default(12),map};
 export const inspect = { city, edges: z.array(id).min(1).optional().describe("If given, inspect only these network sections."),
+    geometry: flag.describe("Include the live car and track curves, junction movements and surface boundaries, indexed by the returned edges."),
     center: point.optional(), radius: number.positive().default(250) };
 export const plan = { city, map, steps: z.array(step).min(1), apply: z.boolean().default(false) };
 export const capture = { city, center: point.optional(), clean:z.boolean().default(true)

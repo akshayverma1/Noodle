@@ -115,7 +115,7 @@ export async function nativeReview({model,site,spec},alignment,profiles=[]) {
 
 // Keep the authored graph immutable for later edits. Expand only the
 // measured edition, restoring travel order for reversed game prefabs.
-export function measuredModel(model,alignment,review,supports,stage) {
+export function measuredModel(model,alignment,review,supports,stage,geometry) {
     if (!review.routes || review.missing?.length) return;
     const byPart=new Map(), mapped=new Map(), indices=new Map();
     for (const [i,e] of alignment.entries()) {
@@ -159,6 +159,20 @@ export function measuredModel(model,alignment,review,supports,stage) {
     const measured={...model,stage,nodes,sections,routes,junctions,crossings:review.crossings,
         laneChecks:review.laneChecks??model.laneChecks,
         issues:review.issues.map(i=>i.sections ? {...i,sections:remap(i.sections)} : i)};
+    if (geometry) {
+        // Native sections can be split or reversed. Surface caps belong
+        // to physical ends. Path directions stay in vehicle travel order.
+        const section=i=>indices.get(i);
+        measured.laneGeometry={
+            nodes:geometry.nodes.map(n=>({...n,sections:n.sections.map(section)})),
+            lanes:geometry.lanes.map(l=>l.section==null?l:{...l,section:section(l.section)}),
+            surfaces:geometry.surfaces.map(s=>{
+                const id=section(s.section);
+                return !!alignment[s.section].reversed!==!!sections[id].reversed
+                    ? {...s,section:id,start:s.end,end:s.start} : {...s,section:id};
+            })
+        };
+    }
     if (supports) {
         measured.supportStage=review.supports?.stage??stage;
         measured.supports=supports.map(({role,at,size,yaw,sections})=>({role,at,size,yaw,

@@ -52,6 +52,16 @@ record Request(string Kind, Point[]? Points, Point[][]? Curves, double Width = 1
 
     public object Solve()
     {
+        if (Kind == "repartition")
+        {
+            // A late cut through a curve can leave a sliver shorter than
+            // the game's junction trim. Use Draw's normal fit and error
+            // bounds on the remaining path. Keep the original if needed.
+            if (ConnectPath.TryFromBeziers(Survey(), out var cropped) &&
+                NativeFit.TryFitDrawing(cropped, out var fresh, NativeFit.PreferredSpan(Width)))
+                return new { curves = Geometry(fresh.Segments) };
+            return new { curves = Curves };
+        }
         if (Kind == "quality")
         {
             var q = AlignmentQuality.Measure(Survey());

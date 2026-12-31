@@ -16,7 +16,8 @@ const deckOptions={
     balance:z.enum(["auto","keep"]).optional().describe("Auto adds missing lanes on a new common road. Keep leaves every approach as specified.")
 };
 const junction=z.strictObject({id:name,...deckOptions,at:z.union([point.extend({y:num.optional(),offset:num.optional()}),
-    z.strictObject({edge,t:z.union([z.literal(0),z.literal(1)])})]),bearing,
+    z.strictObject({edge,t:z.union([z.literal(0),z.literal(1)])})]),bearing:bearing.optional()
+        .describe("Direction from back to front. Omit at an interior junction of a corridor to follow its curve."),
     length:positive.optional(),gap:num.nonnegative().optional(),grade:num.optional(),
     fit:num.nonnegative().optional().describe("How many metres the nearest free guide on each branch can move to smooth the split together. Defaults to zero.")})
     .refine(j=>j.at.y==null || j.at.offset==null,"Choose absolute y or offset from terrain.")
@@ -105,8 +106,14 @@ const route=z.discriminatedUnion("kind",[
 const trace={...common,id:name.optional(),points:z.array(pixel.extend({offset:num.optional(),flex:num.nonnegative().optional()})).min(2)
     .describe("Mark in travel order, including both ends. Interior Connect marks can include a height above terrain or allowed sideways movement in metres.")};
 const linked={...trace,from:target.optional(),to:target.optional()};
+const corridor=z.strictObject({id:name,routes:z.array(name).min(2),
+    runIn:num.nonnegative().optional().describe("Continue the starting bearing straight for this many metres."),
+    runOut:num.nonnegative().optional().describe("Finish straight on the destination bearing for this many metres."),
+    preferredRadius:positive.optional(),eased:flag})
+    .describe("Fit a continuous line through consecutive Connect routes. Each pair shares a junction. Its mark slides to the nearest point on the line, taking the local bearing and curvature. Use via to pin a point on the line. Branches attach afterwards.");
 export const reference={
     ...imageRegistration,
+    corridors:z.array(corridor).optional(),
     traces:z.array(z.discriminatedUnion("kind",[
         z.strictObject({...linked,kind:z.literal("connect").optional(),...vertical,...straightness,auto:flag}),
         z.strictObject({...linked,kind:z.literal("loop"),...loop}),
@@ -121,6 +128,7 @@ export const reference={
 export const intent=z.strictObject({
     routes:z.array(route).min(1),
     junctions:z.array(junction).optional(),
+    corridors:z.array(corridor).optional(),
     reference:z.array(z.strictObject({id:name,points:z.array(point).min(2)})).optional()
         .describe("Original plan marks in world metres. Compare the fitted lines to these after each revision without pinning the geometry."),
     bindings:z.array(z.strictObject({edge,network:name,curve})).optional()
@@ -136,14 +144,15 @@ export const intent=z.strictObject({
 const design=z.string().uuid();
 export const draft={city:city.optional().describe("Use the cached survey. Omit for an offline flat site."),
     base:design.optional().describe("Revise a draft by ID. Supply only the changed routes, junctions or settings."),
-    drop:z.array(name).optional().describe("Remove named routes or junctions from the base design."),
+    drop:z.array(name).optional().describe("Remove named routes, junctions or corridors from the base design."),
     ...intent.shape,routes:intent.shape.routes.optional(),
     ground:num.optional().describe("Absolute ground level for a flat mockup."),leftHandTraffic:flag,
     map:flag,geometry:flag.describe("Include the full network model inline. export_design also returns it.")};
 export const getDesign={design};
 export const exportDesign={design,showReference:flag.describe("Include the original marks on a separate SVG layer, over the fitted geometry."),
+    junctions:z.array(name).min(1).optional().describe("For SVG or PNG close-ups, list the junctions to show in order. Use the branch name for an automatic Super Node."),
     source:z.enum(["draft","game"]).default("draft")
-    .describe("Game uses the most recent successful preview or build, including native subdivisions and support positions."),format:z.enum(["model","svg","intent","project","schema","model-schema"]).default("model")};
+    .describe("Game uses the most recent successful preview or build, including native subdivisions and support positions."),format:z.enum(["model","svg","png","intent","project","schema","model-schema"]).default("model")};
 export const checkDesign={city,design,map:flag,geometry:flag.describe("Include native curves and generated supports. By default return measurements and issues.")};
 export const buildDesign={...checkDesign,allowSideEffects:flag};
 export const intentSchema=()=>z.toJSONSchema(intent);
@@ -164,6 +173,17 @@ const summary={id:name,network:name,mode,width:positive,length:num.nonnegative()
 const crossing=z.strictObject({a:name,b:name,at:xyz,stationA:num,stationB:num,existing:z.boolean(),
     above:name.nullable(),actual:num,required:positive,centreDistance:num});
 const flow={incoming:index,outgoing:index};
+const strip=z.strictObject({left:curve,right:curve});
+const movement={mode:z.enum(["road","rail"]),from:index,to:index,curve,twoWay:flag,unsafe:flag};
+const laneGeometry=z.strictObject({
+    surfaces:z.array(z.strictObject({section:index,body:z.array(strip),start:z.array(strip).optional(),end:z.array(strip).optional()})),
+    nodes:z.array(z.strictObject({at:xyz,sections:z.array(index),
+        retained:z.array(z.strictObject({at:xyz,strips:z.array(strip)})).optional()})),
+    lanes:z.array(z.union([z.strictObject({...movement,section:index}),z.strictObject({...movement,node:index})]))
+}).describe("Game surface strips and directed car and track curves. Each lane belongs to a section or a node of this snapshot. Match to and from to trace movements. Path point IDs are local to this export.");
+const steering={minRadius:num.nullable(),counterTurn:num,reversals:index};
+const drive=z.strictObject({...steering,reverse:z.boolean(),lanes:z.array(index)})
+    .describe("One connected path through the game lane graph. Lane indices are in travel order.");
 export const networkModel=z.strictObject({
     schema:z.literal("noodle.network/1"), units:z.literal("m"),
     stage:z.enum(["preview","built"]).optional(),
@@ -173,6 +193,10 @@ export const networkModel=z.strictObject({
     axes:z.strictObject({x:z.literal("east"),z:z.literal("north"),y:z.literal("up"),bearing:z.literal("clockwise from north")}),
     city:city.optional(),site:z.union([z.strictObject({ground:num}),z.strictObject({center:xyz,radius:positive})]),
     leftHandTraffic:z.boolean(),
+    laneGeometry:laneGeometry.optional(),
+    corridors:z.array(z.strictObject({id:name,routes:z.array(name),junctions:z.array(name),
+        ...steering,paths:z.array(drive).optional()})).optional()
+        .describe("Steering across the whole line including junctions. CounterTurn is in degrees. Paths, when present, are continuous game lanes without discretionary lane changes."),
     laneChecks:z.array(z.strictObject({node:index,junction:name,bearing:num,balanced:z.boolean(),
         forward:z.strictObject(flow),back:z.strictObject(flow),
         roads:z.array(z.strictObject({route:name,side:z.enum(["front","back"]),...flow}))})).optional()
@@ -197,7 +221,7 @@ export const networkModel=z.strictObject({
     changes:z.array(z.strictObject({route:name,station:num,target:num,peakGrade:num})),
     junctions:z.array(z.discriminatedUnion("kind",[
         z.strictObject({kind:z.literal("supernode"),route:name,parent:name,...shared}),
-        z.strictObject({kind:z.literal("junction"),id:name,bearing:num,width:positive,grade:num,...shared})
+        z.strictObject({kind:z.literal("junction"),id:name,bearing:num,width:positive,grade:num,axis:z.array(curve).optional(),...shared})
     ])),
     crossings:z.array(crossing).describe("Surface separation at the least-clear point of each contact."),
     issues:z.array(z.looseObject({kind:name,number:index,at:xyz,message:name}))

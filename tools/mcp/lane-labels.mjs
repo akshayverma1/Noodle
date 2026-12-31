@@ -8,18 +8,43 @@ export function laneText({forward,back},reverse=false) {
     return [back && "←"+back,forward && forward+"→"].filter(Boolean).join("  ");
 }
 
-// Schematic markings. Never imply there are known lane paths inside a
-// junction. The orientation follows the design axis even for flipped roads.
-export function laneDividers(e,leftHandTraffic,scale) {
+// Schematic markings for the surrounding roads in the survey.
+export function laneDividers(e,leftHandTraffic) {
     const count=e.forward+e.back, lines=[];
-    if (e.mode!=="road" || e.junction || e.structure==="tunnel" ||
-        !(count>1) || e.width*scale/count<2.25) return lines;
+    if (e.mode!=="road" || e.junction || !(count>1)) return lines;
     const step=Math.min(4,e.width/count);
     for (let i=1;i<count;i++) {
         const curve=offsetCurve(e.curve,(i-count/2)*step*(leftHandTraffic?-1:1));
         lines.push({curve,median:i===e.back});
     }
     return lines;
+}
+
+// An overlapping group of clearance checks is often exactly where the
+// driver wants to see the paint. Leave a small dot at the measured point.
+export function issueMarkers(issues,project,[x0,y0,x1,y1]) {
+    const pins=issues.map(issue=>{
+        const [a,b]=project(issue.at);
+        return {a,b,issue};
+    }).filter(({a,b})=>a>=x0 && a<=x1 && b>=y0 && b<=y1);
+    const marks=[];
+    for (const pin of pins) {
+        let chosen;
+        for (const radius of [34,55,78,102]) {
+            for (let k=0;k<12;k++) {
+                const theta=(k-1)*Math.PI/6;
+                const x=pin.a+radius*Math.cos(theta),y=pin.b+radius*Math.sin(theta);
+                if (x<x0+16 || x>x1-16 || y<y0+16 || y>y1-16 ||
+                    pins.some(q=>Math.hypot(q.a-x,q.b-y)<22) ||
+                    marks.some(q=>Math.hypot(q.x-x,q.y-y)<33)) continue;
+                chosen={...pin,x,y};
+                break;
+            }
+            if (chosen) break;
+        }
+        marks.push(chosen??{...pin,x:pin.a,y:pin.b});
+    }
+    return marks;
 }
 
 // A short weaving lane can be hidden under a bridge or a neighbouring
@@ -53,7 +78,7 @@ function runs(lines,context) {
     const groups=[];
     const ends=new Map();
     for (const e of lines) {
-        if (e.junction || e.mode!=="road" || !(e.forward+e.back)) continue;
+        if (e.junction || e.context || e.mode!=="road" || !(e.forward+e.back)) continue;
         const id=e.route??e.name??"";
         const key=JSON.stringify([id,e.forward,e.back]);
         // Native subdivisions need not be delivered in route order. Merge

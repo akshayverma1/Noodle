@@ -4,6 +4,7 @@ import { resolveRoutes } from "./intent.mjs";
 import { improve, review } from "./review.mjs";
 import { intent } from "./design-schema.mjs";
 import { decks } from "./junction.mjs";
+import { corridorReport, corridorSummary } from "./corridor.mjs";
 import { bindIntent } from "./bindings.mjs";
 import { checkLanes, laneRuns, prepareLanes } from "./lanes.mjs";
 
@@ -18,7 +19,7 @@ const pointKey = p => [p.x,p.z,p.y].map(v=>Math.round(v*1000)).join(",");
 export function mergeIntent(previous,patch,drop=[]) {
     const changes = previous ? intent.partial().parse(patch) : intent.parse(patch);
     const result={...previous,...changes};
-    for (const key of ["routes","junctions"]) {
+    for (const key of ["routes","junctions","corridors"]) {
         if (!result[key]) continue;
         const byName=new Map(previous?.[key]?.map(r=>[r.id,r]));
         for (const id of drop) byName.delete(id);
@@ -208,19 +209,16 @@ export async function design(input,site=flat()) {
             message:"These branches meet the deck at different heights. Check the cross slope in the preview."});
     const model=materialize(routes,site,pass,analysis,fixes.concat(decks(routes).map(r=>r.record)),edits);
     model.laneChecks=checkLanes(model,site);
+    if (spec.corridors?.length) model.corridors=await corridorReport(model,spec);
     return model;
 }
 
 export function brief(model) {
-    const {nodes,sections,...summary}=model;
-    return {...summary,nodes:nodes.length,sections:sections.length,junctions:model.junctions.map(({approaches,...j})=>j),
+    const {nodes,sections,laneGeometry,...summary}=model;
+    return {...summary,corridors:corridorSummary(model.corridors),nodes:nodes.length,sections:sections.length,junctions:model.junctions.map(({approaches,axis,...j})=>j),
         routes:model.routes.map(({sections,edges,...r})=>({...r,sections:sections?.length,edges:edges?.length}))};
 }
-export function drawing(model) {
-    return model.junctions.flatMap(j=>j.approaches.flatMap(a=>a.curves.map(curve=>({
-        route:a.route,width:a.width,mode:a.mode,curve,structure:"elevated",junction:true
-    })))).concat(model.sections);
-}
+export {roadPlan as drawing} from "./road-plan.mjs";
 export function operation(model,allowSideEffects) {
     if (!model.sections.length) throw new Error("The draft contains no new sections.");
     const quays=new Map(model.routes.map(r=>[r.id,r.quay]));

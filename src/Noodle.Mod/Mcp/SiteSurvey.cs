@@ -122,7 +122,7 @@ namespace Noodle.Mod
                 ["structure"] = wall.HasValue ? (wall.Value ? "quay-left" : "quay-right") :
                     PreviewGeometry.Tunnel(EntityManager, id) ? "tunnel" :
                     PreviewGeometry.OpenBridge(EntityManager, id) ? "elevated" : "surface",
-                ["curve"] = new JArray(Position(c.a), Position(c.b), Position(c.c), Position(c.d))
+                ["curve"] = Cubic(c)
             };
         }
 

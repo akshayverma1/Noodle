@@ -98,8 +98,10 @@ export function registerTraces(spec,projection) {
     // Plain Draw cannot encode a lane schedule. Never offer an alternate
     // build that silently drops a requested count or only draws some roads.
     const lanes=routes.some(r=>r.lanes || r.laneChanges?.length || r.balanceA || r.balanceB || r.auxiliaryLength);
-    return {...scale,steps:lanes?[]:steps,...lanes?{note:"Use the draft to preserve lane counts and transitions."}:{},
-        draft:{routes,reference,...junctions.length?{junctions}:{}}};
+    const guided=spec.corridors?.length;
+    return {...scale,steps:lanes || guided?[]:steps,...lanes || guided?
+        {note:"Use the draft to preserve connected alignments and lane counts."}:{},
+        draft:{routes,reference,...junctions.length?{junctions}:{},...guided?{corridors:spec.corridors}:{}}};
 }
 
 // Compare plan crossings separately from clearance checks. Even a safe

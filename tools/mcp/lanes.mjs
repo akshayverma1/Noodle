@@ -193,7 +193,9 @@ function pockets(routes,spec) {
         const nearby=parent.stations.filter(x=>(x-s)*sign>5)
             .sort((a,b)=>Math.abs(a-stop)-Math.abs(b-stop))[0];
         const snap=arm.auxiliaryLength==null && inputs.get(parent.id).auxiliaryLength==null;
-        const end=snap && Math.abs(nearby-stop)<15?nearby:stop;
+        // A wide merge can consume a short section in the junction trim.
+        // Reuse an existing cut when the auxiliary length was automatic.
+        const end=snap && Math.abs(nearby-stop)<Math.max(15,parent.width)?nearby:stop;
         if (Math.abs(end-s)<.01) return;
         if (!plans.has(parent)) plans.set(parent,[]);
         plans.get(parent).push({start:Math.min(s,end),end:Math.max(s,end),sign,...delta,side});
@@ -353,23 +355,23 @@ export function prepareLanes(routes,spec,site,guideProfile) {
     }
 }
 
-// A node can balance in total while still losing one lane each way.
-// Count both directions against the same axis, including retained roads.
-export function checkLanes(model,site) {
-    const nodes=new Map(), checks=[];
-    function arm(id,edge,start) {
-        if (id==null || edge.mode!=="road" || edge.forward==null || edge.back==null) return;
-        const away=tangent(edge.curve,start?0:1).bearing+(start?0:180);
+// The drawing and the lane arithmetic must see the same mouths,
+// including every retained approach at an existing node.
+export function nodeArms(model,site) {
+    const nodes=new Map();
+    function arm(id,edge,start,t=start?0:1) {
+        if (id==null) return;
+        const away=tangent(edge.curve,t).bearing+(start?0:180);
         if (!nodes.has(id)) nodes.set(id,[]);
-        nodes.get(id).push({route:edge.route??edge.name??edge.edge,away,
+        nodes.get(id).push({edge,start,t,route:edge.route??edge.name??edge.edge,away,
             incoming:start?edge.back:edge.forward,outgoing:start?edge.forward:edge.back});
     }
     for (const e of model.sections) {
         arm(e.start,e,true);
         arm(e.end,e,false);
     }
-    for (const [id,arms] of nodes) {
-        const {at,anchor}=model.nodes[id];
+    for (const id of nodes.keys()) {
+        const {anchor}=model.nodes[id];
         if (anchor) {
             const live=site.roads.find(e=>e.edge===anchor.edge);
             if (live && (anchor.t===0 || anchor.t===1)) {
@@ -382,12 +384,18 @@ export function checkLanes(model,site) {
                     if (here===e.start) arm(id,e,true);
                     if (here===e.end) arm(id,e,false);
                 }
-            } else if (live?.mode==="road" && live.forward!=null && live.back!=null) {
-                const heading=tangent(live.curve,anchor.t).bearing;
-                for (const first of [true,false]) arms.push({route:live.name??live.edge,away:heading+(first?0:180),
-                    incoming:first?live.back:live.forward,outgoing:first?live.forward:live.back});
-            }
+            } else if (live) for (const first of [true,false]) arm(id,live,first,anchor.t);
         }
+    }
+    return nodes;
+}
+
+// A node can balance in total while still losing one lane each way.
+export function checkLanes(model,site) {
+    const checks=[];
+    for (const [id,items] of nodeArms(model,site)) {
+        const arms=items.filter(a=>a.edge.mode==="road" && a.incoming!=null && a.outgoing!=null);
+        const {at}=model.nodes[id];
         if (arms.length<3) continue;
         const junction=model.junctions.find(j=>Math.hypot(at.x-j.at.x,at.z-j.at.z,at.y-j.at.y)<.02);
         const axis=arms.reduce((a,b)=>a.incoming+a.outgoing>=b.incoming+b.outgoing?a:b);
@@ -395,7 +403,8 @@ export function checkLanes(model,site) {
         // A street crossing calls for turn counts, not motorway arithmetic.
         if (junction?.bearing==null && arms.some(a=>Math.abs(Math.sin(turn(bearing,a.away)*Math.PI/180))>.8)) continue;
         const forward={incoming:0,outgoing:0}, back={incoming:0,outgoing:0};
-        const roads=arms.map(({away,...a})=>{
+        const roads=arms.map(({away,route,incoming,outgoing})=>{
+            const a={route,incoming,outgoing};
             const front=Math.abs(turn(bearing,away))<90;
             (front?back:forward).incoming+=a.incoming;
             (front?forward:back).outgoing+=a.outgoing;

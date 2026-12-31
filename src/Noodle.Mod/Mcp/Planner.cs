@@ -303,6 +303,7 @@ namespace Noodle.Mod
             if (expected.Count > 0)
             {
                 if (map) step["alignment"] = PreviewCurves();
+                if (map && plan.Layout) step["laneGeometry"] = LaneGeometry(geometry.Roads, geometry.Count);
                 if (map && plan.Layout) step["supports"] = LayoutSupports(geometry.Roads, geometry.Count, true);
                 InspectNetwork(step, geometry.Roads, geometry.Count, plan.Layout || plan.Junction);
                 CheckBuildings(step);
@@ -338,6 +339,11 @@ namespace Noodle.Mod
                 {
                     var built = new JObject();
                     InspectNetwork(built, ids, ids.Count, true, true);
+                    if (map && step["laneGeometry"] != null)
+                    {
+                        built["laneGeometry"] = LaneGeometry(ids, ids.Count);
+                        step.Remove("laneGeometry");
+                    }
                     if (ends != null) RecordSupports(built, ids, ends, (bool?)op["seatSupports"] == true);
                     step["built"] = built;
                 }

@@ -33,6 +33,10 @@ namespace Noodle.Tests
             }
             var level = ClearanceFit.Fit(spans, new[] { (3,.5,10d,true) }, Array.Empty<int>(), 1.5);
             if (level.SelectMany(r=>r).Any(p=>p.Z!=20)) throw new Exception("Moved a clear deck");
+            var partial = ClearanceFit.Fit(spans, new[] { (1,.6,60d,true), (3,.5,10d,false) }, new[] { 7 }, 1.49);
+            if (partial.Any(c=>GradeExtrema.Measure(c[0],c[1],c[2],c[3]).Magnitude>1.492) ||
+                partial[1][3].Z<=20.2 || partial[0][0].Z!=20 || partial[7][0].Z!=20)
+                throw new Exception("A difficult crossing lost the usable part of a rail profile");
             Console.WriteLine("Simultaneous crossings, grade continuity and fixed junctions passed.");
         }
     }

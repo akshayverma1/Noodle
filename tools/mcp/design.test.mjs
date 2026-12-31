@@ -531,6 +531,9 @@ test("unregistered stdio client can draft, revise and export without the game",a
         const overlay=(await call("export_design",{design:n.design,format:"svg",showReference:true})).svg;
         assert.match(overlay,/id="reference"/);
         assert.match(overlay,/polyline points="0,-500 0,500"/);
+        const picture=await client.callTool({name:"export_design",arguments:{design:n.design,format:"png"}});
+        assert.equal(picture.content[1]?.mimeType,"image/png");
+        assert.equal(JSON.parse(picture.content[0].text).width,1200);
         const {project}=await call("export_design",{design:n.design,format:"project"});
         assert.equal(project.schema,"noodle.project/1");
         assert.equal(project.site.flat,true);

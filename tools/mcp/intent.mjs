@@ -4,6 +4,7 @@ import { distance, sample } from "./site.mjs";
 import { measure, length, split, flip, heading, radians, polar, turn, at, tangent, station, portion, nearest } from "./curve.mjs";
 import { solve } from "./solver.mjs";
 import { placeJunctions } from "./junction.mjs";
+import { corridors, continueLine, fitCorridor } from "./corridor.mjs";
 import { catalogType, laneContact, sharedLanes, shoulderGuide, variant } from "./lanes.mjs";
 import { fitGuides, guideChanges, structureCost } from "./alignment.mjs";
 
@@ -24,12 +25,17 @@ export function networkType(spec, site) {
         throw new Error("Select a network from the city catalog. Unknown network " + name + ".");
     const mode = type ? type.kind==="path" ? "path" : ["street","highway"].includes(type.kind) ? "road" : "rail" :
         road?.mode ?? spec.mode ?? (/rail|track|train|subway|tram/i.test(name) ? "rail" : /path/i.test(name) ? "path" : "road");
-    const width = type?.width ?? road?.width ?? spec.width ?? (lanes ? 4*Number(lanes)+6 : mode==="rail" ? 12 : mode==="path" ? 4 : 14);
+    // On a blank worksheet there is no city catalogue. Keep the named
+    // double and quad tracks distinct even in the first lane sketch.
+    const tracks = mode==="rail" && !type && !road ?
+        /\bquad\b/i.test(name) ? 4 : /\bdouble\b/i.test(name) ? 2 : 1 : 0;
+    const width = type?.width ?? road?.width ?? spec.width ?? (lanes ? 4*Number(lanes)+6 : tracks===4 ? 22 : mode==="rail" ? 12 : mode==="path" ? 4 : 14);
     const base = mode==="road" && type ? catalogType(type,site) : {
         network:type?.network ?? name, mode, width, bridgeSpan:type?.bridgeSpan,
         family:/highway/i.test(name) ? "highway" : "street", median:0,
         elevationLimit:type?.elevationLimit,bridgeOnly:type?.bridgeOnly,estimatedWidth:!type && !road && !spec.width,
-        forward:type?.lanes ?? road?.forward ?? Number(lanes ?? 1), back:type?.back ?? road?.back ?? 0 };
+        forward:type?.lanes ?? road?.forward ?? (tracks===4?2:Number(lanes??1)),
+        back:type?.back ?? road?.back ?? Math.floor(tracks/2) };
     return spec.lanes ? variant(base,spec.lanes,site,true) : base;
 }
 
@@ -246,7 +252,7 @@ export async function profile(path, pins, entry, exit) {
     });
 }
 
-async function routeFor(spec, routes, edgeMap, site, options, junctions, release) {
+async function routeFor(spec, routes, edgeMap, site, options, junctions, release, part) {
     if (spec.kind==="existing") return existing(spec,edgeMap);
     let from = resolve(spec.from,true,routes,edgeMap,site,junctions), to = resolve(spec.to,false,routes,edgeMap,site,junctions);
     const via = (spec.via ?? []).map(p=>resolve(p,true,routes,edgeMap,site));
@@ -267,7 +273,13 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions, release
     const entry=contact(first,via[0]??last,true), exit=contact(last,via.at(-1)??first,false);
     from=entry?.pose??from;
     to=exit?.pose??to;
-    if (spec.kind==="follow") {
+    const line=part && continueLine(part,from,to);
+    if (line) {
+        const path=measure(line);
+        const pins=[{s:0,y:from.y},{s:path.length,y:to.y}];
+        body=await profile(path,pins,endpointGrade(from),endpointGrade(to));
+        solvers.push(part.solver,"VerticalCurve");
+    } else if (spec.kind==="follow") {
         const parent = routes.get(spec.along);
         if (!parent) throw new Error("Choose a route to follow.");
         const ref=shoulderGuide(parent,options.routes.find(r=>r.id===parent.id),site);
@@ -361,8 +373,8 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions, release
 
 // A slide window is an allowance, never an instruction to move a pick.
 // Search each degree of freedom in turn, refining the best interval.
-async function choose(spec,routes,edges,site,options,junctions,score) {
-    const trial = (r,release) => routeFor(r,routes,edges,site,options,junctions,release);
+async function choose(spec,routes,edges,site,options,junctions,score,part) {
+    const trial = (r,release) => routeFor(r,routes,edges,site,options,junctions,release,part);
     const controls = [];
     for (const k of ["from","to"]) {
         const ref = spec[k];
@@ -373,6 +385,7 @@ async function choose(spec,routes,edges,site,options,junctions,score) {
     }
     if (spec.until==="auto") controls.push({k:"release",s:0,min:0,max:1});
     const auto = spec.auto ?? (controls.length>0);
+    if (part && !controls.length) return trial(spec);
     if (!controls.length && !auto) return trial(spec);
     let best, failure;
     const initial = Object.fromEntries(controls.map(c=>[c.k,c.s]));
@@ -426,24 +439,33 @@ export async function resolveRoutes(spec,site) {
         if (route.width) q.cost+=penalty(route);
         return q;
     };
-    const junctions = placeJunctions(spec,site,networkType,bearing);
+    const plan=corridors(spec);
+    const junctions = placeJunctions(spec,site,networkType,bearing,plan.frames);
     const pending = new Map(), routes = new Map();
     for (const route of spec.routes) {
         if (pending.has(route.id)) throw new Error("Duplicate route name " + route.id + ".");
         pending.set(route.id,route);
     }
+    const waiting=p=>p?.route && pending.has(p.route) || p?.junction && !junctions.has(p);
+    const fit = r=>choose(r,routes,edges,site,spec,junctions,score,plan.parts.get(r.id));
     while (pending.size) {
-        const before = pending.size;
+        const before = pending.size+plan.pending.size;
+        for (const [id,chain] of plan.pending) {
+            if (waiting(chain.steps[0].start) || waiting(chain.steps.at(-1).end) ||
+                chain.steps.some(({r})=>r.via?.some(waiting))) continue;
+            await fitCorridor(chain,plan,(p,first)=>resolve(p,first,routes,edges,site,junctions),r=>networkType(r,site),spec);
+            placeJunctions(spec,site,networkType,bearing,plan.frames,junctions);
+            plan.pending.delete(id);
+        }
         for (const [id,r] of pending) {
             const refs = [r.from?.route,r.to?.route,r.along,...(r.via ?? []).map(p=>p.route)].filter(Boolean);
-            if (refs.some(name=>pending.has(name))) continue;
-            try { routes.set(id, await choose(r,routes,edges,site,spec,junctions,score)); }
+            if (refs.some(name=>pending.has(name)) || waiting(r.from) || waiting(r.to)) continue;
+            try { routes.set(id, await fit(r)); }
             catch (err) { throw new Error(id + " · " + err.message); }
             pending.delete(id);
         }
-        if (pending.size===before) throw new Error("Circular references between " + [...pending.keys()].join(", ") + ". Start with a through route.");
+        if (pending.size+plan.pending.size===before) throw new Error("Circular references between " + [...pending.keys()].join(", ") + ". Start with a through route.");
     }
-    const fit = r=>choose(r,routes,edges,site,spec,junctions,score);
     const move=spec.junctions?.some(j=>j.fit) || spec.routes.some(r=>r.via?.some(p=>p.flex));
     const edits=move?await fitGuides(spec,routes,fit,score):new Map();
     const profiles=sharedLanes(routes,spec,site);
