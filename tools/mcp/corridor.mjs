@@ -2,8 +2,8 @@
 // instruction. Fit the whole line before laying out either side of a fork.
 import {flip,heading,measure,nearest,polar,portion,station,tangent,turn} from "./curve.mjs";
 import {distance,round} from "./site.mjs";
-import {laneGraph,lanePaths} from "./lane-paths.mjs";
-import {offsetCurve} from "./lanes.mjs";
+import {designNodes,laneGraph,lanePaths,retainedByArm} from "./lane-paths.mjs";
+import {nodeArms,offsetCurve} from "./lanes.mjs";
 import {solve} from "./solver.mjs";
 
 const side=(ref,first)=>ref.side??(first?"front":"back");
@@ -136,6 +136,66 @@ export function continueLine(part,from,to) {
     return shifted;
 }
 
+async function steering(curves) {
+    const q=await solve({kind:"quality",curves});
+    return {minRadius:q.radius==null || q.radius>1e6?null:round(q.radius),
+        counterTurn:round(q.counterTurn),reversals:q.reversals};
+}
+
+// A smooth through line can still have a crooked branch. Check the
+// actual movements even when the design names no through routes.
+export async function junctionSteering(model,site) {
+    const geometry=model.laneGeometry;
+    if (!geometry) return;
+    const arms=nodeArms(model,site), indices=designNodes(model,arms);
+    const lanes=geometry.lanes.slice(), groups=[];
+    for (const [i,n] of geometry.nodes.entries()) {
+        const node=indices[i], entries=arms.get(node);
+        if (!entries || entries.length<3) continue;
+        const ends=[], retained=retainedByArm(entries,n.retained);
+        for (const a of entries) {
+            if (a.edge.id!=null) {
+                ends.push({...a,id:a.edge.id});
+                continue;
+            }
+            const cap=retained.get(a);
+            if (!cap?.lanes?.length) continue;
+            const id="retained/"+i+"/"+ends.length;
+            lanes.push(...cap.lanes.map(l=>({...l,section:id})));
+            ends.push({...a,id});
+        }
+        groups.push({i,node,ends});
+    }
+    const graph=laneGraph({lanes}), result=[];
+    for (const {i,node,ends} of groups) {
+        const at=model.nodes[node].at;
+        const mark=model.junctions.find(j=>distance(j.at,at)<.025 && Math.abs(j.at.y-at.y)<.025);
+        const junction=mark?.id??mark?.route??model.laneChecks?.find(c=>c.node===node)?.junction??"Node "+node;
+        const movements=[];
+        for (const a of ends) for (const b of ends) {
+            if (a===b || Math.abs(turn(a.away,b.away))<90) continue;
+            const paths=new Map();
+            for (const path of lanePaths(graph,[a.id,b.id])) {
+                const middle=path.filter(l=>l.node===i && distance(l.curve[0],l.curve[3])>.01);
+                if (!middle.length) continue;
+                const key=middle[0].from+"/"+middle.at(-1).to;
+                if (paths.has(key)) continue;
+                const curves=middle.map(l=>l.curve);
+                if (curves.some(c=>distance(c[0],c[1])<1e-6 || distance(c[2],c[3])<1e-6)) continue;
+                paths.set(key,{...await steering(curves),unsafe:middle.some(l=>l.unsafe)});
+            }
+            if (!paths.size) continue;
+            const stats=[...paths.values()], angles=stats.map(s=>s.counterTurn);
+            const radii=stats.map(s=>s.minRadius).filter(r=>r!=null);
+            movements.push({from:a.route,to:b.route,paths:stats.length,unsafe:stats.filter(s=>s.unsafe).length,
+                minRadius:radii.length?Math.min(...radii):null,minCounterTurn:Math.min(...angles),
+                maxCounterTurn:Math.max(...angles),reversals:Math.max(...stats.map(s=>s.reversals))});
+        }
+        if (movements.length) result.push({junction,node,movements});
+    }
+    return result;
+}
+
 // Compute steering in travel order. Measuring each arm separately misses
 // a reversal at a junction, even when all its tangents agree perfectly.
 export async function corridorReport(model,spec) {
@@ -143,11 +203,6 @@ export async function corridorReport(model,spec) {
     const graph=model.laneGeometry && laneGraph(model.laneGeometry);
     const inputs=new Map(spec.routes.map(r=>[r.id,r]));
     const routes=new Map(model.routes.map(r=>[r.id,r]));
-    async function steering(curves) {
-        const q=await solve({kind:"quality",curves});
-        return {minRadius:q.radius==null || q.radius>1e6?null:round(q.radius),
-            counterTurn:round(q.counterTurn),reversals:q.reversals};
-    }
     const report=[];
     for (const c of spec.corridors) {
         const {steps,joints}=corridorChain(c,inputs);

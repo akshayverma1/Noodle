@@ -364,6 +364,25 @@ namespace Noodle.Mod
                 tool.Command("reset");
             }));
 
+            editorChecks.Enqueue(("Keep a hand-set ramp gap even on a rejected bridge preview", 16, step =>
+            {
+                if (step == 0)
+                {
+                    Mode("split", false);
+                    var host = GradeEdge(hosts[0], true);
+                    Need(HighwayPick.TryPick(em, host, hosts[0] + north * .5f, WorkMode.Split, left,
+                        out var pick, out var issue), issue);
+                    tool.PickNetwork(pick);
+                    tool.Command("ramp-auto");
+                    tool.Command("right");
+                    tool.Command("set-run:40");
+                    tool.Command("set-gap:0.5");
+                }
+                if (step != 16) return;
+                Need(design.Gap == .5 && !design.TryWiderRamp(), "The selected gap was overridden");
+                tool.Command("reset");
+            }));
+
             for (int k = 0; k < hosts.Length; k++)
             {
                 int index = k;
@@ -392,6 +411,8 @@ namespace Noodle.Mod
                         fork = tool.Pending;
                         branch = design.SecondPart;
                         Need(design.LaneAction == 1, "Bridge did not gain an exit lane");
+                        Need(design.Gap >= .5 && design.Gap <= 2, "The automatic ramp left a wide gap");
+                        Mod.Log.Info($"Elevated ramp {index} gap {design.Gap} m");
                         Apply("Elevated ramp " + index);
                     }
                     if (step != 35) return;

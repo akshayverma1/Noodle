@@ -6,6 +6,12 @@ export const heading = (a,b) => (Math.atan2(b.x-a.x,b.z-a.z)*180/Math.PI+360)%36
 export const radians = angle => angle*Math.PI/180;
 export const polar = (p,angle,d) => ({x:p.x+Math.sin(radians(angle))*d,z:p.z+Math.cos(radians(angle))*d,y:p.y});
 export const turn = (a,b) => ((b-a)%360+540)%360-180;
+// Estimate a path between two oriented contacts until the game supplies
+// the actual lane curves. Both the sketch and the branch fit use it.
+export function bridge(a,b) {
+    const third=distance(a,b)/3;
+    return [a,polar(a,a.bearing,third),polar(b,b.bearing,-third),b];
+}
 export function split([a,b,c,d],t) {
     const ab = mix(a,b,t), bc = mix(b,c,t), cd = mix(c,d,t);
     const u = mix(ab,bc,t), v = mix(bc,cd,t), m = mix(u,v,t);

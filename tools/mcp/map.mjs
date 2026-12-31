@@ -138,13 +138,13 @@ export function renderMap(site,curves=[],frame=site,issues=[],routes=[]) {
     ctx.translate(x0+size/2,y0+size/2);
     ctx.scale(scale,-scale);
     ctx.translate(-center.x,-center.z);
-    ctx.lineCap="butt";
     for (const {shapes} of planInk(curves,site.leftHandTraffic,scale)) for (const s of shapes) {
         const path=new Path2D(s.d);
         if (s.fill) {
             ctx.fillStyle=s.fill;
             ctx.fill(path);
         } else {
+            ctx.lineCap=s.round?"round":"butt";
             ctx.lineWidth=s.width;
             ctx.strokeStyle=s.color;
             ctx.setLineDash(s.dash??[]);

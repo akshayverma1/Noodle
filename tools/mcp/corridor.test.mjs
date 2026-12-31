@@ -6,7 +6,8 @@ import {networkModel,reference} from "./design-schema.mjs";
 import {registerTraces} from "./reference.mjs";
 import {at,measure,station,tangent,turn} from "./curve.mjs";
 import {distance} from "./site.mjs";
-import {laneGraph,lanePaths} from "./lane-paths.mjs";
+import {laneGraph,lanePaths,retainedByArm} from "./lane-paths.mjs";
+import {junctionSteering} from "./corridor.mjs";
 import {deckSlice} from "./footprint.mjs";
 import {measuredModel} from "./native-review.mjs";
 import {sheetPng,svg} from "./svg.mjs";
@@ -15,6 +16,32 @@ const p=(x,z,y=0)=>({x,z,y});
 const join=junction=>({junction});
 const route=(id,from,to,network="highway-2")=>({id,from,to,kind:"connect",network});
 const a={...p(0,0),bearing:90}, b={...p(580,-240),bearing:135};
+for (const network of ["highway-1","Double Train Track","path"])
+test("Auto fits a free branch through the fork in either direction, "+network,async()=>{
+    for (const reverse of [false,true]) for (const side of [-1,1]) {
+        const off={...join("fork"),side:"front",order:side};
+        const straight=reverse?270:90;
+        const far={...p(380,-side*130),bearing:straight+side*45};
+        const arm=route("branch",reverse?far:off,reverse?off:far,network);
+        arm.auto=true;
+        const spec={junctions:[{id:"fork",at:p(0,0),bearing:90,length:75,through:["in","out"]}],
+            routes:[route("in",p(-310,0),join("fork"),network==="Double Train Track"?"Quad Train Track":network),
+                route("out",join("fork"),p(375,0),network),arm]};
+        const fit=networkModel.parse(await design(spec));
+        const atFork=r=>reverse?r.endBearing:r.startBearing;
+        const branch=fit.routes[2];
+        assert.ok(side*turn(straight,atFork(branch))>3);
+        assert.ok(branch.alignment.counterTurn<.05);
+        const link=fit.junctions[0].approaches.find(r=>r.route==="branch").curves[0];
+        assert.ok(Math.abs(turn(atFork(branch)+(reverse?0:180),tangent(link,0).bearing))<.01);
+        off.bearing=straight;
+        const pinned=await design(spec);
+        assert.ok(Math.abs(turn(straight,atFork(pinned.routes[2])))<.01);
+        assert.deepEqual(fit.junctions[0].mouths,pinned.junctions[0].mouths);
+        assert.deepEqual(fit.routes[1].start,pinned.routes[1].start);
+    }
+});
+
 const example=network=>({
     routes:[route("west",a,join("fork"),network),
         route("arc",join("fork"),join("merge"),network),
@@ -115,6 +142,20 @@ test("junction sheets follow the requested order, keep both directions and expor
     assert.ok(quad.sections.every(e=>e.forward===2 && e.back===2));
     assert.ok(svg(quad,site,[],["merge"]).includes("4 tracks"));
 });
+test("the sketch uses real track order and counts a bidirectional track once",async()=>{
+    const site=flat();
+    site.catalog=[
+        {network:"Alternating",kind:"Train",width:22,lanes:2,back:2,laneOffsets:[-3,7],backOffsets:[-3,7]},
+        {network:"Single",kind:"Train",width:8,lanes:1,back:1,laneOffsets:[0],backOffsets:[0]}
+    ];
+    const spec=example("Alternating");
+    spec.routes[2].network="Single";
+    const m=await design(spec,site), picture=drawing(m,site);
+    assert.deepEqual(picture.find(s=>s.route==="west").lines.map(l=>[l.d,l.along]),
+        [[-7,false],[-3,true],[3,false],[7,true]]);
+    assert.equal(picture.find(s=>s.route==="east").tracks.length,1);
+    assert.match(svg(m,site,[],["merge"]),/4 tracks\s+\/\s+1 track\b|1 track\s+\/\s+4 tracks/);
+});
 test("measured surfaces, section splits and exact lane paths survive export in design order",async()=>{
     const spec={routes:[route("east",p(0,0),p(80,0))]};
     const site=flat(),m=await design(spec),section=m.sections[0];
@@ -134,6 +175,19 @@ test("measured surfaces, section splits and exact lane paths survive export in d
     assert.match(out,/data-from="0" data-to="2"/);
     assert.ok(Math.abs(at(drawing(native)[0].dividers[0].curve,.5).z)<.01);
 });
+test("lane markings join consecutive pieces on a section and keep the game's trimmed ends",async()=>{
+    const m=await design({routes:[route("east",p(0,0),p(80,0))]});
+    const lane=(from,to,x,z,step)=>({mode:"road",from,to,section:0,curve:[0,1,2,3].map(i=>p(x+i*step,z))});
+    m.laneGeometry={nodes:[],surfaces:[],lanes:[
+        lane(2,3,40,2,10),lane(4,5,10,-2,20),lane(1,2,10,2,10)]};
+    const paint=drawing(m)[0];
+    assert.equal(paint.lines.length,2);
+    assert.deepEqual(paint.dividers[0].curve.map(v=>v.x),[10,30,50,70]);
+    assert.ok(paint.dividers[0].curve.every(v=>Math.abs(v.z)<1e-8));
+    const svgText=svg(m,flat());
+    assert.match(svgText,/data-from="1" data-to="2"/);
+    assert.match(svgText,/data-from="2" data-to="3"/);
+});
 test("a broken corridor gives a useful error before any building",async()=>{
     const spec=example("highway-2");
     spec.corridors[0].routes=["west","east"];
@@ -141,6 +195,66 @@ test("a broken corridor gives a useful error before any building",async()=>{
     spec.corridors[0].routes=["east","arc","west"];
     spec.junctions[0].length=700;
     await assert.rejects(()=>design(spec),/further apart/);
+});
+
+for (const left of [false,true]) test("a disappearing lane gets an inward arrow and a smooth shoulder, left traffic "+left,async()=>{
+    const site=flat(0,left);
+    const m=await design({routes:[{...route("Highway",a,p(500,0),"highway-3"),straight:true,
+        laneChanges:[{at:140,lanes:2},{at:280,lanes:3}]}]},site);
+    const saved=structuredClone(m);
+    const items=drawing(m,site), ends=items.filter(e=>e.transition);
+    assert.equal(ends.length,2);
+    assert.deepEqual(items.flatMap(e=>e.lines?.filter(l=>l.merge).map(l=>l.merge)??[]),[left?1:-1]);
+    for (const e of ends) for (const side of e.rims) {
+        assert.ok(distance(side[0],side[3])>10);
+        assert.ok(Math.abs(turn(tangent(side,0).bearing,tangent(side,1).bearing))<.001);
+    }
+    const s=svg(m,site,[],["Highway"]);
+    assert.equal(s.match(/class="merge-arrow"/g).length,1);
+    assert.equal(s.match(/data-junction=/g).length,2);
+    assert.ok((await sheetPng(s)).png.length>100);
+    assert.deepEqual(m,saved);
+});
+
+test("the two halves of a retained road use distinct lane sets even with a common cut point",()=>{
+    const edge={curve:[p(0,0),p(10,0),p(20,0),p(30,0)]};
+    const arms=[{edge,t:.5,away:90},{edge,t:.5,away:270}];
+    const east={at:p(15,0),handle:p(20,0)}, west={at:p(15,0),handle:p(10,0)};
+    const matches=retainedByArm(arms,[west,east]);
+    assert.equal(matches.get(arms[0]),east);
+    assert.equal(matches.get(arms[1]),west);
+    assert.equal(retainedByArm(arms,[west]).size,1);
+    assert.equal(retainedByArm(arms,[west]).get(arms[1]),west);
+});
+
+test("a native fork reports reversals on every linked branch including retained roads without a corridor",async()=>{
+    const straight=(x,z)=>[0,10,20,30].map(dx=>p(x+dx,z));
+    const site=flat();
+    const m=await design({routes:[route("ramp",p(55,-8),p(85,-8),"highway-1"),
+        route("main",p(55,0),p(85,0),"highway-1")]},site);
+    const [r,b]=m.sections;
+    r.start=b.start;
+    const retained=straight(0,0);
+    m.nodes[b.start].anchor={edge:"7.3",t:1,point:retained[3]};
+    site.roads=[{edge:"7.3",name:"Approach",curve:retained,mode:"road",width:12,forward:2,back:0}];
+    const lane=(from,to,curve,extra)=>({mode:"road",from,to,curve,...extra});
+    m.laneGeometry={nodes:[{at:p(42,0),sections:[b.id,r.id],retained:[{at:retained[3],strips:[],
+        lanes:[lane(0,1,retained),lane(2,3,straight(0,-4))]}]}],surfaces:[],lanes:[
+        lane(4,5,b.curve,{section:b.id}),lane(6,7,r.curve,{section:r.id}),
+        lane(1,4,[p(30,0),p(40,0),p(45,0),p(55,0)],{node:0}),
+        lane(3,6,[p(30,-4),p(40,-4),p(45,-8),p(55,-8)],{node:0,unsafe:true}),
+        lane(1,3,[p(30,0),p(33,0),p(33,-4),p(30,-4)],{node:0,unsafe:true})]};
+    const report=await junctionSteering(m,site);
+    networkModel.parse({...m,junctionSteering:report});
+    const turns=report[0].movements;
+    assert.equal(turns.length,2);
+    assert.equal(turns.find(r=>r.to==="main").maxCounterTurn,0);
+    const branch=turns.find(r=>r.to==="ramp");
+    assert.equal(branch.from,"Approach");
+    assert.equal(branch.paths,1);
+    assert.equal(branch.unsafe,1);
+    assert.equal(branch.reversals,1);
+    assert.ok(branch.minCounterTurn>10);
 });
 
 test("a double track branching off a through pair adds width only on that side",async()=>{

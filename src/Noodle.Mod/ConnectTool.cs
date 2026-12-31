@@ -77,6 +77,7 @@ namespace Noodle.Mod
         {
             Session.SetAnarchy(Anarchy.Enabled);
             Design.Anarchy = Anarchy.Enabled;
+            Design.ResetAutomaticGap();
             RefreshDesign();
         }
         private OverlayRenderSystem overlay;
@@ -1331,6 +1332,11 @@ namespace Noodle.Mod
             impact.Begin();
             CanBuild = Validate(out var status, out int cost, out bool retryGeometry, out bool invalidFork);
             impact.Finish();
+            if (!CanBuild && invalidFork && plan.Design == Design && Design.TryWiderRamp())
+            {
+                RefreshDesign();
+                return inputDeps;
+            }
             if (RetryFork(retryGeometry, invalidFork))
             {
 #if NOODLE_SMOKE
@@ -1689,6 +1695,7 @@ namespace Noodle.Mod
                     // when the two parallel pavements have a common edge.
                     bool shape = error == ErrorType.InvalidShape || error == ErrorType.ShortDistance ||
                         error == ErrorType.TightCurve;
+                    invalidFork = error == ErrorType.InvalidShape;
                     string gap = Design.Pick?.First.Rail == true ? "track gap" :
                         Design.Mode == WorkMode.Divide && !Design.OneWayDivide ? "median gap" : "road gap";
                     if (Design.Gap == 0 && (shape || error == ErrorType.OverlapExisting))
@@ -1724,7 +1731,7 @@ namespace Noodle.Mod
                             "The game rejected a short or tight section. Widen the bend.";
                     case ErrorType.BlocksConnection: return "The game found a blocked connection at a transport stop. Check the highlighted stop.";
                     case ErrorType.OverlapExisting:
-                        invalidFork = Session.SharedTaper;
+                        invalidFork = Design.Mode == WorkMode.Split || Session.SharedTaper;
                         return Design.Mode == WorkMode.Move ? "Cities II blocked this move because the highlighted objects overlap." :
                             "Cities II found an overlap. Move the route or change its height.";
                     case ErrorType.NotEnoughClearance: return "Not enough clearance. Adjust the height or the route.";

@@ -15,12 +15,23 @@ const straight=(a,b)=>"M"+xy(a)+"L"+xy(b);
 const span=c=>distance(c[0],c[3]);
 const valid=c=>span(c)>.001 && distance(c[0],c[1])>1e-5 && distance(c[2],c[3])>1e-5;
 const level=e=>e.level??(e.curve[0].y+e.curve[3].y)/2;
+// Carry solid paint over the small joins between pavement strips.
+// Dashes, sleepers and pavement itself end at the measured cut.
+const continuous=new Set(["shoulder","median","gore","track"]);
+
+// Turn towards the continuing lane while staying in the lane that ends.
+function mergeArrow(p,h,side) {
+    const pt=(along,across)=>xy(polar(polar(p,h,along),h+90,side*across));
+    return "M"+pt(-4,-.94)+"L"+pt(-4,-.35)+"C"+pt(-.5,-.35)+" "+pt(.45,-.31)+" "+pt(1.9,.34)+
+        "L"+pt(1.35,.97)+"L"+pt(4,1.38)+"L"+pt(2.32,-.92)+"L"+pt(2.16,-.22)+
+        "C"+pt(.67,-.91)+" "+pt(-.63,-.94)+" "+pt(-4,-.94)+"Z";
+}
 
 export function planInk(items,leftHandTraffic,scale) {
     const result=[];
     for (const e of items.slice().sort((a,b)=>level(a)-level(b))) {
         const shapes=[];
-        const stroke=(role,d,color,width,dash)=>shapes.push({role,d,color,width,dash});
+        const stroke=(role,d,color,width,dash)=>shapes.push({role,d,color,width,dash,round:continuous.has(role)});
         const fill=(role,d,color)=>shapes.push({role,d,fill:color});
         const kind=e.mode!=="road"?e.mode:e.structure==="tunnel"?"tunnel":!e.structure || e.structure==="surface"?"road":"elevated";
         const edge=e.context?"#a7bbc2":paint[kind], bed=e.context?"#455e69":asphalt[kind];
@@ -49,11 +60,9 @@ export function planInk(items,leftHandTraffic,scale) {
             stroke("edge",straight(a,b),ink,rim+1);
             stroke("shoulder",straight(a,b),edge,rim);
         }
-        for (const side of rims) if (span(side)>.01) {
-            const d=cubic(side);
-            stroke("edge",d,ink,rim+1);
-            stroke("shoulder",d,edge,rim);
-        }
+        const sides=rims.filter(side=>span(side)>.01).map(cubic);
+        for (const d of sides) stroke("edge",d,ink,rim+1);
+        for (const d of sides) stroke("shoulder",d,edge,rim);
         if (kind==="rail") {
             const tracks=e.tracks?.length?e.tracks:e.junction?[]:[c];
             for (const track of tracks) if (valid(track)) {
@@ -73,9 +82,17 @@ export function planInk(items,leftHandTraffic,scale) {
                         Math.max(split ? .44 : .29,min*.9),split?undefined:[3,4.5]);
                 }
             }
-            if (!e.junction && span(c)>42) for (const l of e.lines??[]) {
-                if (!valid(l.curve) || span(l.curve)<36) continue;
-                const p=at(l.curve,.5), h=tangent(l.curve,.5).bearing+(l.along?0:180);
+            if (!e.junction) for (const l of e.lines??[]) {
+                if (!valid(l.curve)) continue;
+                const length=span(l.curve);
+                if (l.merge ? length<9 : span(c)<=42 || length<36) continue;
+                const before=l.merge?Math.min(.5,13/length):.5;
+                const t=l.along?1-before:before;
+                const p=at(l.curve,t), h=tangent(l.curve,t).bearing+(l.along?0:180);
+                if (l.merge) {
+                    fill("merge-arrow",mergeArrow(p,h,l.merge),"#ffffff");
+                    continue;
+                }
                 const a=polar(p,h,2.6), b=polar(p,h,-.1);
                 const d=straight(polar(b,h-90,.82),a)+"L"+xy(polar(b,h+90,.82))+"Z";
                 fill("arrow",d,"#d5dfe5");

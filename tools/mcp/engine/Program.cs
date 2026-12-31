@@ -52,6 +52,7 @@ record Request(string Kind, Point[]? Points, Point[][]? Curves, double Width = 1
 
     public object Solve()
     {
+        if (Kind == "defaults") return new { rampGap = ParallelFork.DefaultRampGap };
         if (Kind == "repartition")
         {
             // A late cut through a curve can leave a sliver shorter than

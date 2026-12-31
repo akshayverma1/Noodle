@@ -72,6 +72,15 @@ export function registerTraces(spec,projection) {
         if (kind==="loop" || route.straight) continue;
         let firstGuide=1,afterGuides=last;
         if (kind==="ramp") {
+            // Image spans count from the first mark. Connect only sees
+            // the marks outside the part that follows the main road.
+            if (route.straightSpans?.length) {
+                if (release==null) throw new Error(id+" · Mark where the ramp leaves or joins the main road.");
+                const start=route.entry?0:release, end=route.entry?release:last;
+                if (route.straightSpans.some(i=>i<start || i>=end))
+                    throw new Error(id+" · Choose a straight section outside the stretch that follows the main road.");
+                route.straightSpans=route.straightSpans.map(i=>i-start);
+            }
             if (release==null) continue;
             if (release>last || release===(route.entry?last:0))
                 throw new Error(id+" · Mark a release farther along the parent.");

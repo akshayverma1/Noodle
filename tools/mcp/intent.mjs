@@ -1,7 +1,7 @@
 // A design is a graph of named routes. A station refers to distance along
 // the fitted horizontal alignment. No game entities are created here.
 import { distance, sample } from "./site.mjs";
-import { measure, length, split, flip, heading, radians, polar, turn, at, tangent, station, portion, nearest } from "./curve.mjs";
+import { bridge, measure, length, split, flip, heading, radians, polar, turn, at, tangent, station, portion, nearest } from "./curve.mjs";
 import { solve } from "./solver.mjs";
 import { placeJunctions } from "./junction.mjs";
 import { corridors, continueLine, fitCorridor } from "./corridor.mjs";
@@ -193,13 +193,13 @@ function corridor(parent,start,end) {
         widths.map(w=>offset+side*(w-width)/2) : undefined};
 }
 
-async function arm(spec, origin, type, entry, guide, left, release, contact) {
+async function arm(spec, origin, type, entry, guide, left, release, contact, defaultGap) {
     if (origin.bearing==null) throw new Error("Start a ramp on a route or supply the approach bearing.");
     const direction = (spec.side ? spec.side==="right" : !left) ? 1 : -1;
     const sign = entry ? -1 : 1;
     const runGuide = guide && corridor(guide.parent,guide.s,release);
     const width = runGuide?.width ?? origin.width ?? type.width;
-    const gap = spec.gap ?? 4;
+    const gap = spec.gap ?? defaultGap;
     let offset = direction * sign * ((width+type.width)/2+gap);
     let mouth = (spec.mouth!=null ? spec.mouth*direction : contact?.mouth??0)*sign;
     const taper=spec.taper??110;
@@ -311,7 +311,7 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions, release
                 choice.release = guide.finish;
             }
             const result = await arm(spec, origin,type,spec.entry,guide,site.leftHandTraffic,choice.release,
-                spec.entry?exit:entry);
+                spec.entry?exit:entry,options.rampGap);
             rampProfile = result.rampProfile;
             solvers.push(result.solver);
             if (spec.entry) { tail = result.curves; to = end(measure(tail),false); }
@@ -374,10 +374,16 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions, release
 // A slide window is an allowance, never an instruction to move a pick.
 // Search each degree of freedom in turn, refining the best interval.
 async function choose(spec,routes,edges,site,options,junctions,score,part) {
-    const trial = (r,release) => routeFor(r,routes,edges,site,options,junctions,release,part);
-    const controls = [];
+    const trial = (r,release,contacts=junctions) => routeFor(r,routes,edges,site,options,contacts,release,part);
+    const controls = [],branches=[];
     for (const k of ["from","to"]) {
         const ref = spec[k];
+        const point=junctions.get(ref);
+        if (point?.branch && !part) {
+            const angle=point.branch.angle;
+            branches.push({k,point});
+            controls.push({k,s:0,min:Math.min(0,angle),max:Math.max(0,angle)});
+        }
         if (!ref?.slide) continue;
         const path = routes.get(ref.route);
         const s = resolve(ref,k==="from",routes,edges,site,junctions).s;
@@ -396,15 +402,29 @@ async function choose(spec,routes,edges,site,options,junctions,score,part) {
         tried.add(id);
         const r = {...spec};
         for (const {k,ref} of controls) if (ref) r[k]={...ref,near:undefined,at:values[k]};
+        const contacts=branches.length?new Map(junctions):junctions;
+        for (const {k,point} of branches) if (values[k])
+            contacts.set(r[k],{...point,bearing:point.bearing+values[k],curvature:0});
         const motion = controls.reduce((d,c)=>d+(c.ref?Math.abs(values[c.k]-c.s):0),0);
         // Fitting the chosen line to native sections can tighten a bend.
         // Compare the original Connect curve again with the finished grade,
         // approach and nearby structures. Keep a required loop intact.
         for (const search of auto ? [true,false] : [false]) {
             let route;
-            try { route = await trial({...r,auto:search},values.release); }
+            try { route = await trial({...r,auto:search},values.release,contacts); }
             catch (err) { failure ??= err; continue; }
+            // Compare the whole movement. A branch can look perfect
+            // alone while forcing a sharp S inside the shared junction.
             const q = await score(route,spec);
+            if (branches.length) {
+                const curves=route.curves.slice();
+                for (const {k,point} of branches) {
+                    const tip=end(route,k==="to"), other=point.branch.start;
+                    if (k==="from") curves.unshift(bridge(other,tip));
+                    else curves.push(bridge(tip,other));
+                }
+                q.cost+=(await quality({...route,curves},spec)).cost;
+            }
             const {grades} = await solve({kind:"grades",curves:route.curves});
             const over = Math.max(0,...grades.map(g=>Math.abs(g.grade??1e6)-route.limit));
             const cost = q.cost + over*4 + .001*motion;
@@ -431,7 +451,14 @@ export function quality(route,spec) {
         rail:route.mode==="rail",foot:route.mode==="path"});
 }
 
+let defaults;
 export async function resolveRoutes(spec,site) {
+    // Read the map tool's default once. A separate ramp inherits the
+    // mouth chosen by its junction unless its own gap was set explicitly.
+    if (spec.junctions?.length || spec.routes.some(r=>r.kind==="ramp")) {
+        const {rampGap}=defaults??=await solve({kind:"defaults"});
+        spec={...spec,rampGap,junctions:spec.junctions?.map(j=>j.gap==null?{...j,gap:rampGap}:j)};
+    }
     const edges = new Map(site.roads.map(e=>[e.edge,e]));
     const penalty=structureCost(site);
     const score=async(route,r)=>{
@@ -483,6 +510,14 @@ export async function resolveRoutes(spec,site) {
             if (edits.has(id)) routes.get(id).choice.guides=guideChanges(original,r);
             if (profiles.has(id)) routes.set(id,{...routes.get(id),sharedLanes:profiles.get(id)});
         }
+    }
+    // Store only the winning direction in the estimate used by the
+    // crossing checks. Never mutate a junction during candidate trials.
+    for (const r of spec.routes) for (const first of [true,false]) {
+        const tip=junctions.get(first?r.from:r.to);
+        if (!tip?.branch) continue;
+        const c=tip.branch.curve, h=end(routes.get(r.id),!first).bearing;
+        c[1]={...polar(c[0],h,(first?-1:1)*distance(c[0],c[1])),y:c[1].y};
     }
     return routes;
 }

@@ -37,6 +37,29 @@ test("a traced straight continues into a curved rail alignment in the same conne
     assert.throws(()=>intent.parse(draft),/spans from zero/);
 });
 
+test("a traced ramp keeps its straight approach on either side of a curved follow",async()=>{
+    const p=(u,v)=>({u,v}),landmarks=[{u:0,v:0,world:{x:0,z:0}},{u:100,v:0,world:{x:100,z:0}}];
+    const parent={id:"main",network:"highway-3",points:[p(0,0),p(330,30),p(680,0)]};
+    for (const entry of [false,true]) {
+        const ramp={kind:"ramp",id:"branch",network:"highway-1",entry,release:2,taper:80,straightSpans:[entry?0:3],
+            ...entry?{to:{route:"main"},points:[p(40,120),p(160,120),p(340,50),p(450,40),p(620,7)]}:
+                     {from:{route:"main"},points:[p(60,7),p(200,32),p(340,50),p(520,120),p(640,120)]}};
+        const trace=()=>registerTraces(z.strictObject(reference).parse({landmarks,traces:[parent,ramp]}));
+        const {draft}=trace();
+        assert.deepEqual(draft.routes[1].straightSpans,[entry?0:1]);
+        const model=await design(draft);
+        const arm=main(model,"branch");
+        assert.ok(arm.solvers.includes("ParallelFork") && arm.solvers.includes("ThroughSolver"));
+        const straight=arm.sections.map(i=>model.sections[i].curve).filter(c=>c.every(p=>Math.abs(p.z+120)<.001));
+        assert.ok(Math.abs(straight[0][0].x-(entry?40:520))<.01);
+        assert.ok(Math.abs(straight.at(-1)[3].x-straight[0][0].x-120)<.01);
+        ramp.straightSpans=[entry?2:1];
+        assert.throws(trace,/outside the stretch/);
+        delete ramp.release;
+        assert.throws(trace,/Mark where/);
+    }
+});
+
 test("an image of a fork across a railway becomes an ordered draft in either orientation", async () => {
     const p=(u,v,offset)=>({u,v,...offset!=null?{offset}:{}});
     for (const angle of [.3,2.71]) {
@@ -589,12 +612,31 @@ test("shared junctions order mouths by width and maintain grade in either direct
     assert.equal(j.mouths.length,3);
     assert.equal(model.nodes.filter(n=>n.degree===3).length,1);
     const incoming=main(model,"incoming"),exit=main(model,"exit");
-    assert.equal(incoming.end.z-exit.start.z,incoming.width/2+exit.width/2+1);
+    assert.equal(incoming.end.z-exit.start.z,incoming.width/2+exit.width/2+.5);
     assert.equal(exit.start.y,11);
     assert.equal(incoming.endBearing,270);
     assert.equal(exit.startBearing,90);
     assert.equal(model.sections[incoming.sections.at(-1)].end,model.sections[exit.sections[0]].start);
     assert.ok(Math.abs(tangent(model.sections[incoming.sections.at(-1)].curve,1).grade+2)<.01);
+});
+test("ramps start close and a separate Follow arm inherits the junction gap, including zero",async()=>{
+    for (const gap of [undefined,0,3.25]) {
+        const expected=gap??.5;
+        const through={kind:"connect",id:"main",network:"highway-2",from:{x:0,z:0,y:0,bearing:90},
+            to:{x:600,z:0,y:0,bearing:90},straight:true};
+        const ramp={kind:"ramp",id:"exit",network:"highway-1",side:"right",run:36,taper:100};
+        const m=await design({routes:[through,{...ramp,gap,from:{route:"main",at:200},follow:true}]});
+        const a=main(m,"main"),b=main(m,"exit");
+        assert.ok(Math.abs(-b.end.z-(a.width+b.width)/2-expected)<.01);
+        const j={...fork.junctions[0],grade:0,gap,through:["main","beyond"]};
+        const front={junction:j.id,order:0};
+        const deck=await design({junctions:[j],routes:[fork.routes[0],
+            {...through,id:"beyond",from:front,to:{x:400,z:0,bearing:90,y:10}},
+            {...ramp,from:{...front,order:1},along:"beyond"}]});
+        const primary=main(deck,"beyond"),arm=main(deck,"exit");
+        assert.ok(Math.abs(primary.start.z-arm.start.z-(primary.width+arm.width)/2-expected)<.01);
+        assert.equal(arm.solvers[0],"ParallelFit");
+    }
 });
 test("a sloping shared junction reports its low point against the original ground without blocking cuts",async()=>{
     const model=await design(fork,flat(10));

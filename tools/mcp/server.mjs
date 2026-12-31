@@ -5,7 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { randomUUID } from "node:crypto";
 import { send } from "./mailbox.mjs";
 import { corridor } from "./planning.mjs";
-import { corridorReport, corridorSummary } from "./corridor.mjs";
+import { corridorReport, corridorSummary, junctionSteering } from "./corridor.mjs";
 import { registerTraces, referenceFit } from "./reference.mjs";
 import { planting } from "./site.mjs";
 import * as schema from "./schema.mjs";
@@ -26,11 +26,11 @@ const server = new McpServer({ name: "noodle", version: "0.1.0" }, {
         "Design in the currently loaded Cities II city. Survey first, using overview for large sites. Work in metres, x and z on the ground, offset relative to terrain.",
         "Read the user's brief and images to choose the topology. Use locate for place names, survey for existing edges, and draft for a custom graph of named routes. Use distance along a named route instead of hand-placing nodes.",
         "For a reference image, mark each route in travel order with align_reference. Check referenceFit for unexpected crossings and drift before changing heights. If two exits cross in the wrong order, check which side of the junction they leave and their order across it.",
-        "Use auto for a gentle connection, slide only where a takeoff may shift, and ramp along a curved route until a point or auto. For close parallel branches set the junction gap and fit together. Inspect alignment and clearance before building. Only use nudge for small optional corrections.",
+        "Use auto for a gentle connection. Name the through route and leave branch bearings free for a fork. Use slide only where a takeoff may shift. Start with the small default shoulder gap. Follow the parent with ramp along until a point or auto, then diverge. Check later widening and crossings before increasing the gap at the fork.",
         "Check groundOffset at shared junctions. A deep open cut can show through the pavement. For a surface fork, try shifting the split along the slope or adjusting the junction grade. Inspect the low point and both ends after building. Keep any requested spot grading separate from the network.",
         "Read numbered clearance, grade, building and barrier reports. Use review_design on a draft before build_design. When a fork needs a Super Node, keep its original taper. Use plan for individual in-game tool actions.",
         "Use route_corridor for a new alignment and plan for existing road edits. A port's to list indexes the other ports from zero.",
-        "Link consecutive Connect routes in corridors where the highway or track should flow through forks. Check steering across each corridor and the game paths through its junctions. Use export_design with format png and junctions for close-ups. Lane counts come from the plan or game. Markings are schematic.",
+        "Link consecutive Connect routes in corridors to continue highways and tracks through forks. Check laneChecks for unexplained lane gains, retained approaches and shoulderGaps. Keep ramps close at the fork and diverge later. Compare junctionSteering after review_design, including side branches. Prefer less steering back unless the reference needs an S. Use export_design with source game, format png or svg and junctions for close-ups. Markings are schematic.",
         "Look at affected assets, grade and lane routes before applying. Preserve existing structures unless asked to change them. Never assume a batch rolled back. Survey and capture to verify."
     ].join(" ")
 });
@@ -242,6 +242,8 @@ async function gameDesign({city,design:id,map,geometry,allowSideEffects},options
                 result.measured.supports={...report,...check(actual,result.measured.issues)};
             }
             record.measured=measuredModel(model,curves,result.measured,actual,preview.applied?"built":"preview",lanes);
+            if (record.measured?.laneGeometry)
+                result.measured.junctionSteering=record.measured.junctionSteering=await junctionSteering(record.measured,record.site);
             if (record.measured && record.spec.corridors?.length) {
                 record.measured.corridors=await corridorReport(record.measured,record.spec);
                 result.measured.corridors=corridorSummary(record.measured.corridors);

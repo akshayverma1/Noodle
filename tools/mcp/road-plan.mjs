@@ -1,31 +1,41 @@
 // Geometry shared by the SVG export and the raster preview. Cross-sections
 // are perpendicular to travel, with offsets positive to the right.
-import {at,cut,heading,measure,mix,nearest,polar,radians,station,tangent,turn} from "./curve.mjs";
+import {at,bridge,cut,heading,measure,mix,nearest,polar,radians,station,tangent,turn} from "./curve.mjs";
 import {distance} from "./site.mjs";
-import {nodeArms,offsetCurve} from "./lanes.mjs";
-import {laneGraph,lanePaths} from "./lane-paths.mjs";
+import {laneCentres,nodeArms,offsetCurve} from "./lanes.mjs";
+import {designNodes,laneGraph,lanePaths,retainedByArm} from "./lane-paths.mjs";
 
 const average=(a,b)=>a.map((p,i)=>mix(p,b[i],.5));
 const project=(p,o,h)=>(p.x-o.x)*Math.cos(radians(h))-(p.z-o.z)*Math.sin(radians(h));
 const reversed=c=>c.slice().reverse();
 const point=(p,bearing)=>({...p,bearing});
 const sideways=(p,d)=>point(polar(p,p.bearing+90,d),p.bearing);
-const bridge=(a,b)=>{
-    const third=distance(a,b)/3;
-    return [a,polar(a,a.bearing,third),polar(b,b.bearing,-third),b];
-};
 
 function layout(e,left,catalog) {
-    const type=catalog?.get(e.network);
+    const centres=laneCentres(e,catalog?.get(e.network));
+    if (centres) return centres;
     const f=e.forward??0, b=e.back??0, n=f+b;
-    const forward=e.reversed?type?.backOffsets:type?.laneOffsets;
-    const back=e.reversed?type?.laneOffsets:type?.backOffsets;
-    if (e.mode==="road" && (forward?.length??0)===f && (back?.length??0)===b && n) {
-        return [...(forward??[]).map(d=>({d,along:true})),...(back??[]).map(d=>({d:-d,along:false}))]
-            .sort((a,b)=>a.d-b.d);
-    }
     const pitch=Math.min(e.mode==="rail"?5:4,e.width/Math.max(n,1));
     return Array.from({length:n},(_,k)=>({d:(k-(n-1)/2)*pitch,along:left?k<f:k>=b}));
+}
+
+// Some lanes have an intermediate path point on the same game section.
+// Keep the true junction contacts for paint instead of reverting to the
+// untrimmed road. The lane-path layer still holds every original cubic.
+function continuousLines(lines) {
+    const next=new Map(lines.map(l=>[l.from,l]));
+    const ends=new Set(lines.map(l=>l.to));
+    if (next.size!==lines.length || ends.size!==lines.length) return lines;
+    const result=[];
+    for (const first of lines) {
+        if (ends.has(first.from)) continue;
+        let last=first;
+        while (next.has(last.to)) last=next.get(last.to);
+        if (first===last) {result.push(first);continue;}
+        const [a,b]=first.curve, [,,c,d]=last.curve;
+        result.push({...first,to:last.to,curve:bridge(point(a,heading(a,b)),point(d,heading(c,d)))});
+    }
+    return result;
 }
 
 // The game trims each edge at the start of the junction. Use the actual
@@ -34,7 +44,8 @@ function sectionLines(e,left,catalog,graph) {
     const measured=graph?.sections.get(e.id)?.filter(l=>!l.twoWay || graph.lanes[l.index].from===l.from);
     if (measured?.length) {
         const o=at(e.curve,.5), h=tangent(e.curve,.5).bearing;
-        const lines=measured.map(l=>{
+        const runs=e.mode==="road" && measured.length>e.forward+e.back?continuousLines(measured):measured;
+        const lines=runs.map(l=>{
             const along=Math.abs(turn(h,heading(l.curve[0],l.curve[3])))<90;
             return {d:project(at(l.curve,.5),o,h),along,curve:along?l.curve:reversed(l.curve),index:l.index};
         }).sort((a,b)=>a.d-b.d);
@@ -42,6 +53,8 @@ function sectionLines(e,left,catalog,graph) {
     }
     return layout(e,left,catalog).map(l=>({...l,curve:offsetCurve(e.curve,l.d)}));
 }
+
+const tracks=lines=>lines.filter((l,i)=>!i || l.d!==lines[i-1].d).map(l=>l.curve);
 
 export function dividers(lines) {
     return lines.slice(1).map((b,i)=>{
@@ -81,6 +94,77 @@ function outline(caps) {
         curves.push(reversed(arm.right),arm.left);
     }
     if (meets(first)) return [...curves,reversed(first.right)];
+}
+
+// The game supplies the two halves of a long shoulder independently.
+// Their ends can be offset by a metre or so. Join the paint at a common
+// tangent, leaving the measured pavement, lane paths and fork tips intact.
+function shoulderLines(outline) {
+    const rims=outline.slice();
+    for (let i=1;i<rims.length;i+=2) {
+        const a=rims[i-1], b=rims[i];
+        const x=distance(a[2],a[3]), y=distance(b[0],b[1]);
+        const gap=distance(a[3],b[0]);
+        if (gap<.002 || gap>Math.min(2,x,y)) continue;
+        const h=heading(a[2],a[3]), angle=turn(h,heading(b[0],b[1]));
+        if (Math.abs(angle)>25) continue;
+        const mid=mix(a[3],b[0],.5), direction=h+angle*x/(x+y);
+        rims[i-1]=[a[0],a[1],polar(mid,direction,-x),mid];
+        rims[i]=[mid,polar(mid,direction,y),b[2],b[3]];
+    }
+    return rims;
+}
+
+// Only mark a lane that actually ends. A ramp with its own continuing
+// lane needs no merge arrow at the fork itself. Prefer the game's through
+// movement, then the closest lane if this is still a draft.
+function markMerges(pairs,links,left) {
+    const feeders=new Map();
+    const unsafe=new Set(links.filter(l=>l.unsafe).map(l=>l.curve[0]));
+    for (const [p,q,curve] of pairs) {
+        const [source,target]=p.along?[p,q]:[q,p];
+        if (!feeders.has(target)) feeders.set(target,[]);
+        feeders.get(target).push({source,optional:unsafe.has(curve?.[p.along?0:3])});
+    }
+    for (const [target,group] of feeders) {
+        if (group.length<2) continue;
+        const sign=target.along?1:-1;
+        const cost=p=>Math.abs(target.d-p.d);
+        const [keep,...end]=group.sort((a,b)=>Number(a.optional)-Number(b.optional) ||
+            cost(a.source)-cost(b.source) || (a.source.d-b.source.d)*sign*(left?-1:1));
+        for (const {source} of end) {
+            const side=Math.sign(keep.source.d-source.d)*sign;
+            if (side && source.line) source.line.merge=side;
+        }
+    }
+}
+
+// A draft doesn't yet have pavement cuts at changes of width. Leave
+// space for a cubic transition between the actual shoulders. Only trim
+// the copies used to draw it, even on very short consecutive sections.
+function draftTapers(arms,drawn) {
+    const changes=new Set(), cuts=new Map();
+    for (const [node,list] of arms) {
+        if (list.length!==2 || list.some(a=>a.edge.mode!=="road" || a.edge.id==null || drawn.get(a.edge.id).native)) continue;
+        const [a,b]=list;
+        if (a.incoming===b.outgoing && a.outgoing===b.incoming ||
+            Math.abs(turn(a.away,b.away))<150) continue;
+        changes.add(node);
+        for (const {edge,start} of list) {
+            if (!cuts.has(edge)) cuts.set(edge,{});
+            cuts.get(edge)[start?"start":"end"]=true;
+        }
+    }
+    for (const [e,ends] of cuts) {
+        const part=drawn.get(e.id), path=measure([e.curve]);
+        if (path.length<.05) continue;
+        const trim=Math.min(16,path.length*.42);
+        const a=ends.start?station(path,trim).t:0,b=ends.end?station(path,-trim).t:1;
+        const c=part.curve=cut(e.curve,a,b);
+        for (const l of part.lines) l.curve=offsetCurve(c,l.d);
+        part.dividers=dividers(part.lines);
+    }
+    return changes;
 }
 
 // Pair the lane ends before deriving markings. On a lane gain a vehicle
@@ -146,7 +230,7 @@ function continuation(e,cuts,left,catalog) {
         rims.forEach((c,i)=>place(c,k,ends[i]));
     }
     return {...e,curve,rims,strips:[{left:rims[0],right:rims[1]}],lines,context:true,
-        tracks:e.mode==="rail"?lines.map(l=>l.curve):[],dividers:dividers(lines)};
+        tracks:e.mode==="rail"?tracks(lines):[],dividers:dividers(lines)};
 }
 
 function junctionLine(j,arms,drawn,graph,caps,links,left,catalog,retained,cuts) {
@@ -154,13 +238,14 @@ function junctionLine(j,arms,drawn,graph,caps,links,left,catalog,retained,cuts) 
         const a=j.approaches[0].curves;
         return heading(a[0][0],a.at(-1)[3]);
     })();
-    const sides=[[],[]];
+    const sides=[[],[]], externalCaps=retainedByArm(arms,retained);
     for (const arm of arms) {
         const {edge:e,start,t,away}=arm;
         const front=Math.abs(turn(h,away))<90;
         const same=start===front;
-        const origin=at(e.curve,t), bearing=away+(front?0:180);
-        const external=e.id==null && retained?.find(o=>distance(o.at,origin)<.05);
+        const part=drawn.get(e.id), c=part?.curve??e.curve;
+        const origin=at(c,t), bearing=c===e.curve?away+(front?0:180):tangent(c,t).bearing+(same?0:180);
+        const external=externalCaps.get(arm);
         const cap=external?.strips??drawn.get(e.id)?.caps?.[start?"start":"end"];
         // A retained approach can be trimmed beyond its saved centre.
         const p=point(cap?.length ? mix(cap[0].left[0],cap.at(-1).right[0],.5) : origin,bearing);
@@ -169,10 +254,10 @@ function junctionLine(j,arms,drawn,graph,caps,links,left,catalog,retained,cuts) 
             if (!cuts.has(e)) cuts.set(e,{});
             cuts.get(e)[start?"start":"end"]={p:point(p,bearing+(same?0:180)),ends:start?ends.reverse():ends};
         }
-        const lines=drawn.get(e.id)?.lines??sectionLines(e,left,catalog);
+        const lines=part?.lines??sectionLines(e,left,catalog);
         const ports=lines.map(l=>{
             const a=external?sideways(p,l.d*(same?1:-1)):point(at(l.curve,t),p.bearing);
-            return {...a,edge:e,d:project(a,j.at,h),along:l.along===same,index:l.index};
+            return {...a,edge:e,line:l,d:project(a,j.at,h),along:l.along===same,index:l.index};
         });
         sides[+front].push({p,ports,width:e.width,d:project(p,j.at,h)});
     }
@@ -184,6 +269,7 @@ function junctionLine(j,arms,drawn,graph,caps,links,left,catalog,retained,cuts) 
         bearing:h,mark:j.kind?j:undefined,
         strips:all.flat(),perimeter,rims:perimeter??[],dividers:[],tracks:[],movements:links,level:j.at.y,
         curve:j.axis?.[0]??j.approaches[0].curves[0],native:!!caps.length};
+    if (mode==="road" && perimeter) result.rims=shoulderLines(perimeter);
     if (mode==="rail" && links.length) result.tracks=links.filter(l=>l.mode==="rail").map(l=>l.curve);
     if (!back.length || !front.length) return result;
     const edge=(list,right)=>{
@@ -193,6 +279,7 @@ function junctionLine(j,arms,drawn,graph,caps,links,left,catalog,retained,cuts) 
     const a=back.flatMap(x=>x.ports).sort((a,b)=>a.d-b.d);
     const b=front.flatMap(x=>x.ports).sort((a,b)=>a.d-b.d);
     const pairs=pairPorts(a,b,links);
+    if (mode==="road") markMerges(pairs,links,left);
     const mapped=pairs.map(([p,q,direct])=>{
         if (direct) return direct;
         if (p.index!=null && q.index!=null && p.along===q.along) {
@@ -235,7 +322,7 @@ export function roadPlan(model,site={roads:[]}) {
         const lines=sectionLines(e,left,catalog,graph);
         const native=surfaces.get(e.id);
         const item={...e,lines,dividers:e.mode==="road"?dividers(lines):[],
-            tracks:e.mode==="rail"?lines.map(l=>l.curve):[],native:!!native,strips:native?.body,caps:native};
+            tracks:e.mode==="rail"?tracks(lines):[],native:!!native,strips:native?.body,caps:native};
         drawn.set(e.id,item);
         if (!native) continue;
         for (const end of ["start","end"]) {
@@ -245,15 +332,9 @@ export function roadPlan(model,site={roads:[]}) {
         }
     }
     const arms=nodeArms(model,site);
+    const tapers=draftTapers(arms,drawn);
     if (geometry) {
-        // Native node positions can be far from a Super Node's logical
-        // centre. Match by adjacent sections first, then distance.
-        const indexed=geometry.nodes.map(n=>{
-            const e=model.sections[n.sections[0]];
-            if (!e) return;
-            const ends=[e.start,e.end].filter(id=>n.sections.every(k=>arms.get(id)?.some(a=>a.edge.id===k)));
-            return ends.sort((a,b)=>distance(model.nodes[a].at,n.at)-distance(model.nodes[b].at,n.at))[0];
-        });
+        const indexed=designNodes(model,arms);
         geometry.nodes.forEach((n,i)=>{
             if (n.retained && indexed[i]!=null) retained.set(indexed[i],n.retained);
         });
@@ -268,13 +349,16 @@ export function roadPlan(model,site={roads:[]}) {
     for (const [id,items] of arms) {
         const {at:p}=model.nodes[id], strips=caps.get(id)??[], links=groups.get(id)??[];
         let j=model.junctions.find(j=>distance(p,j.at)<.025 && Math.abs(p.y-j.at.y)<.025);
-        if (!j && !strips.length && !links.length) continue;
+        if (!j && !strips.length && !links.length && !tapers.has(id)) continue;
         if (!j) {
             const e=items[0].edge;
-            j={id:e.route,at:p,approaches:[{curves:[e.curve]}]};
+            j={id:e.route,at:p,bearing:tangent(e.curve,items[0].t).bearing,approaches:[{curves:[e.curve]}]};
         }
         const item=junctionLine(j,items,drawn,graph,strips,links,left,catalog,retained.get(id),cuts);
         item.node=id;
+        if (items.length===2 && item.mode==="road" &&
+            (items[0].incoming!==items[1].outgoing || items[0].outgoing!==items[1].incoming))
+            item.transition=true;
         result.push(item);
     }
     for (const [edge,ends] of cuts) {

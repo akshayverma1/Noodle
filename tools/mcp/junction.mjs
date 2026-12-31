@@ -1,6 +1,6 @@
-import {measure, mix, polar, tangent} from "./curve.mjs";
+import {measure, mix, polar, tangent, turn} from "./curve.mjs";
 import {sample} from "./site.mjs";
-import {balanceFork,junctionArm,laneShift} from "./lanes.mjs";
+import {balanceFork,catalogType,junctionArm,laneShift} from "./lanes.mjs";
 
 function existingMouth(ref,site) {
     if (!ref.edge) return;
@@ -14,7 +14,30 @@ function existingMouth(ref,site) {
     const width=sides.reduce((sum,r)=>sum+r.width,0);
     const mean=k=>sides.reduce((sum,r)=>sum+r.point[k]*r.width,0)/width;
     const at={x:mean("x"),z:mean("z"),y:mean("y")};
-    return {binding,at,logical:(ref.t?e.endNode:e.startNode)??at,width,sides};
+    // A retained asymmetric road is anchored at its physical centre. Align
+    // the continuing median in the direction entering the junction. A fan
+    // of multiple retained roads has no single median to inherit.
+    const type=sides.length===1 && e.mode==="road" && site.catalog?.find(t=>t.network===e.network);
+    const median=type ? catalogType(type,site,ref.t===0).median : 0;
+    return {binding,at,logical:(ref.t?e.endNode:e.startNode)??at,width,sides,median};
+}
+
+// The branch can already be turning at the junction edge. Compare the
+// inherited direction with angles up to a tangent circular arc. Use the
+// nearest part of a wider approach so the branch needn't cross its median.
+function branchTurn(deck,arm,forward,offset) {
+    const {first,source,width,ref}=arm;
+    const free=source.kind==="connect" || source.kind==="ramp" && first===!!source.entry;
+    if (!free || !source.auto || ref.bearing!=null || source.straight) return;
+    const {left,right}=deck.bounds[forward?0:1];
+    const centre=(right-left)/2, room=Math.max(0,(left+right-width)/2);
+    const across=Math.max(centre-room,Math.min(centre+room,offset));
+    const angle=(forward?1:-1)*2*Math.atan2(offset-across,deck.record.length)*180/Math.PI;
+    if (Math.abs(angle)<=.01) return;
+    const c=forward?deck.curves[0]:deck.curves.at(-1);
+    const h=tangent(c,forward?0:1).bearing;
+    const p=polar(c[forward?0:3],h+90,across);
+    return {angle,start:{...p,bearing:h+(first===forward?0:180)}};
 }
 
 // One logical graph node, several real mouths. Work in the junction's
@@ -43,7 +66,7 @@ export function placeJunctions(spec,site,networkType,bearing,frames=new Map(),po
         const {x,z}=frame?.center??j.at;
         const at=live?.at??{x,z,y:j.at.y??(j.at.offset==null?frame?.center.y:undefined)??(sample(site,{x,z})+(j.at.offset??0))};
         if (!frame && j.bearing==null) throw new Error(j.id+" · Choose a bearing or link the approaches in a corridor.");
-        const h=frame?.center.bearing??bearing(j.bearing), grade=j.grade??frame?.center.grade??0, length=j.length??60, gap=j.gap??1;
+        const h=frame?.center.bearing??bearing(j.bearing), grade=j.grade??frame?.center.grade??0, length=j.length??60, gap=j.gap;
         const axial=d=>({...polar(at,h,d),y:at.y+grade*d/100});
         let from=axial(live?0:-length/2), to=axial(live?length:length/2);
         let axis;
@@ -72,6 +95,7 @@ export function placeJunctions(spec,site,networkType,bearing,frames=new Map(),po
                 const main=hits[0], sign=main.first===(arms===front)?1:-1;
                 const shift=laneShift(main.base,main,site,main.gain?.side);
                 pivot=span(arms.slice(0,arms.indexOf(main)))+gap+main.width/2+sign*((main.base.median??0)-shift);
+                if (live && main.mode==="road" && main.forward && main.back) pivot-=live.median;
             }
             origins.set(arms,-pivot);
             return {left:pivot,right:width-pivot};
@@ -102,14 +126,23 @@ export function placeJunctions(spec,site,networkType,bearing,frames=new Map(),po
                 const shift=laneShift(arm.base,arm,site,arm.gain?.side);
                 const axis=shift?polar(mouth,direction+90,-shift):mouth;
                 const curvature=frame && inherit ? sign*pose.curvature/(1-pose.curvature*(offset+width/2-sign*shift)):0;
-                positions.set(ref,{...axis,bearing:direction,grade:sign*grade,curvature,width,
-                    link:{deck,point:logical,binding:live?.binding,s:forward?length:0,gain:arm.gain}});
+                const endpoint={...axis,bearing:direction,grade:sign*grade,curvature,width,
+                    link:{deck,point:logical,binding:live?.binding,s:forward?length:0,gain:arm.gain}};
+                positions.set(ref,endpoint);
                 // Only an estimate for drawing. Cities generates the lanes
                 // between the exact, physically offset approach sections.
                 record.mouths.push(mouth);
                 const handle=polar(mouth,direction,(first?-1:1)*length/(live?3:6));
                 handle.y=mix(mouth,at,1/3).y;
-                record.approaches.push({route:id,width,mode,curves:[[mouth,handle,mix(base,at,2/3),at]]});
+                const curve=[mouth,handle,mix(base,at,2/3),at];
+                record.approaches.push({route:id,width,mode,curves:[curve]});
+                const other=forward?back:front;
+                if (side.length>1 && !shift && !through?.includes(id) &&
+                    (live?live.sides.length===1:other.length===1 && other[0].mode===mode)) {
+                    const branch=branchTurn(deck,arm,forward,offset+width/2);
+                    if (branch && Math.abs(turn(branch.start.bearing,direction+branch.angle))<90)
+                        endpoint.branch={...branch,curve};
+                }
                 offset+=width+gap;
             }
         }

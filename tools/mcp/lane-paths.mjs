@@ -1,4 +1,39 @@
 import {at,flip,heading,turn} from "./curve.mjs";
+import {distance} from "./site.mjs";
+
+// Native node positions can be far from a Super Node's logical centre.
+// Match by adjacent sections first, then distance.
+export function designNodes(model,arms) {
+    return model.laneGeometry.nodes.map(n=>{
+        const e=model.sections[n.sections[0]];
+        if (!e) return;
+        const ends=[e.start,e.end].filter(id=>n.sections.every(k=>arms.get(id)?.some(a=>a.edge.id===k)));
+        return ends.sort((a,b)=>distance(model.nodes[a].at,n.at)-distance(model.nodes[b].at,n.at))[0];
+    });
+}
+
+// Several retained roads can end at the same point, including the two
+// halves of a road split by the design. Use their outward tangents to
+// match each cap once, both for the drawing and for the steering report.
+export function retainedByArm(arms,retained) {
+    const result=new Map();
+    if (!retained?.length) return result;
+    const candidates=[];
+    for (const arm of arms) if (arm.edge.id==null) {
+        const p=at(arm.edge.curve,arm.t);
+        for (const cap of retained) if (distance(p,cap.at)<.05) {
+            const angle=cap.handle ? Math.abs(turn(arm.away,heading(cap.at,cap.handle))) : 0;
+            candidates.push({arm,cap,angle});
+        }
+    }
+    const used=new Set();
+    for (const {arm,cap} of candidates.sort((a,b)=>a.angle-b.angle)) {
+        if (used.has(cap) || result.has(arm)) continue;
+        result.set(arm,cap);
+        used.add(cap);
+    }
+    return result;
+}
 
 // Path point IDs, unlike coordinates, distinguish intersecting lanes.
 // The snapshot can include an entire survey. Index it once per drawing.

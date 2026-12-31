@@ -18,7 +18,7 @@ const deckOptions={
 const junction=z.strictObject({id:name,...deckOptions,at:z.union([point.extend({y:num.optional(),offset:num.optional()}),
     z.strictObject({edge,t:z.union([z.literal(0),z.literal(1)])})]),bearing:bearing.optional()
         .describe("Direction from back to front. Omit at an interior junction of a corridor to follow its curve."),
-    length:positive.optional(),gap:num.nonnegative().optional(),grade:num.optional(),
+    length:positive.optional(),gap:num.nonnegative().optional().describe("Gap in metres between adjacent shoulders at the junction. It can widen later along the branch."),grade:num.optional(),
     fit:num.nonnegative().optional().describe("How many metres the nearest free guide on each branch can move to smooth the split together. Defaults to zero.")})
     .refine(j=>j.at.y==null || j.at.offset==null,"Choose absolute y or offset from terrain.")
     .describe("Shared junction centred at a point, or extending from an existing edge end towards the front. Length is the span between approaches. Grade follows the bearing, in percent.");
@@ -48,7 +48,7 @@ const vertical={grade:num.optional().describe("Grade in percent, positive in tra
 const link={from:target,to:target};
 const guide=free.safeExtend({flex:num.nonnegative().optional().describe("Allow this guide to move by up to this many metres to ease the turn. Zero pins it.")});
 const connect={via:z.array(guide).optional(),...bendOffset,
-    auto:flag.describe("Compare straights, smooth curves and return turns. Try a crossing loop if needed."),
+    auto:flag.describe("Compare straights, smooth curves and return turns. At a fork, also fit the angle of a free branch through the junction. Specify its bearing to pin it."),
     allowLoop:flag,preferredRadius:positive.optional().describe("Preferred minimum turn radius in metres. A soft target, with gentler defaults for rail."),
     eased:flag,ease:num.nonnegative().optional()};
 const side=z.enum(["left","right"]).optional();
@@ -62,10 +62,10 @@ const ramp={
     junction:z.enum(["auto","standard","super"]).optional()
         .describe("Auto combines overlapping deck barriers when the branches follow the same grade. Standard keeps separate decks.")};
 const parallel={along:name,side,gap:num.optional(),lift:num.optional(),reverse:flag};
+const straightSpans=z.array(z.number().int().nonnegative()).optional();
 const straightness={
     straight:flag.describe("Join the two ends with one straight."),
-    straightSpans:z.array(z.number().int().nonnegative()).optional()
-        .describe("Keep these spans straight in an otherwise curved connection. Count from 0 between consecutive marks, including both ends.")
+    straightSpans:straightSpans.describe("Keep these spans straight in an otherwise curved connection. Count from 0 between consecutive marks, including both ends.")
 };
 const station=z.union([at,point]).describe("Station or nearest point on the parent route.");
 const route=z.discriminatedUnion("kind",[
@@ -77,6 +77,7 @@ const route=z.discriminatedUnion("kind",[
         bearing:bearing.optional(),turn:num.optional().describe("Change of heading in degrees, positive right."),bend:num.optional()}),
     z.strictObject({kind:z.literal("loop"),...common,...link,...loop}),
     z.strictObject({kind:z.literal("ramp"),...common,...vertical,...connect,from:target.optional(),to:target.optional(),
+        straightSpans:straightSpans.describe("Keep these spans of the connecting curve straight. Count from 0 in travel order between both ends and the guides, excluding the stretch alongside the parent."),
         ...ramp,run:num.nonnegative().optional(),turn:num.min(-90).max(90).optional(),
         until:z.union([station,z.literal("auto")]).optional().describe("Leave the parent at this station or near this map point. Auto compares releases on the way to the other end.")}),
     z.strictObject({kind:z.literal("follow"),...common,...vertical,...parallel,start:station.optional(),until:station.optional(),
@@ -97,6 +98,7 @@ const route=z.discriminatedUnion("kind",[
     if (r.kind==="ramp" && r.via?.length && (!r.from || !r.to)) fail("Guide points need both ends.");
     if (r.kind==="connect" && r.straight && (r.bend || r.bendAlong || r.via?.length)) fail("Straight connections cannot include a bend.");
     if (r.straightSpans?.length) {
+        if (!r.from || !r.to) fail("A straight section of the connection needs both ends.");
         if (r.straightSpans.some(i=>i>(r.via?.length??0))) fail("Count spans from zero, starting at the first mark.");
         if (r.bend || r.bendAlong) fail("Add a guide point to curve around a straight section.");
     }
@@ -118,6 +120,7 @@ export const reference={
         z.strictObject({...linked,kind:z.literal("connect").optional(),...vertical,...straightness,auto:flag}),
         z.strictObject({...linked,kind:z.literal("loop"),...loop}),
         z.strictObject({...linked,kind:z.literal("ramp"),...vertical,...ramp,auto:flag,
+            straightSpans:straightSpans.describe("Keep these spans straight outside the stretch alongside the parent. Count from 0 between consecutive image marks. Include the release mark."),
             release:z.number().int().nonnegative().optional().describe("Zero-based mark where the ramp stops following the parent. Use the last mark for a free exit or the first for a free entrance.")}),
         z.strictObject({...trace,kind:z.literal("follow"),...parallel,...vertical})
     ])).min(1).describe("Use connect by default. Use ramp to follow a parent up to a mark, loop for a crossing turn, or follow to trace a parallel run. A linked end replaces the mark. A named parent without a station snaps to the nearest mark."),
@@ -150,7 +153,7 @@ export const draft={city:city.optional().describe("Use the cached survey. Omit f
     map:flag,geometry:flag.describe("Include the full network model inline. export_design also returns it.")};
 export const getDesign={design};
 export const exportDesign={design,showReference:flag.describe("Include the original marks on a separate SVG layer, over the fitted geometry."),
-    junctions:z.array(name).min(1).optional().describe("For SVG or PNG close-ups, list the junctions to show in order. Use the branch name for an automatic Super Node."),
+    junctions:z.array(name).min(1).optional().describe("For SVG or PNG close-ups, list junction names or roads to show their lane changes. Use the branch name for an automatic Super Node."),
     source:z.enum(["draft","game"]).default("draft")
     .describe("Game uses the most recent successful preview or build, including native subdivisions and support positions."),format:z.enum(["model","svg","png","intent","project","schema","model-schema"]).default("model")};
 export const checkDesign={city,design,map:flag,geometry:flag.describe("Include native curves and generated supports. By default return measurements and issues.")};
@@ -178,7 +181,8 @@ const movement={mode:z.enum(["road","rail"]),from:index,to:index,curve,twoWay:fl
 const laneGeometry=z.strictObject({
     surfaces:z.array(z.strictObject({section:index,body:z.array(strip),start:z.array(strip).optional(),end:z.array(strip).optional()})),
     nodes:z.array(z.strictObject({at:xyz,sections:z.array(index),
-        retained:z.array(z.strictObject({at:xyz,strips:z.array(strip)})).optional()})),
+        retained:z.array(z.strictObject({at:xyz,handle:xyz.optional(),strips:z.array(strip),
+            lanes:z.array(z.strictObject(movement)).optional()})).optional()})),
     lanes:z.array(z.union([z.strictObject({...movement,section:index}),z.strictObject({...movement,node:index})]))
 }).describe("Game surface strips and directed car and track curves. Each lane belongs to a section or a node of this snapshot. Match to and from to trace movements. Path point IDs are local to this export.");
 const steering={minRadius:num.nullable(),counterTurn:num,reversals:index};
@@ -194,13 +198,19 @@ export const networkModel=z.strictObject({
     city:city.optional(),site:z.union([z.strictObject({ground:num}),z.strictObject({center:xyz,radius:positive})]),
     leftHandTraffic:z.boolean(),
     laneGeometry:laneGeometry.optional(),
+    junctionSteering:z.array(z.strictObject({node:index,junction:name,
+        movements:z.array(z.strictObject({from:name,to:name,paths:index,unsafe:index,
+            minRadius:num.nullable(),minCounterTurn:num,maxCounterTurn:num,reversals:index}))})).optional()
+        .describe("Steering inside each native fork or merge. Counter turn is the amount steered back in degrees. Each movement reports its range across the linked lanes and the highest reversal count. Unsafe counts paths flagged by the game."),
     corridors:z.array(z.strictObject({id:name,routes:z.array(name),junctions:z.array(name),
         ...steering,paths:z.array(drive).optional()})).optional()
         .describe("Steering across the whole line including junctions. CounterTurn is in degrees. Paths, when present, are continuous game lanes without discretionary lane changes."),
     laneChecks:z.array(z.strictObject({node:index,junction:name,bearing:num,balanced:z.boolean(),
         forward:z.strictObject(flow),back:z.strictObject(flow),
-        roads:z.array(z.strictObject({route:name,side:z.enum(["front","back"]),...flow}))})).optional()
-        .describe("Incoming and outgoing lanes per direction at a fork. Forward follows the bearing. These are counts, not a test of the game's traffic paths."),
+        shoulderGaps:z.array(z.strictObject({left:name,right:name,metres:num})).optional()
+            .describe("Gap between nominal road edges where new branches meet a shared junction. Negative means overlap. Decorative railings may extend beyond these edges."),
+        roads:z.array(z.strictObject({route:name,side:z.enum(["front","back"]),retained:z.literal(true).optional(),...flow}))})).optional()
+        .describe("Incoming and outgoing lanes per direction at a fork. Forward follows the bearing. Retained arms already exist in the city. Check junctionSteering in a game preview for linked paths."),
     nodes:z.array(z.strictObject({id:index,at:xyz,degree:index,
         anchor:z.strictObject({edge,t:num,point:xyz}).optional()}))
         .describe("Logical junctions. A Super Node can have several physically offset road ends."),

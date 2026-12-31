@@ -237,11 +237,11 @@ namespace Noodle.Mod
             Values(Edit, "lanes", "taper", "run", "gap", "rampAngle", "bend", "rise", "grade", "smoothing",
                 "along", "across", "height", "stiffness", "reach", "refit");
             if (type != null) Edit("set-" + (mode == WorkMode.Split ? "secondRoad:" : "firstRoad:") + type.Index);
-            if (mode == WorkMode.Split && Design.Pick.First.Rail == false && !Design.Pick.First.Path &&
-                (bool?)op["separateBarriers"] == true)
+            if (mode == WorkMode.Split && !Design.Pick.First.Rail && !Design.Pick.First.Path &&
+                (bool?)op["separateBarriers"] is bool separate)
             {
-                Design.SeparateBarriers = true;
-                step["fork"] = "Separated the deck edges as requested.";
+                Design.SeparateBarriers = separate;
+                if (separate) step["fork"] = "Separated the deck edges as requested.";
             }
         }
     }

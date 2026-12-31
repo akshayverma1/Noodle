@@ -335,10 +335,10 @@ namespace Noodle.Mod
                                 r.Lanes > 0 && r.Lanes <= 5 && Highways.Stock(r.Lanes) == r ? "highway-" + r.Lanes : null,
                             ["lanes"] = r.Lanes, ["back"] = r.Back, ["width"] = r.Width,
                             ["automatic"] = r.AutomaticRoad, ["custom"] = r.Custom, ["variants"] = Variants(r),
-                            // In driver order on each carriageway. Retain
-                            // custom lane spacing and asymmetric shoulders.
-                            ["laneOffsets"] = r.Road && r.DrivingOffsets != null ? new JArray(r.DrivingOffsets) : null,
-                            ["backOffsets"] = r.Road && r.Back > 0 && (r.Reverse ? r.ForwardOffsets : r.BackwardOffsets) != null ?
+                            // Offsets are relative to travel in each direction.
+                            // A shared track appears in both directions.
+                            ["laneOffsets"] = !r.Path && r.DrivingOffsets != null ? new JArray(r.DrivingOffsets) : null,
+                            ["backOffsets"] = !r.Path && r.Back > 0 && (r.Reverse ? r.ForwardOffsets : r.BackwardOffsets) != null ?
                                 new JArray(r.Reverse ? r.ForwardOffsets : r.BackwardOffsets) : null,
                             ["median"] = r.Road && r.Lanes > 0 && r.Back > 0 &&
                                 r.ForwardOffsets?.Length > 0 && r.BackwardOffsets?.Length > 0 ? r.Median(r.Reverse) : 0,

@@ -1,5 +1,5 @@
 import {drawing} from "./model.mjs";
-import {nodeArms} from "./lanes.mjs";
+import {laneCentres,nodeArms} from "./lanes.mjs";
 import {radians,turn} from "./curve.mjs";
 import {framing} from "./map.mjs";
 import {round} from "./site.mjs";
@@ -113,7 +113,8 @@ function world(model,site,lines,reference,scale,parts) {
         items.push(`<g ${id}${ref} data-mode="${e.mode}"${counts(e)}><title>${text(e.route??e.name??e.edge)}${directions(e)} · ${round(e.level??e.curve[0].y)} m</title>`);
         for (const s of shapes) {
             const style=s.fill?`fill="${s.fill}"`:`stroke="${s.color}" stroke-width="${s.width}"`;
-            items.push(`<path class="${s.role}" d="${s.d}" ${style}${s.dash?' stroke-dasharray="'+s.dash.join(" ")+'"':""}/>`);
+            const cap=s.round?' stroke-linecap="round"':"";
+            items.push(`<path class="${s.role}" d="${s.d}" ${style}${cap}${s.dash?' stroke-dasharray="'+s.dash.join(" ")+'"':""}/>`);
         }
         items.push("</g>");
     }
@@ -155,7 +156,7 @@ function world(model,site,lines,reference,scale,parts) {
 // Show the same pavement in a local frame for each junction. The drawing
 // is stored once. In particular, a fork on an existing street can extend
 // far beyond the logical node, so frame the physical cuts on both sides.
-function detailFrame(item,arms) {
+function detailFrame(item,arms,transitions,catalog) {
     const h=item.bearing, bearing=Math.sin(radians(h))<-.707 ? (h+180)%360 : h;
     const s=Math.sin(radians(bearing)), c=Math.cos(radians(bearing));
     const sides=[[],[]];
@@ -168,27 +169,45 @@ function detailFrame(item,arms) {
         label=[pair(sum(left,"incoming"),sum(right,"outgoing"),"→"),
             pair(sum(left,"outgoing"),sum(right,"incoming"),"←")].filter(Boolean).join("     /     ");
     } else if (arms.every(a=>a.edge.mode==="rail")) {
-        const count=side=>side.map(a=>a.incoming+a.outgoing).filter(Boolean).sort((a,b)=>b-a).join(" + ");
-        if (count(left) && count(right)) label=count(left)+" tracks   /   "+count(right)+" tracks";
+        const count=side=>side.map(a=>{
+            const lines=laneCentres(a.edge,catalog.get(a.edge.network));
+            return lines?new Set(lines.map(l=>l.d)).size:a.incoming+a.outgoing;
+        }).filter(Boolean).sort((a,b)=>b-a).join(" + ");
+        const tracks=n=>n+(n==="1"?" track":" tracks");
+        const a=count(left), b=count(right);
+        if (a && b) label=tracks(a)+"   /   "+tracks(b);
     }
     const rims=item.perimeter??item.rims;
-    const pts=[...item.mark.mouths,...rims.flatMap(q=>[q[0],q[3]])];
-    if (!pts.length) pts.push(item.mark.at);
+    const pts=[...item.mark?.mouths??[],...rims.flatMap(q=>[q[0],q[3]])];
+    if (!pts.length) pts.push(item.mark?.at??item.curve[0]);
+    // Include the taper at the far end of a short auxiliary lane so
+    // the driver can see where to merge in the same view as the ramp.
+    if (item.mark) for (const a of arms) {
+        const e=a.edge;
+        if (e.id==null || e.endStation-e.station>140) continue;
+        const transition=transitions.get(a.start?e.end:e.start);
+        if (transition) pts.push(...transition.rims.flatMap(q=>[q[0],q[3]]));
+    }
     const range=f=>{
         const values=pts.map(f),lo=Math.min(...values),hi=Math.max(...values);
         return [(lo+hi)/2,hi-lo];
     };
     const [u,w]=range(p=>p.x*s+p.z*c),[v,d]=range(p=>p.x*c-p.z*s);
-    const width=Math.max(145,35+w*1.85,(d+11)*4.7);
-    return {id:item.route,node:item.node,label,bearing,x:u*s+v*c,z:u*c-v*s,scale:1404/width};
+    const width=Math.max(145,35+w*1.55,(d+11)*4.7);
+    const at=item.transition?arms.find(a=>a.edge.route===item.route):null;
+    const name=at?item.route+" · "+Math.round(at.start?at.edge.station:at.edge.endStation)+" m":item.route;
+    return {id:name,node:item.node,label,bearing,x:u*s+v*c,z:u*c-v*s,scale:1404/width};
 }
 
 function details(model,site,lines,reference,ids) {
     const arms=nodeArms(model,site);
-    const frames=ids.map(id=>{
+    const catalog=new Map(site.catalog?.map(t=>[t.network,t]));
+    const transitions=new Map(lines.filter(e=>e.transition).map(e=>[e.node,e]));
+    const frames=ids.flatMap(id=>{
         const join=lines.find(e=>e.mark && e.route===id);
-        if (!join) throw new Error("Choose a junction from this plan. "+id+" was not found.");
-        return detailFrame(join,arms.get(join.node));
+        const selected=join?[join]:[...transitions.values()].filter(e=>e.route===id);
+        if (!selected.length) throw new Error("Choose a junction or a road with a lane change. "+id+" was not found.");
+        return selected.map(e=>detailFrame(e,arms.get(e.node),transitions,catalog));
     });
     const height=170+frames.length*386,parts=new Map();
     const items=[`<svg width="1500" height="${height}" viewBox="0 0 1500 ${height}" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" font-family="Segoe UI,Arial,sans-serif" fill="#eef5f4">`,
@@ -221,6 +240,6 @@ function details(model,site,lines,reference,ids) {
             `<g transform="translate(1429 34)"><rect x="${-w-73}" y="-20" width="${w+85}" height="32" rx="4" fill="#101f29" fill-opacity=".82"/>`,
             `<path d="M0 -6V0H${-w}V-6" stroke="#eef5f4" fill="none" stroke-width="2"/><text x="${-w-12}" y="4" text-anchor="end" font-size="17">${bar} m</text></g></g>`);
     }
-    items.push(`<text x="48" y="${height-25}" fill="#b4c6ce" font-size="19">Each view follows its own alignment. Crossings fade behind the selected junction. Arrows show the direction of travel.</text></svg>`);
+    items.push(`<text x="48" y="${height-25}" fill="#b4c6ce" font-size="19">Each view follows the road or track. Straight arrows show travel direction. Bent arrows show where a lane merges.</text></svg>`);
     return items.join("\n");
 }

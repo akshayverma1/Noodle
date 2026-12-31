@@ -1,4 +1,4 @@
-import {length,measure,nearest,portion,station,tangent,turn,polar} from "./curve.mjs";
+import {at,length,measure,nearest,portion,radians,station,tangent,turn,polar} from "./curve.mjs";
 import {round} from "./site.mjs";
 
 const counts=n=>typeof n==="number" ? {forward:n,back:0} : n;
@@ -6,6 +6,17 @@ const same=(a,b)=>a.forward===b.forward && a.back===b.back;
 const invert=({forward,back})=>({forward:back,back:forward});
 const hand=site=>site.leftHandTraffic?-1:1;
 const facing=(type,reverse)=>reverse?invert(type):type;
+
+// The catalogue is in driver order. Put both sets of lane centres in
+// one cross-section, facing along the road or track being drawn.
+export function laneCentres(edge,type) {
+    const forward=edge.reversed?type?.backOffsets:type?.laneOffsets;
+    const back=edge.reversed?type?.laneOffsets:type?.backOffsets;
+    if ((forward?.length??0)!==(edge.forward??0) || (back?.length??0)!==(edge.back??0) ||
+        !(forward?.length || back?.length)) return;
+    return [...(forward??[]).map(d=>({d,along:true})),...(back??[]).map(d=>({d:-d,along:false}))]
+        .sort((a,b)=>a.d-b.d);
+}
 
 // Lane counts are always in design order. Prefabs can be stored in the
 // other direction, including a 3+2 highway used as a 2+3.
@@ -390,6 +401,27 @@ export function nodeArms(model,site) {
     return nodes;
 }
 
+// Measure the fitted mouths, including any change of prefab or width in
+// the native preview. A gap farther along the ramp is a different choice.
+function shoulderGaps(j,arms) {
+    if (j?.kind!=="junction") return [];
+    const gaps=[];
+    for (const front of [false,true]) {
+        const end=front?j.axis?.at(-1):j.axis?.[0];
+        const h=radians(end?tangent(end,front?1:0).bearing:j.bearing);
+        const list=arms.filter(a=>a.edge.id!=null && (Math.abs(turn(j.bearing,a.away))<90)===front)
+            .map(({edge,route,t})=>{
+                const p=at(edge.curve,t);
+                return {route,width:edge.width,d:p.x*Math.cos(h)-p.z*Math.sin(h)};
+            }).sort((a,b)=>a.d-b.d);
+        for (let i=1;i<list.length;i++) {
+            const a=list[i-1],b=list[i];
+            gaps.push({left:a.route,right:b.route,metres:round(b.d-a.d-(a.width+b.width)/2)});
+        }
+    }
+    return gaps;
+}
+
 // A node can balance in total while still losing one lane each way.
 export function checkLanes(model,site) {
     const checks=[];
@@ -403,16 +435,17 @@ export function checkLanes(model,site) {
         // A street crossing calls for turn counts, not motorway arithmetic.
         if (junction?.bearing==null && arms.some(a=>Math.abs(Math.sin(turn(bearing,a.away)*Math.PI/180))>.8)) continue;
         const forward={incoming:0,outgoing:0}, back={incoming:0,outgoing:0};
-        const roads=arms.map(({away,route,incoming,outgoing})=>{
+        const roads=arms.map(({edge,away,route,incoming,outgoing})=>{
             const a={route,incoming,outgoing};
             const front=Math.abs(turn(bearing,away))<90;
             (front?back:forward).incoming+=a.incoming;
             (front?forward:back).outgoing+=a.outgoing;
-            return {...a,side:front?"front":"back"};
+            return {...a,side:front?"front":"back",...edge.edge!=null?{retained:true}:{}};
         });
         const balanced=[forward,back].every(d=>d.incoming===d.outgoing);
+        const gaps=shoulderGaps(junction,arms);
         checks.push({node:id,junction:junction?.id??junction?.route??"Node "+id,
-            bearing:round(bearing),balanced,forward,back,roads});
+            bearing:round(bearing),balanced,forward,back,roads,...gaps.length?{shoulderGaps:gaps}:{}});
     }
     return checks;
 }

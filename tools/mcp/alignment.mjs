@@ -100,7 +100,7 @@ export async function fitGuides(spec,routes,fit,quality) {
             if (limit) assigned.add(key);
             group.push({r,k,limit,first,order:ref.order??0});
         }
-        if (group.some(g=>g.limit)) groups.push({gap:j.gap??1,arms:group.sort((a,b)=>a.order-b.order)});
+        if (group.some(g=>g.limit)) groups.push({gap:j.gap,arms:group.sort((a,b)=>a.order-b.order)});
     }
     // Independent guide points get the same curvature cost, with no
     // preferred direction other than the line of the neighbouring picks.

@@ -15,6 +15,9 @@ namespace Noodle.Core
         // At the end of the taper this fraction of its length projects
         // along the chosen exit heading. The rest follows the main road.
         public const double TurnFraction = 4.0 / 9;
+        // Measured between the two shoulders at the end of the split.
+        // Any further divergence belongs to the route beyond the taper.
+        public const double DefaultRampGap = .5;
 
         // Preserve the edge opposite the changed lanes. The sign is always
         // relative to the driver, independent of the stored curve direction.
@@ -62,7 +65,7 @@ namespace Noodle.Core
             double branchWidth, bool right)
         {
             double side = right ? 1 : -1;
-            double needed = (throughWidth + branchWidth) / 2 + .5;
+            double needed = (throughWidth + branchWidth) / 2 + DefaultRampGap;
             // Never go wider than the requested run, or pull a wider mouth in.
             return through + side * Max(side * (mouth - through), Min(needed, side * (branch - through)));
         }

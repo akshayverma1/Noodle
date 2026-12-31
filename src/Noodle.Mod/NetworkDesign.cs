@@ -64,7 +64,8 @@ namespace Noodle.Mod
         private void SetBearing(double angle) =>
             Bearing = Mode == WorkMode.Divide ? Math.Max(-90, Math.Min(90, angle)) : angle;
         internal bool TangentRamp;
-        internal bool SeparateBarriers;
+        internal bool? SeparateBarriers;
+        private bool gapPicked;
         private double chosenGap, chosenAngle;
         private void SetRampAngle(double angle)
         {
@@ -76,7 +77,23 @@ namespace Noodle.Mod
         private void SetGap(double value)
         {
             TangentRamp = false;
+            gapPicked = true;
             Gap = Math.Max(GapFloor, value);
+        }
+
+        internal void ResetAutomaticGap()
+        {
+            if (Mode == WorkMode.Split && !gapPicked && !TangentRamp) Gap = DefaultGap;
+        }
+
+        // Only retry a rejected, untouched preview. The player can always
+        // pick the original gap, including zero, and get the game's verdict.
+        internal bool TryWiderRamp()
+        {
+            if (Mode != WorkMode.Split || Pick == null || gapPicked || TangentRamp ||
+                FollowRamp || Gap != DefaultGap) return false;
+            Gap = Pick.First.Path ? 2.5 : 2;
+            return true;
         }
         internal List<Bezier4x3> RampGuides;
         internal float3 RampCentre;
@@ -101,7 +118,7 @@ namespace Noodle.Mod
         private bool PairedArms => Mode == WorkMode.Divide || Mode == WorkMode.Merge;
         private double DefaultRun => PairedArms ? 62 : 76;
         private double DefaultTaper => PairedArms ? 128 : 72;
-        private double DefaultGap => PairedArms ? 18 : CopyBeside ? 4 : 9;
+        private double DefaultGap => PairedArms ? 18 : CopyBeside ? 4 : ParallelFork.DefaultRampGap;
         private bool DefaultRight => CopyBeside || Pick?.Right != false;
         private int DefaultSplitLanes => OneWayDivide ? Math.Max(1, Pick.Out / 2) :
             Mode == WorkMode.Split && Pick?.Transition != null && !Pick.MixedThrough
@@ -115,7 +132,7 @@ namespace Noodle.Mod
                 Alignment != LaneAlignment.Keep || !AlignForks,
             WorkMode.Slope => SlopeValuesChanged,
             WorkMode.Parallel => ChangeNodes || Gap != DefaultGap || Right != DefaultRight || FlipCopy,
-            WorkMode.Split => FollowRamp || ArmValuesChanged || Gap != DefaultGap || Right != DefaultRight ||
+            WorkMode.Split => FollowRamp || ArmValuesChanged || gapPicked || Right != DefaultRight ||
                 TangentRamp || RampAngle != 0 || RampChange.HasValue || SecondChoice == 0 && SplitLanes != DefaultSplitLanes,
             WorkMode.Divide => ArmValuesChanged || Gap != DefaultGap || OneWayDivide && SplitLanes != DefaultSplitLanes,
             WorkMode.Merge => ArmValuesChanged,
@@ -149,6 +166,7 @@ namespace Noodle.Mod
             RampAngle = 0;
             TangentGap = 0;
             GapFloor = CopyBeside && Pick != null ? -Pick.First.Width : 0;
+            gapPicked = false;
             Gap = DefaultGap;
             FlipCopy = false;
             Grade = Rise = 0;
@@ -185,7 +203,8 @@ namespace Noodle.Mod
         internal void Clear(string message = "")
         {
             FollowRamp = FollowHeight = false;
-            SeparateBarriers = false;
+            SeparateBarriers = null;
+            ResetAutomaticGap();
             Junction.Clear();
             Site.Painting = false;
             Pick = EndPick = null;
@@ -670,7 +689,8 @@ namespace Noodle.Mod
                 // Bridge and quay barriers follow the outside of each physical
                 // deck, even inside the fork. Both mouths can use the same
                 // logical node while their decks start clear of one another.
-                if (SeparateBarriers && !track && !path && !TangentRamp)
+                if (!track && !path && !TangentRamp && (SeparateBarriers ??
+                    (PreviewGeometry.OpenBridge(em, source.Id) || PreviewGeometry.QuayLeft(PreviewGeometry.EdgeFlags(em, source.Id)).HasValue)))
                     start = ParallelFork.SeparateMouth(start, FirstOffset, SecondOffset, first.Width, second.Width, armRight);
             }
             // The incoming carriageway's offset is measured in the opposite

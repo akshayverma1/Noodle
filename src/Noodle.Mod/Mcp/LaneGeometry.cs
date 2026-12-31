@@ -36,7 +36,7 @@ namespace Noodle.Mod
 
         // Include the other side of a join onto an existing network. It
         // can be tens of metres from the new approaches at a Super Node.
-        private JArray RetainedCaps(Entity node, HashSet<Entity> selected)
+        private JArray RetainedCaps(Entity node, HashSet<Entity> selected, System.Func<Entity, JArray> readLanes)
         {
             var caps = new JArray();
             var em = EntityManager;
@@ -49,17 +49,18 @@ namespace Noodle.Mod
                 var edge = em.GetComponentData<Edge>(e);
                 var curve = em.GetComponentData<Curve>(e).m_Bezier;
                 if (edge.m_Start == node && em.HasComponent<StartNodeGeometry>(e))
-                    Add(curve.a, em.GetComponentData<StartNodeGeometry>(e).m_Geometry);
+                    Add(e, curve.a, curve.b, em.GetComponentData<StartNodeGeometry>(e).m_Geometry);
                 if (edge.m_End == node && em.HasComponent<EndNodeGeometry>(e))
-                    Add(curve.d, em.GetComponentData<EndNodeGeometry>(e).m_Geometry);
+                    Add(e, curve.d, curve.c, em.GetComponentData<EndNodeGeometry>(e).m_Geometry);
             }
             return caps;
 
-            void Add(float3 point, EdgeNodeGeometry shape)
+            void Add(Entity owner, float3 point, float3 handle, EdgeNodeGeometry shape)
             {
                 var strips = Cap(shape);
                 if (strips.Count != 0)
-                    caps.Add(new JObject { ["at"] = Position(point), ["strips"] = strips });
+                    caps.Add(new JObject { ["at"] = Position(point), ["handle"] = Position(handle),
+                        ["strips"] = strips, ["lanes"] = readLanes(owner) });
             }
         }
 
@@ -84,7 +85,13 @@ namespace Noodle.Mod
                 if (!joins.TryGetValue(node, out var arms)) joins.Add(node, arms = new List<int>());
                 arms.Add(section);
             }
-            void Read(Entity owner, int index, bool node)
+            JArray Boundary(Entity owner)
+            {
+                var result = new JArray();
+                Read(owner, -1, false, result);
+                return result;
+            }
+            void Read(Entity owner, int index, bool node, JArray target)
             {
                 var em = EntityManager;
                 if (!em.HasBuffer<SubLane>(owner)) return;
@@ -99,7 +106,6 @@ namespace Noodle.Mod
                     var path = em.GetComponentData<Lane>(e);
                     var item = new JObject
                     {
-                        [node ? "node" : "section"] = index,
                         ["mode"] = track ? "rail" : "road",
                         ["from"] = Index(path.m_StartNode), ["to"] = Index(path.m_EndNode),
                         ["curve"] = Cubic(em.GetComponentData<Curve>(e).m_Bezier)
@@ -108,7 +114,8 @@ namespace Noodle.Mod
                         item["twoWay"] = true;
                     if (!track && (em.GetComponentData<CarLane>(e).m_Flags & CarLaneFlags.Unsafe) != 0)
                         item["unsafe"] = true;
-                    lanes.Add(item);
+                    if (index >= 0) item[node ? "node" : "section"] = index;
+                    target.Add(item);
                 }
             }
             for (int i = 0; i < count; ++i)
@@ -118,7 +125,7 @@ namespace Noodle.Mod
                 var edge = EntityManager.GetComponentData<Edge>(road);
                 Arm(edge.m_Start, i);
                 Arm(edge.m_End, i);
-                Read(road, i, false);
+                Read(road, i, false, lanes);
                 if (!EntityManager.HasComponent<EdgeGeometry>(road)) continue;
                 var shape = EntityManager.GetComponentData<EdgeGeometry>(road);
                 var body = new JArray();
@@ -135,7 +142,7 @@ namespace Noodle.Mod
             {
                 if (!EntityManager.HasComponent<Node>(pair.Key)) continue;
                 int index = nodes.Count;
-                var retained = RetainedCaps(pair.Key, selected);
+                var retained = RetainedCaps(pair.Key, selected, Boundary);
                 var node = new JObject
                 {
                     ["at"] = Position(EntityManager.GetComponentData<Node>(pair.Key).m_Position),
@@ -143,7 +150,7 @@ namespace Noodle.Mod
                 };
                 if (retained.Count != 0) node["retained"] = retained;
                 nodes.Add(node);
-                Read(pair.Key, index, true);
+                Read(pair.Key, index, true, lanes);
             }
             return new JObject { ["nodes"] = nodes, ["lanes"] = lanes, ["surfaces"] = surfaces };
         }

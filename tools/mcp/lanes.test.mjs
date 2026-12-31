@@ -36,6 +36,7 @@ for (const left of [false,true]) test("a reversed auxiliary lane keeps the media
     const model=networkModel.parse(await design(fan,site));
     assert.deepEqual(roadRuns(model),[[2,2],[2,3]]);
     assert.equal(model.laneChecks[0].balanced,true);
+    assert.deepEqual(model.laneChecks[0].shoulderGaps,[{left:"In",right:"Beyond",metres:.5}]);
     assert.deepEqual(model.laneChecks[0].back,{incoming:3,outgoing:3});
     const main=model.routes[0],s=model.sections[main.sections.at(-1)];
     assert.equal(s.reversed,true);
@@ -47,6 +48,11 @@ for (const left of [false,true]) test("a reversed auxiliary lane keeps the media
     assert.deepEqual(native[s.id].curve,s.curve.slice().reverse());
     const review=await nativeReview({site,model,spec:fan},native);
     assert.equal(review.laneChecks[0].balanced,true);
+    assert.deepEqual(review.laneChecks[0].shoulderGaps,model.laneChecks[0].shoulderGaps);
+    const wider=structuredClone(native);
+    for (const e of wider) if (model.sections[e.part].route==="In") e.width+=1;
+    const touching=await nativeReview({site,model,spec:fan},wider);
+    assert.equal(touching.laneChecks[0].shoulderGaps[0].metres,0);
     const verified=networkModel.parse(measuredModel(model,native,review,null,"preview"));
     assert.deepEqual(roadRuns(verified),roadRuns(model));
     assert.deepEqual(verified.sections[s.id].curve,s.curve);
@@ -229,6 +235,25 @@ test("exit pockets add across successive exits but share a weaving lane between 
     assert.ok(weave.laneChecks.every(j=>j.balanced));
     assert.equal(weave.routes[1].end.z,-6);
     assert.equal(weave.routes[2].start.z,-6);
+});
+
+for (const left of [false,true]) for (const t of [0,1])
+test("a fork continues the retained median, left traffic "+left+", end "+t,async()=>{
+    const site=town(left);
+    const host={edge:"30.1",network:"H3-2",width:24,mode:"road",structure:"elevated",forward:3,back:2,
+        start:"1.1",end:"2.1",curve:(t?[-90,-60,-30,0]:[0,-30,-60,-90]).map(x=>p(x))};
+    site.roads=[host];
+    const at={edge:host.edge,t};
+    const median=site.catalog.find(q=>q.network===host.network).median*(t?1:-1);
+    const extra=t?{from:{junction:"Fork",order:1},to:p(350,-45)}:
+        {from:{...p(350,45),bearing:270},to:{junction:"Fork",side:"front",order:-1}};
+    const model=await design({junctions:[{id:"Fork",at,bearing:90,through:["Main"]}],
+        routes:[{...road,from:{junction:"Fork"},to:p(400,-median)},
+            {kind:"connect",id:"Ramp",network:"H1-0",...extra}]},site);
+    assert.ok(Math.abs(model.routes[0].start.z+median)<.001);
+    assert.equal(model.laneChecks[0].balanced,true);
+    assert.deepEqual(networkModel.parse(model).laneChecks[0].roads.filter(r=>r.retained).map(r=>r.route),[host.edge]);
+    assert.equal(host.curve[t*3].z,0);
 });
 
 test("a named fork respects an explicit lane drop or a left-hand branch",async()=>{
