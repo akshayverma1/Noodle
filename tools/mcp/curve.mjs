@@ -65,14 +65,21 @@ export function station(path,s) {
     }
     return {i,t,s,...at(c,t),...tangent(c,t)};
 }
-export function portion(path, start, end) {
+export function portion(path, start, end, indices) {
     const a = station(path,start), b = station(path,end);
-    if (a.s>b.s) return flip(portion(path,end,start));
+    if (a.s>b.s) {
+        const curves=portion(path,end,start,indices);
+        indices?.reverse();
+        return flip(curves);
+    }
     if (b.s-a.s < .01) throw new Error("The selected stretch is empty.");
     const result = [];
     for (let i=a.i;i<=b.i;i++) {
         const t0 = i===a.i ? a.t : 0, t1 = i===b.i ? b.t : 1;
-        if (t1>t0) result.push(cut(path.curves[i],t0,t1));
+        if (t1>t0) {
+            result.push(cut(path.curves[i],t0,t1));
+            indices?.push(i);
+        }
     }
     return result;
 }

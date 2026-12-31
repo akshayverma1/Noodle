@@ -18,7 +18,7 @@ namespace Noodle.Mod
         private float next;
         private IEnumerator task;
         internal JObject Result { get; private set; }
-        internal string CapturePath => Path.Combine(root, id + ".png");
+        internal string CapturePath => Path.Combine(root, id + ".jpg");
         internal bool Current => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() < deadline &&
             !File.Exists(Path.Combine(root, id + ".cancel"));
 

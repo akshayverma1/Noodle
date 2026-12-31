@@ -74,21 +74,41 @@ namespace Noodle.Mod
                             yield return null;
                         }
                     }
-                    var view = new CapturedView(cameras.activeCamera);
+                    CapturedView view = null;
+                    Exception captureError = null;
+                    var destination = mailbox.CapturePath;
+                    IEnumerator ReadFrame()
+                    {
+                        yield return new WaitForEndOfFrame();
+                        try
+                        {
+                            var frame = new CapturedView(cameras.activeCamera);
+                            (frame.Width, frame.Height) = CompactCapture(destination);
+                            view = frame;
+                        }
+                        catch (Exception e) { captureError = e; }
+                    }
                     // Photo mode suppresses the HUD only for the rendered
                     // frame. Restore its previous state, including on timeout.
                     var ui = GameManager.instance.userInterface?.view;
                     bool hide = (bool?)request["clean"] == true && ui != null && ui.enabled;
+                    Coroutine capture = null;
                     try
                     {
                         if (hide) { ui.enabled = false; yield return null; }
-                        ScreenCapture.CaptureScreenshot(mailbox.CapturePath);
-                        yield return null;
+                        capture = GameManager.instance.StartCoroutine(ReadFrame());
+                        float stop = UnityEngine.Time.realtimeSinceStartup + 5;
+                        while (view == null && captureError == null && UnityEngine.Time.realtimeSinceStartup < stop)
+                            yield return null;
+                        if (captureError != null) throw captureError;
+                        if (view == null) throw new IOException("No image was rendered. Return to the city and try again.");
                     }
-                    finally { if (hide && ui != null) ui.enabled = true; }
-                    while (!File.Exists(mailbox.CapturePath)) yield return null;
-                    yield return null;
-                    (view.Width, view.Height) = CompactCapture(mailbox.CapturePath);
+                    finally
+                    {
+                        if (hide && ui != null) ui.enabled = true;
+                        if (capture != null && view == null && captureError == null && GameManager.instance != null)
+                            GameManager.instance.StopCoroutine(capture);
+                    }
                     capturedView = view;
                     reply["view"] = view.Id;
                     reply["width"] = view.Width;
@@ -182,22 +202,31 @@ namespace Noodle.Mod
         // viewport legible while leaving the player's resolution unchanged.
         private static (int width, int height) CompactCapture(string path)
         {
-            var source = new Texture2D(2, 2);
+            Texture2D source = null;
             Texture2D compact = null;
             RenderTexture target = null;
             var previous = RenderTexture.active;
             try
             {
-                if (!source.LoadImage(File.ReadAllBytes(path))) throw new IOException("Incomplete viewport capture.");
+                // A loaded save can leave a 512 px asset preview bound as the
+                // active target. Read the displayed frame, then restore it.
+                RenderTexture.active = null;
+                source = ScreenCapture.CaptureScreenshotAsTexture();
+                if (source == null || source.width != Screen.width || source.height != Screen.height)
+                    throw new IOException("The city view was unavailable. Wait for it to finish loading and try again.");
                 int width = Math.Min(source.width, 1600);
                 int height = Math.Max(1, width * source.height / source.width);
-                target = RenderTexture.GetTemporary(width, height);
+                // CaptureScreenshotAsTexture can return the display bytes
+                // in a linear texture. Match its format during resampling
+                // so the GPU doesn't apply the display gamma twice.
+                target = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32,
+                    source.isDataSRGB ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
                 Graphics.Blit(source, target);
                 RenderTexture.active = target;
                 compact = new Texture2D(width, height, TextureFormat.RGB24, false);
                 compact.ReadPixels(new Rect(0, 0, width, height), 0, 0);
                 compact.Apply();
-                File.WriteAllBytes(Path.ChangeExtension(path, ".jpg"), compact.EncodeToJPG(90));
+                File.WriteAllBytes(path, compact.EncodeToJPG(90));
                 return (width, height);
             }
             finally

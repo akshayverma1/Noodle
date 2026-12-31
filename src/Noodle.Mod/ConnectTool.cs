@@ -1431,6 +1431,10 @@ namespace Noodle.Mod
             retryGeometry = true;
             RoutingNote = "";
             cost = -1;
+            // An early grade or game rejection produces no native sections.
+            // The planner still inspects this attempt, including failed ones.
+            geometry.Reset();
+            plan.NativeCount = 0;
             ResetGradeCheck();
             if (!CheckGrades(false, out status)) { retryGeometry = false; return false; }
             if (!GetAllowApply())
@@ -1497,7 +1501,6 @@ namespace Noodle.Mod
 
             int total = 0;
             bool replaced = false;
-            geometry.Reset();
             using (var entities = temporary.ToEntityArray(Allocator.Temp))
             {
                 foreach (var entity in entities)

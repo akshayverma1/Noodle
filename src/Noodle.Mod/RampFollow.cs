@@ -77,7 +77,8 @@ namespace Noodle.Mod
             if (b <= a) return ahead;
             var initial = MathUtils.Cut(axis, new float2(a, b));
             guide.Add(Points(initial));
-            double finalOffset = SecondOffset;
+            double shift = math.dot(initial.a.xz - Pick.Position.xz, MathUtils.Right(Pick.Direction));
+            var offsets = new List<double> { SecondOffset - shift };
             if (!onFirst)
             {
                 PrepareFollowSearch();
@@ -96,11 +97,9 @@ namespace Noodle.Mod
                     if (i == run.Count - 1 && EndPick.Interior)
                         c = MathUtils.Cut(c, new float2(0, run.Reverse[i] ? 1 - EndPick.T : EndPick.T));
                     guide.Add(Points(c));
+                    offsets.Add((Right != Entry ? 1 : -1) * (.5 * (run.Sections[i].Width + Second.Width) + Gap));
                 }
-                finalOffset = (Right != Entry ? 1 : -1) * (.5 * (run.Sections[run.Count - 1].Width + Second.Width) + Gap);
             }
-            double shift = math.dot(initial.a.xz - Pick.Position.xz, MathUtils.Right(Pick.Direction));
-            if (onFirst) finalOffset -= shift;
             // Keep the existing logical contact on a staggered junction.
             double height = initial.a.y - Pick.Position.y;
             if (Math.Abs(height) > .0001)
@@ -110,8 +109,8 @@ namespace Noodle.Mod
                         var q = curve[i];
                         curve[i] = new LanePose(q.X, q.Y, q.Z - height, q.Tx, q.Ty);
                     }
-            if (!ParallelFork.TryFollow(guide, start - shift, finalOffset, Taper, Second.Width * .5,
-                out ramp, approach, clearJunction, FollowHeight ? (double?)null : Grade, lift))
+            if (!ParallelFork.TryFollow(guide, start - shift, offsets[0], Taper, Second.Width * .5,
+                out ramp, approach, clearJunction, FollowHeight ? (double?)null : Grade, lift, offsets))
                 return "Try a shorter stretch, a smaller gap or more room beyond the taper.";
             return null;
         }

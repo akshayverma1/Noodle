@@ -29,16 +29,20 @@ async function fitCase(spec,label="fixture") {
     const attempts = [];
     let best;
     for (const {step,survey} of placements(ranked)) {
-        let result;
-        try { result = await call("plan",{steps:[step],apply:false,map:spec.map},label+"-"+attempts.length); }
-        catch(error) { attempts.push({error:error.message}); continue; }
+        const result = await call("plan",{steps:[step],apply:false,map:spec.map},label+"-"+attempts.length,{allowRejection:true});
         const preview = result.steps?.[0];
         if (!preview) throw new Error(result.error ?? "No preview from the game.");
         preview.kind = layout.kind;
         attempts.push({center:step.center,yaw:step.yaw,length:step.length,crossAngle:step.crossAngle,profile:step.profile,tunnelDepth:step.tunnelDepth,
         streetLength:step.streetLength,connections:preview.connections?.length,maxGrade:preview.maxGrade,
         status:result.error ?? preview.status,problems:preview.problems?.slice(0,3)});
-        if (result.error) continue;
+        if (result.error) {
+            // A rejected candidate must report its own status, even after
+            // previewing a much larger layout with many more sections.
+            if (preview.status) assert.equal(result.error,preview.status);
+            if (preview.problems?.length && preview.sections===0) assert.equal(preview.modelDelta.previewSections,0);
+            continue;
+        }
         const extra = layout.corridors?.length ?? 0;
         const baseEnds = layout.kind==="diamond" ? 6 : 8;
         const complete = !preview.checkTrafficAt && preview.openEnds===baseEnds+2*extra &&
@@ -58,7 +62,7 @@ async function fitCase(spec,label="fixture") {
     }
     return {...accepted,attempts};
 }
-async function call(name, input, label = name) {
+async function call(name, input, label = name, {allowRejection=false}={}) {
     if (name==="plan") input = {...input,steps:input.steps.map(s=>compileLayout(fixture.parse(s),left))};
     if (name==="align_reference" && input.axes) return registerTraces(input);
     const response = await client.callTool({ name, arguments: { city, ...input } }, undefined, { timeout: 130000 });
@@ -66,7 +70,7 @@ async function call(name, input, label = name) {
     if (image) await fs.writeFile(path.join(out, label+(image.mimeType==="image/png"?".png":".jpg")), image.data, "base64");
     const text = response.content[0].text;
     await fs.writeFile(path.join(out, label+".json"), text);
-    if (response.isError) throw new Error(text.slice(0, 600));
+    if (response.isError && !allowRejection) throw new Error(text.slice(0, 600));
     return JSON.parse(text);
 }
 const plan = async (label, steps, apply = true) => {

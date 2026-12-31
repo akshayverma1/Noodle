@@ -196,11 +196,11 @@ namespace Noodle.Mod
                     if (op["slide"] != null) Session.Edit((bool)op["slide"] ? "slide" : "fixed");
                     if (op["center"] != null) Session.MoveCentre((double)op["center"]["x"], -(double)op["center"]["z"]);
                 }
-                else if (kind == "connect" && (op["shape"] != null || op["bend"] != null))
+                else if (kind == "connect" && (op["shape"] != null || op["bend"] != null || op["bendAlong"] != null))
                     Session.Edit((string)op["shape"] ?? "curve");
                 else if (kind != "connect") throw new InvalidOperationException("Unknown network intent.");
                 if ((bool?)op["keepLanes"] == true) Session.Balance(0);
-                Values(s => Session.Edit(s), "a", "b", "angle", "bend", "rise", "grade", "clearance", "radius");
+                Values(s => Session.Edit(s), "a", "b", "angle", "bend", "bendAlong", "rise", "grade", "clearance", "radius");
                 return;
             }
             if (Design.Pick == null || Design.AwaitingEnd) throw new InvalidOperationException(FirstReason(Design.Message));

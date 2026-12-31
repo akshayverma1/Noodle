@@ -270,6 +270,8 @@ test("preview default, typed selections, explicit terrain and demolition", () =>
     assert.throws(()=>step.parse({kind:"terrain",center,radius:20}));
     assert.throws(()=>step.parse({kind:"objects",items:[{action:"delete"}]}));
     assert.throws(()=>step.parse({kind:"connect",from:{edge:"1.1",t:0},to:center}));
+    const curve={kind:"connect",from:{edge:"1.1",t:0},to:{edge:"2.1",t:1},bend:-4,bendAlong:12};
+    assert.deepEqual(z.object(plan).parse({city,steps:[curve]}).steps[0],curve);
 });
 test("stdio publishes usable tools and supports reference registration without a game", async () => {
     const client = new Client({name:"test",version:"1"});
@@ -281,6 +283,11 @@ test("stdio publishes usable tools and supports reference registration without a
         const points = [{u:10,v:30},{u:20,v:40}];
         const response = await client.callTool({name:"align_reference",arguments:{
             landmarks:points.map((p,i)=>({...p,world:{x:100*i,z:0}})),traces:[{network:"path",points}]}});
-        assert.equal(JSON.parse(response.content[0].text).steps[0].points[1].x,100);
+        const mapped=JSON.parse(response.content[0].text);
+        assert.equal(mapped.steps[0].points[1].x,100);
+        const draft=await client.callTool({name:"draft",arguments:mapped.draft});
+        assert.ok(!draft.isError,draft.content[0].text);
+        const fit=JSON.parse(draft.content[0].text).referenceFit;
+        assert.equal(fit.routes[0].maxError,0);
     } finally { await client.close(); }
 });

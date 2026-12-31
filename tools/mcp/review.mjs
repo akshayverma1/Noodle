@@ -13,7 +13,7 @@ const level = (r,p,site) => r.quay || r.structure==="elevated" || r.structure?.s
 
 // Horizontal nearest points on two *finite* segments. Intersections are
 // exact on the chords, including oblique crossings between sample points.
-function closest(l,r) {
+export function closest(l,r) {
     const u = difference(l.b,l.a), v = difference(r.b,r.a), w = difference(l.a,r.a);
     const a = product(u,u), b = product(u,v), c = product(v,v), d = product(u,w), e = product(v,w);
     const denominator = a*c-b*b;
@@ -24,7 +24,7 @@ function closest(l,r) {
 }
 
 export function flatten(route,fn) {
-    function span(c,s) {
+    function span(c,s,width) {
         const chord = distance(c[0],c[3]);
         if (chord<.0001 && distance(c[0],c[1])+distance(c[0],c[2])<.001) return s;
         // Control points bound the curve. Keep the centreline within 3 cm
@@ -35,12 +35,13 @@ export function flatten(route,fn) {
         };
         if (chord>7 || !close(c[1],1/3) || !close(c[2],2/3)) {
             const [a,b] = split(c,.5);
-            return span(b,span(a,s));
+            return span(b,span(a,s,width),width);
         }
-        if (chord>.0001) fn({route,a:c[0],b:c[3],da:difference(c[1],c[0]),db:difference(c[3],c[2]),s,length:chord});
+        if (chord>.0001) fn({route,width,a:c[0],b:c[3],da:difference(c[1],c[0]),db:difference(c[3],c[2]),s,length:chord});
         return s+chord;
     }
-    for (let i=0;i<route.curves.length;i++) span(route.curves[i],route.stations[i]);
+    for (let i=0;i<route.curves.length;i++)
+        span(route.curves[i],route.stations[i],route.pieces?.[i]?.width??route.width);
 }
 
 function targets(routes,site) {
@@ -73,7 +74,8 @@ function attachments(routes,site) {
             const s = link.s ?? length(split(edge.curve,link.t)[0]);
             const atEnd = end==="end";
             const child = atEnd ? route.length : 0;
-            const radius = (parent.width+route.width)*.5;
+            const widthAt=i=>parent.pieces?.[i]?.width??parent.width;
+            const radius = ((edge?.width??parent.width)+route.width)*.5;
             const junction = {a:route.id,b:parent.id,sa:child,sb:s,reach:radius+3};
             out.push(junction);
             if (!link.deck && route.solvers.includes("ParallelFork")) {
@@ -89,8 +91,10 @@ function attachments(routes,site) {
                     const r = station(route,atEnd ? route.length-d : d), q = station(parent,v);
                     // Arc lengths on concentric bends diverge. Check true
                     // lateral separation before ending the shared deck.
-                    if (distance(r,q) >= radius+.1 &&
-                        distance(r,station(parent,nearest(parent,r))) >= radius+.1) { separated = true; break; }
+                    if (distance(r,q) >= (widthAt(q.i)+route.width)*.5+.1) {
+                        const closest=station(parent,nearest(parent,r));
+                        if (distance(r,closest) >= (widthAt(closest.i)+route.width)*.5+.1) { separated = true; break; }
+                    }
                     junction.reach = Math.max(junction.reach,d+radius+2);
                     junction.overlap = d;
                     junction.rise = Math.max(Math.abs(a.y-r.y),Math.abs(q.y-p.y));
@@ -124,6 +128,10 @@ function adjacent(a,b,sa,sb,joins) {
 }
 
 export function encounters(routes,site,options,joins = attachments(routes,site)) {
+    return checkDecks(targets(routes,site),options,joins);
+}
+
+function checkDecks(lines,options,joins,focus) {
     const grid = new Map(), contacts = new Map(), existing = new Set();
     const key = (a,b) => JSON.stringify([a,b]);
     const clearance = (a,b) => a.mode==="rail" || b.mode==="rail" ?
@@ -132,7 +140,7 @@ export function encounters(routes,site,options,joins = attachments(routes,site))
         const a = l.route, b = r.route;
         if (a.existing && b.existing) return;
         if (a===b && Math.abs(l.s-r.s)<a.width) return;
-        const limit = (a.width+b.width)/2+(options.margin ?? 0);
+        const limit = (l.width+r.width)/2+(options.margin ?? 0);
         if (distance(l.a,r.a)>limit+l.length+r.length+.06) return;
         const [p,q,sa,sb] = closest(l,r);
         const gap = distance(p,q);
@@ -169,11 +177,11 @@ export function encounters(routes,site,options,joins = attachments(routes,site))
     }
     // Index only proposed routes. Dense cities can have many thousands of
     // existing sections but those are never tested against one another.
-    for (const route of targets(routes,site)) {
+    for (const route of lines) {
         if (route.existing) existing.add(route.id);
         flatten(route,span=>{
             span.corners=deckSlice(span,options.margin??0);
-            const pad = route.width/2+(options.margin ?? 0)+.06;
+            const pad = span.width/2+(options.margin ?? 0)+.06;
             const low = axis=>Math.floor((Math.min(span.a[axis],span.b[axis])-pad)/48);
             const high = axis=>Math.floor((Math.max(span.a[axis],span.b[axis])+pad)/48);
             const seen = new Set();
@@ -182,6 +190,7 @@ export function encounters(routes,site,options,joins = attachments(routes,site))
                 const k = x+","+z;
                 const earlier = grid.get(k) ?? [];
                 for (const other of earlier) if (!seen.has(other)) {
+                    if (focus && route!==focus && other.route!==focus) continue;
                     seen.add(other);
                     test(other,span);
                 }
@@ -193,6 +202,36 @@ export function encounters(routes,site,options,joins = attachments(routes,site))
         ...worst, samples, closest, crosses:closest.gap<.07, centre:closest.at, existing:existing.has(worst.b)
     }));
     return {pairs,joins};
+}
+
+// ClearanceFit moves heights only. The control hull in plan bounds every
+// possible deck, even when the new grade changes its subdivision. Re-check
+// the complete footprint against those neighbours and reuse unrelated hits.
+function verticalTrials(lines,options,joins) {
+    const boxes=lines.map(r=>{
+        const widest=r.pieces?.reduce((w,p)=>Math.max(w,p.width??w),r.width)??r.width;
+        const pad=(widest+(options.margin??0))*.5+.06;
+        let left=Infinity,right=-Infinity,low=Infinity,high=-Infinity;
+        for (const c of r.curves) for (const p of c) {
+            left=Math.min(left,p.x-pad); right=Math.max(right,p.x+pad);
+            low=Math.min(low,p.z-pad); high=Math.max(high,p.z+pad);
+        }
+        return {left,right,low,high};
+    });
+    const neighbours=new Map();
+    return (pass,r,curves)=>{
+        if (!neighbours.has(r)) {
+            const a=boxes[lines.indexOf(r)];
+            neighbours.set(r,lines.filter((_,i)=>{
+                const b=boxes[i];
+                return b.left<=a.right && b.right>=a.left && b.low<=a.high && b.high>=a.low;
+            }));
+        }
+        const trial={...r,curves};
+        const hits=checkDecks(neighbours.get(r).map(q=>q===r?trial:q),options,joins,trial);
+        const unchanged=pass.pairs.filter(p=>p.a!==r.id && p.b!==r.id);
+        return {pairs:unchanged.concat(hits.pairs),joins};
+    };
 }
 
 function orderFor(spec,pair) {
@@ -350,9 +389,13 @@ export async function improve(routes,site,spec) {
             use(r,fit.curves,r.stations[index]+length(split(r.curves[index],peak.t)[0]),fit.maxGrade);
         }
     }
-    let pass=encounters(routes,site,spec,joins);
+    const lines=targets(routes,site);
+    let pass=checkDecks(lines,spec,joins);
+    const trial=verticalTrials(lines,spec,joins);
     const error=pairs=>pairs.reduce((s,p)=>s+Math.max(0,deficit(spec,p))**2,0);
-    for (let iteration=0;iteration<8;iteration++) {
+    // A large draft can have more than eight independent crossings.
+    // Allow two improvements per route while the total shortfall shrinks.
+    for (let iteration=0;iteration<Math.max(8,2*routes.size);iteration++) {
         const score=error(pass.pairs);
         if (score<.0001) break;
         const tasks=new Map();
@@ -373,11 +416,9 @@ export async function improve(routes,site,spec) {
                 const fit=await fitRoute(r,pass,spec,reverse);
                 if (!fit) continue;
                 const {curves,maxGrade}=fit;
-                const proposed=new Map(routes);
-                proposed.set(name,{...r,curves});
-                const next=encounters(proposed,site,spec,pass.joins);
+                const next=trial(pass,r,curves);
                 const gain=score-error(next.pairs);
-                if (gain<.001) continue;
+                if (gain<.0001) continue;
                 const merit=gain/(bias*(1+maxGrade/r.limit));
                 const s=pair.a===name ? pair.sa : pair.sb;
                 if (!best || merit>best.merit) best={name,curves,merit,next,s,maxGrade};
@@ -389,6 +430,8 @@ export async function improve(routes,site,spec) {
         use(r,best.curves,best.s,best.maxGrade);
         pass=best.next;
     }
+    // Publish in normal route order, with a full independent check.
+    if (changes.length) pass=checkDecks(lines,spec,joins);
     return {...pass,changes};
 }
 

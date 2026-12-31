@@ -111,6 +111,52 @@ namespace Noodle.Mod
     {
         private Handle parallelPress;
 
+        private Handle TestGrip(Grip kind)
+        {
+            int i = Array.FindIndex(handles, 0, handleCount, h => h.Kind == kind);
+            if (i < 0) throw new Exception("Missing map handle " + kind);
+            return handles[i];
+        }
+
+        internal void CheckLoopGuide()
+        {
+            CollectHandles();
+            var radius = TestGrip(Grip.Radius);
+            if (math.distance(radius.Guide, TestGrip(Grip.Centre).Point) > .01f ||
+                math.distance(radius.Guide.xz, radius.Point.xz) < 1)
+                throw new Exception("Loop radius guide missed the centre");
+            Mod.Log.Info("PASS loop radius guide ends at the centre handle");
+        }
+
+        internal void CheckFollowGrip(float2 tip, float2 direction)
+        {
+            CollectHandles();
+            var gap = TestGrip(Grip.Gap);
+            var reach = gap.Point.xz - tip;
+            if (math.abs(math.dot(reach, direction)) > .05f || math.dot(reach, gap.Direction) < 6 ||
+                math.abs(math.dot(direction, gap.Direction)) > .001f)
+                throw new Exception("Gap grip does not measure sideways from the tip of the ramp");
+        }
+
+        private float2 bendTarget;
+        internal void TestBendDrag(bool check)
+        {
+            CollectHandles();
+            var bend = TestGrip(Grip.Bend);
+            if (!check)
+            {
+                var along = new float2(-bend.Direction.y, bend.Direction.x);
+                var delta = bend.Direction * 2 + along * 7;
+                bendTarget = bend.Point.xz + delta;
+                previousStroke = default;
+                DragCurve(bend, delta);
+                return;
+            }
+            if (math.distance(bend.Point.xz, bendTarget) > .05f || Pending?.Reference == null)
+                throw new Exception($"Curve handle stopped at {bend.Point.xz}, expected {bendTarget}");
+            Mod.Log.Info("PASS curve handle moves 7 m along and 2 m across in a single drag");
+        }
+
         // Both path fixtures start due east. Exercise the actual map grips
         // in world space, independently of the camera and panel controls.
         internal void TestAlignmentDrag(float degrees, float offset)
@@ -488,6 +534,20 @@ namespace Noodle.Mod
                 followBend = new Bezier4x3(P(60, -805), P(125, -805), P(182, -783), P(218, -741));
                 courses.Add(RoadPlan.Course(followBend, Entity.Null, Entity.Null, 0, 1));
                 types.Add(tool.Highways.Stock(2).Prefab);
+                // A surveyed highway can carry a small change of heading
+                // at every intermediate node, including inside the taper.
+                var turns = new[] {
+                    new Bezier4x3(P(-590, -812), P(-565, -812), P(-539, -808), P(-516, -802)),
+                    new Bezier4x3(P(-516, -802), P(-493, -795), P(-468, -782), P(-448, -768)),
+                    new Bezier4x3(P(-448, -768), P(-428, -755), P(-409, -735), P(-397, -714))
+                };
+                followFirst = turns[0].a;
+                followLast = turns[2].d;
+                foreach (var turn in turns)
+                {
+                    courses.Add(RoadPlan.Course(turn, Entity.Null, Entity.Null, 0, 1));
+                    types.Add(tool.Highways.Stock(2).Prefab);
+                }
                 tool.TestPlan = new RoadPlan(types[0], courses.ToArray(), types: types.ToArray());
             }
             if (step == 12) Apply("Seed interaction cases");
@@ -723,6 +783,7 @@ namespace Noodle.Mod
                 if (lane == 3)
                 {
                     Need(World.GetExistingSystemManaged<ConnectUISystem>().CheckLoopProfile(), "Loop profile or map cursor");
+                    tool.CheckLoopGuide();
                     lanePlan = plan;
                     Apply("Build a one-lane loop from lane three");
                 }
@@ -751,7 +812,12 @@ namespace Noodle.Mod
                 tool.Command("set-b:3");
                 tool.Command("balance");
             }
-            if (step == 251) tool.Command("auto");
+            if (step == 249) tool.TestBendDrag(false);
+            if (step == 251)
+            {
+                tool.TestBendDrag(true);
+                tool.Command("auto");
+            }
             if (step == 256)
             {
                 Need(tool.Session.AutoFit && tool.Pending?.Reference != null, "Best fit produced no road");

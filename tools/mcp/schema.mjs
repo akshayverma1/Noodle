@@ -21,6 +21,10 @@ const quay = side.describe("On raised sections put the quay wall on this side in
 const network = name.describe("Catalog network, highway-1 through highway-5, or path.");
 const consent = { allowSideEffects: flag.describe("Only after reviewing the proposed changes to unselected assets.") };
 const link = { ...consent, from: anchor, to: anchor };
+export const bendOffset = {
+    bend: number.optional().describe("Shift the middle of the curve in metres, positive to the right in travel order."),
+    bendAlong: number.optional().describe("Move the bend along its middle tangent in metres. Combine with bend for a free two-axis adjustment.")
+};
 const connection = {
     ...link, network: network.optional(), a: z.int().positive().optional(), b: z.int().positive().optional(),
     keepLanes: flag, angle: number.optional()
@@ -43,7 +47,7 @@ export const step = z.discriminatedUnion("kind", [
     op("draw", { ...consent, network, profile, quay, points: z.array(z.union([anchor, station])).min(2),
         closed: flag, reverse: flag, junctions: flag.describe("Join at-grade crossings by default.") }),
     op("connect", { ...connection, shape: z.enum(["auto", "curve", "straight"]).optional(),
-        bend: number.optional().describe("Shift the middle of the curve in metres, positive to the right in travel order."),
+        ...bendOffset,
         rise: number.optional(), grade: number.optional() }),
     op("loop", { ...connection, side, radius: number.positive().optional(), slide: flag, center: point.optional(),
         clearance: number.positive().optional(), crossing: z.enum(["over", "under"]).optional() }),
@@ -79,7 +83,7 @@ export const step = z.discriminatedUnion("kind", [
         ctx.addIssue({ code:"custom", message:"Choose end or crest to change height. Between holds both endpoints." });
 });
 export const survey = { center: point.optional(), radius: number.positive().optional(),
-    selection:flag.describe("Frame the in-game Site brush, including its exact strokes and selected assets."),
+    selection:flag.describe("Frame the area marked in Noodle’s AI panel, including the brush strokes and selected assets."),
     compact:flag.describe("Cache a detailed survey for draft but only return a summary and matching edges."),map,
     samples: z.int().min(2).max(129).default(33), trees: flag,
     overview: flag.describe("For large sites, return counts and the 32 nearest open ends with lane directions instead of all curves and lots.") };
@@ -98,11 +102,10 @@ export const catalog = { city, query: z.string().default(""), kind: z.enum(["net
     skip: z.int().nonnegative().default(0), limit: z.int().positive().default(60) };
 export const pixel = z.strictObject({ u: number, v: number });
 const landmark = pixel.extend({world:point});
-export const reference = {
+export const imageRegistration = {
     landmarks: z.union([z.array(landmark).length(2),z.array(landmark).length(4)]).optional().describe(
         "Two landmarks for an overhead image, or four around the same ground plane for an angled reference."),
-    view: name.optional().describe("Use a view ID from a capture or map. Mark pixels in the returned image."),
-    traces: z.array(z.strictObject({ network, points: z.array(pixel.extend({ offset: number.optional() })).min(2) })).min(1)
+    view: name.optional().describe("Use a view ID from a capture or map. Mark pixels in the returned image.")
 };
 export const corridor = { city, network, from: free, to: free, margin: number.nonnegative().default(6),
     explore: number.nonnegative().default(200), grade: number.positive().default(6),

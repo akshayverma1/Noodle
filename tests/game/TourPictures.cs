@@ -56,7 +56,15 @@ namespace Noodle.Mod
                     break;
                 case 91: Capture(.55f, "07-reopened"); break;
                 case 92: Capture(1.4f, "08-reopened"); break;
-                case 93:
+                case 93: Command("site"); break;
+                case 94:
+                    if (elapsed < .85f) return;
+                    if (!tool.Active || tool.Design.Mode != WorkMode.Site)
+                        throw new Exception("AI panel did not open");
+                    UnityEngine.ScreenCapture.CaptureScreenshot(Path.Combine(PictureFolder(), "AI.png"));
+                    frame++;
+                    break;
+                case 95:
                     Mod.Log.Info("PASS logo");
                     frame = 500;
                     quitAt = now + 3;

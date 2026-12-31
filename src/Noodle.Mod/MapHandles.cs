@@ -157,6 +157,7 @@ namespace Noodle.Mod
         private int handleCount;
         private Grip over;
         private Handle dragging;
+        private float2 previousStroke;
         private float3 pressedAt;
         private bool travelled;
         private Vector3? pressEvent, releaseEvent;
@@ -415,6 +416,7 @@ namespace Noodle.Mod
                 var gap = math.lerp(taper, end, .5f) + outward * clear;
                 if (Design.FollowRamp)
                 {
+                    Orient(end, end, direction, Design.Entry);
                     Add(Grip.Gap, end + outward * clear, branchNormal, Design.Gap);
                     return;
                 }
@@ -459,7 +461,7 @@ namespace Noodle.Mod
             // pointer distance back into metres of radius.
             var offset = At(pose).xz - At(path.At(path.Crossing.First)).xz;
             var radial = offset * (float)(Session.Radius / math.max(.0001f, math.lengthsq(offset)));
-            Add(Grip.Radius, At(pose), radial, Session.Radius);
+            Add(Grip.Radius, At(pose), radial, Session.Radius, guide: At(centre));
             void BendHandle(bool first)
             {
                 if (!LoopSolver.TryBendCentre(path, first, out var c, out _)) return;
@@ -512,7 +514,8 @@ namespace Noodle.Mod
                     Design.Pick?.First.Path == true ? "Drag sideways to set the gap between path edges." :
                     Design.Pick?.First.Rail == true ? "Drag sideways to move the tracks closer together or farther apart." :
                     Design.Mode == WorkMode.Split ? "Drag sideways to set the gap. With Snap on, the ramp can follow the outside lane straight ahead." : "Drag sideways to set the gap between road edges.";
-                case Grip.Bend: return "Drag sideways to reshape the bend.";
+                case Grip.Bend: return Design.Active ? "Drag sideways to reshape the bend." :
+                    "Drag the bend in any direction. Both ends stay fixed.";
                 case Grip.Centre: return "Drag to move the loop. Its size and both ends stay fixed.";
                 case Grip.CentreA: return "Drag along the approach at A to slide the bend or sideways to change its radius.";
                 case Grip.CentreB: return "Drag along the approach at B to slide the bend or sideways to change its radius.";
@@ -566,6 +569,7 @@ namespace Noodle.Mod
                     return true;
                 }
                 dragging = hit;
+                previousStroke = default;
                 travelled = false;
             }
             if (!Dragging) return false;
@@ -603,20 +607,9 @@ namespace Noodle.Mod
                         }
                     }
                 }
-                else if (travelled && (drag.Kind == Grip.Centre || drag.Kind == Grip.CentreA || drag.Kind == Grip.CentreB))
-                {
-                    float2 target = drag.Point.xz + delta;
-                    if (Snap) target = math.round(target * 2) * .5f;
-                    if (Session.Path?.Crossing != null)
-                    {
-                        bool? first = drag.Kind == Grip.Centre ? (bool?)null : drag.Kind == Grip.CentreA;
-                        LanePose centre;
-                        if (!first.HasValue) centre = LoopSolver.ArcCentre(Session.Path);
-                        else if (!LoopSolver.TryBendCentre(Session.Path, first.Value, out centre, out _)) centre = default;
-                        if (math.distancesq(At(centre).xz, target) > .0001f)
-                            Session.MoveCentre(target.x, -target.y, first);
-                    }
-                }
+                else if (travelled && !Design.Active && (drag.Kind == Grip.Bend || drag.Kind == Grip.Radius ||
+                    drag.Kind == Grip.Centre || drag.Kind == Grip.CentreA || drag.Kind == Grip.CentreB))
+                    DragCurve(drag, delta);
                 else if (travelled && (drag.Kind == Grip.A || drag.Kind == Grip.B))
                     DragContact(drag, delta);
                 else if (travelled && drag.Kind == Grip.Gap && Design.CopyBeside)
@@ -638,11 +631,8 @@ namespace Noodle.Mod
                     }
                     if (drag.Kind == Grip.Run) value = Math.Max(0, value);
                     if (drag.Kind == Grip.Taper) value = Math.Max(.5, value);
-                    if (drag.Kind == Grip.Radius)
-                        value = raw <= Session.MinimumRadius ? Session.MinimumRadius : Math.Max(Session.MinimumRadius, value);
                     double current = drag.Kind == Grip.Gap ? Design.Gap : drag.Kind == Grip.Taper ? Design.Taper :
-                        drag.Kind == Grip.Run ? Design.Run : drag.Kind == Grip.Radius ? Session.Radius :
-                        Design.Mode == WorkMode.Smooth ? Design.Bend : Session.Bend;
+                        drag.Kind == Grip.Run ? Design.Run : Design.Bend;
                     if (Math.Abs(current - value) > .001)
                         Command("set-" + drag.Kind.ToString().ToLowerInvariant() + ":" + value.ToString(CultureInfo.InvariantCulture));
                 }
@@ -661,6 +651,36 @@ namespace Noodle.Mod
                         DiscardMove();
                     }
                     else ReleaseMove(travelled, validCursor);
+                }
+            }
+        }
+
+        private void DragCurve(Handle drag, float2 delta)
+        {
+            // Consume the whole cursor stroke even when the geometry
+            // can take only part of it. The next stroke starts at the
+            // actual handle, with no overshoot to drag back through.
+            float2 stroke = drag.Kind == Grip.Radius ? new float2(math.dot(delta, drag.Direction), 0) :
+                drag.Kind == Grip.Bend ? new float2(math.dot(delta, drag.Direction),
+                    math.dot(delta, new float2(-drag.Direction.y, drag.Direction.x))) : delta;
+            float grid = Snap ? 2 : 100;
+            stroke = math.round(stroke * grid) / grid;
+            var step = stroke - previousStroke;
+            previousStroke = stroke;
+            if (math.lengthsq(step) > .000001f)
+            {
+                if (drag.Kind == Grip.Bend) Session.MoveBend(DisplayPath, step.x, step.y);
+                else if (drag.Kind == Grip.Radius) Session.DragRadius(Session.Radius + step.x);
+                else if (Session.Path?.Crossing != null)
+                {
+                    bool? first = drag.Kind == Grip.Centre ? (bool?)null : drag.Kind == Grip.CentreA;
+                    if (!first.HasValue)
+                    {
+                        var centre = LoopSolver.ArcCentre(Session.Path);
+                        Session.MoveCentre(centre.X + step.x, centre.Y - step.y);
+                    }
+                    else if (LoopSolver.TryBendCentre(Session.Path, first.Value, out var bend, out _))
+                        Session.MoveCentre(bend.X + step.x, bend.Y - step.y, first);
                 }
             }
         }
@@ -731,7 +751,8 @@ namespace Noodle.Mod
             for (int i = 0; i < handleCount; ++i)
             {
                 var grip = handles[i];
-                if (grip.Kind == Grip.Rotate || grip.Kind == Grip.Across)
+                if (grip.Kind == Grip.Rotate || grip.Kind == Grip.Across ||
+                    grip.Kind == Grip.Radius && (dragging.Kind == Grip.Radius || over == Grip.Radius))
                 {
                     buffer.DrawDashedLine(new Color(.22f, .82f, 1),
                         new Line3.Segment(grip.Guide, grip.Point),
@@ -750,7 +771,7 @@ namespace Noodle.Mod
                 if (grip.Kind != Grip.Gap || DisplayPath == null) continue;
                 // The clickable icon is drawn once, in screen space. Only
                 // the distance guide follows the perspective of the road.
-                var mid = At(DisplayPath.At((Design.Mark + DisplayPath.Length) * .5));
+                var mid = At(DisplayPath.At(Design.FollowRamp ? DisplayPath.Length : (Design.Mark + DisplayPath.Length) * .5));
                 if (Design.CopyBeside)
                     mid = grip.Point - new float3(grip.Direction.x, 0, grip.Direction.y) * (float)grip.Value;
                 float size = grip.Size;

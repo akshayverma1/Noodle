@@ -64,6 +64,84 @@ namespace Noodle.Tests
             }
             Check(!ParallelFork.TryFollow(Arc(20, 3), 4, 18, 15, 4, out _), "inside fold");
             Check(!ParallelFork.TryFollow(road, 4, 16, 400, 4, out _, rise: 2), "rise with no run");
+            // Unequal native headings on both sides of a seam, varying
+            // curvature, a width change and a staggered lane drop. Cover
+            // partial stretches on both sides of the first taper knot.
+            LanePose P(double x, double y) => new LanePose(x, y, 27 + .013 * x, 1, 0);
+            var highway = new[] {
+                new[] { P(0,0), P(15,0), P(30,1), P(45,4) },
+                new[] { P(45,4), P(82,13), P(116,31), P(141,56) },
+                new[] { P(141,56), P(152,66), P(162,83), P(169,104) },
+                new[] { P(169,104), P(183,144), P(187,192), P(174,243) }
+            };
+            foreach (int side in new[] { -1, 1 })
+            foreach (bool reverse in new[] { false, true })
+            foreach (int taper in new[] { 35, 105, 192 })
+            {
+                var guide = reverse ? highway.Reverse().Select(c => c.Reverse().ToArray()).ToArray() : highway;
+                Check(ParallelFork.TryFollow(guide, side * 3, side * 10.5, taper, 4, out var joined, 5, true),
+                    $"Follow graded joints, side={side} reverse={reverse} taper={taper}");
+                var last = joined.Path.At(joined.Path.Length);
+                var goal = new NativeSegment(guide.Last()).At(1);
+                Check(last.DistanceTo(ForkSolver.Offset(goal, side * 10.5)) < .001 &&
+                    Abs(last.Z - goal.Z) < .001 && last.Tx * goal.Tx + last.Ty * goal.Ty > .9999999,
+                    "multi-section gap at B");
+                foreach (var pair in joined.Segments.Zip(joined.Segments.Skip(1), (u,v) => (u.At(1),v.At(0))))
+                    Check(pair.Item1.Tx * pair.Item2.Tx + pair.Item1.Ty * pair.Item2.Ty > .99999999,
+                        "copied a heading jump into the ramp");
+            }
+            highway[1][0] = P(45, 2);
+            Check(!ParallelFork.TryFollow(highway, 3, 10.5, 90, 4, out _), "spanned unconnected roads");
+            Check(ParallelFork.TryFollow(highway, 3, 10.5, 90, 4, out var widened,
+                connectedOffsets: new[] { 10.5, 12.5, 12.5, 14.5 }), "connected staggered widths");
+            Check(widened.Path.At(widened.Path.Length).DistanceTo(
+                ForkSolver.Offset(new NativeSegment(highway.Last()).At(1), 14.5)) < .001, "used wrong end width");
+            var pitched = highway.Select((c,i) => c.Select(q => new LanePose(q.X, q.Y,
+                i == 0 ? q.Z : q.Z + .32, 1, 0)).ToArray()).ToArray();
+            Check(!ConnectPath.TrySurveyConnected(pitched, out _) &&
+                ParallelFork.TryFollow(pitched, 3, 10.5, 90, 4, out var climbed,
+                    connectedOffsets: new[] { 10.5, 12.5, 12.5, 14.5 }) &&
+                Abs(climbed.Path.At(climbed.Path.Length).Z - pitched.Last()[3].Z) < .001,
+                "Follow blends staggered heights without relaxing the checks on new curves");
+        }
+
+        private static void Reconnect()
+        {
+            foreach (int side in new[] { -1, 1 })
+            foreach (bool eased in new[] { false, true })
+            foreach (double radius in new[] { 43d, 150, 590 })
+            foreach (double sweep in new[] { .23, .9, 1.8 })
+            {
+                // Cut an arbitrary length out of a circular ramp, then
+                // reconnect using only the contacts. No straight at either end.
+                LanePose At(double u) => new LanePose(280 + radius * Sin(u), 30 + side * radius * (1 - Cos(u)),
+                    10, Cos(u), side * Sin(u), side / radius);
+                var a = At(0);
+                var b = At(sweep);
+                Check(ConnectSolver.TrySolve(a, b, out var path, eased: eased), "reconnect arc");
+                Check(path.Points.All(p => Abs(radius * p.Curvature - side) < 1e-6),
+                    "curve unnecessarily straightened at a contact");
+                Check(NativeFit.TryFit(path, out var fit, 3) &&
+                    fit.Segments.All(c => c.At(.5).Curvature * side > 0), "native turn changed direction");
+                Check(AlignmentSolver.TryConnect(a, b, out var best, 120, eased: eased) &&
+                    AlignmentQuality.Measure(best).Variation < 1e-6, "Best fit flattened a continuous turn");
+            }
+            // A steadily tightening turn, then a genuine change of direction.
+            // Both outcomes should respect what the two adjacent roads imply.
+            foreach (bool eased in new[] { false, true })
+            foreach (int sign in new[] { -1, 1 })
+            {
+                double k = .002, end = sign * .005, x = 0, y = 0;
+                ConnectSolver.Integrate(0, k, end, 220, 0, 1, ref x, ref y, eased);
+                double heading = 110 * (k + end);
+                var a = new LanePose(0, 0, 0, 1, 0, k);
+                var b = new LanePose(x, y, 0, Cos(heading), Sin(heading), end);
+                Check(ConnectSolver.TrySolve(a, b, out var path, eased: eased) &&
+                    Abs(path.At(0).Curvature - k) < 1e-8 && Abs(path.At(path.Length).Curvature - end) < 1e-8,
+                    "curvature lost on noncircular gap");
+                Check(AlignmentQuality.Measure(path).Reversals == (sign < 0 ? 1 : 0),
+                    "wrong number of steering changes");
+            }
         }
 
         private static void Smooth()
@@ -104,6 +182,7 @@ namespace Noodle.Tests
                 AlignmentQuality.Measure(straight).Turn < 1e-6, "straight connection");
             Check(!AlignmentSolver.TryConnect(a,a,out _,120), "identical picks");
             Smooth();
+            Reconnect();
             Follow();
         }
     }

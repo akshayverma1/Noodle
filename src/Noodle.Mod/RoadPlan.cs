@@ -225,11 +225,17 @@ namespace Noodle.Mod
                 if ((s.UseStockForkA || s.UseStockForkB) && shape.m_MaxSlopeSteepness > 0)
                     s.AutoGradeLimit = Math.Min(s.AutoGradeLimit, shape.m_MaxSlopeSteepness * 100.0);
                 NativeFit match = null;
-                bool Accept(ConnectPath candidate) =>
-                    FitRoute(candidate, entry, exit, width, out match) ||
-                    (entry.TrackSwitch || exit.TrackSwitch || !s.UseStockForkA && !s.UseStockForkB) &&
-                    NativeFit.TryFit(candidate, out match, NativeFit.MinimumSpan) ||
-                    NativeFit.TryTightLoop(candidate, out match);
+                bool Accept(ConnectPath candidate)
+                {
+                    // A drag can test several points just beyond its last
+                    // valid position. Retain the fit for that position.
+                    bool ok = FitRoute(candidate, entry, exit, width, out var fitCandidate) ||
+                        (entry.TrackSwitch || exit.TrackSwitch || !s.UseStockForkA && !s.UseStockForkB) &&
+                        NativeFit.TryFit(candidate, out fitCandidate, NativeFit.MinimumSpan) ||
+                        NativeFit.TryTightLoop(candidate, out fitCandidate);
+                    if (ok) match = fitCandidate;
+                    return ok;
+                }
                 s.FitLoop(start, end, from.Room, to.Room, from.Move, to.Move, from.Turn, to.Turn,
                     width * .5, fitLoop ? Accept : null, from.LevelRun, to.LevelRun,
                     s.UseStockForkA ? (Func<double>)from.LoopTangent : null, s.UseStockForkB ? (Func<double>)to.LoopTangent : null,

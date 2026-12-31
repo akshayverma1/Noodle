@@ -7,7 +7,7 @@ export function deckSlice(span,margin) {
     const {route,a,b,da,db,s,length}=span;
     function ends(p,d,station) {
         const f=Math.min(1,station/route.length);
-        const width=route.widths ? lerp(...route.widths,f*f*(3-2*f)) : route.width;
+        const width=route.widths ? lerp(...route.widths,f*f*(3-2*f)) : span.width??route.width;
         const norm=Math.hypot(d.x,d.z);
         const h=(width+margin)/2/(norm||length);
         const x=h*(norm ? d.z : b.z-a.z), z=h*(norm ? d.x : b.x-a.x);

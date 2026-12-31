@@ -1,7 +1,8 @@
 # Start a detached session, or verify a byte-identical newly installed copy.
 # Keep the current playset as-is and never call the game's slot writer.
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$Copy,[switch]$VerifyInstalledCopy)
+param([Parameter(Mandatory=$true)][string]$Copy,[switch]$VerifyInstalledCopy,
+    [switch]$AllowMissingContent)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $artifacts = Join-Path $root 'artifacts'
@@ -39,7 +40,10 @@ try {
     try { $meta = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
     if ($meta.prefabReferences.Count -gt 0) { throw 'This city has embedded prefabs. Use a package-aware loader.' }
     $missing = @($meta.contentPrerequisites | Where-Object { $_ -like 'Mod:*' -and $_.Substring(4) -notin $ids })
-    if ($missing) { throw "Missing content in the current playset: $($missing -join ', ')" }
+    if ($missing) {
+        if (!$AllowMissingContent) { throw "Missing content in the current playset: $($missing -join ', ')" }
+        Write-Warning "$($missing.Count) content packs from the save are inactive. Check the loaded networks and lots before editing this copy."
+    }
     # Only load a game-indexed package on an explicit check of a byte-for-byte
     # duplicate. All writes still go to the disposable session.
     if ($VerifyInstalledCopy) {

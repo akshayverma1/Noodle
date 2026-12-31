@@ -2,15 +2,16 @@ import {drawing} from "./model.mjs";
 import {framing} from "./map.mjs";
 import {round} from "./site.mjs";
 
-const color = {road:"#e8e5d9",rail:"#61d1ed",path:"#94dcac",elevated:"#f7b56e",tunnel:"#cbabff"};
+const color = {road:"#e8e5d9",rail:"#61d1ed",path:"#94dcac",elevated:"#f7b56e",tunnel:"#cbabff",reference:"#ff83c0"};
 const text = value => String(value).replaceAll("&","&amp;").replaceAll("<","&lt;")
     .replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&apos;");
 
 // SVG coordinates are in metres, y down. Preserve each cubic exactly, with
 // stable route and section identifiers for selection in other drawing tools.
-export function svg(model,site) {
+export function svg(model,site,reference=[]) {
     const lines = drawing(model);
-    const {center,radius} = lines.length ? framing(lines) : site;
+    const bounds=lines.concat(reference.map(r=>({curve:r.points})));
+    const {center,radius} = bounds.length ? framing(bounds) : site;
     const scale = 1120/(2*radius);
     const top = 88, bottom=top+1120, h=bottom+72+Math.min(16,model.issues.length)*26;
     const ink="#132431", paper="#edf3ef";
@@ -51,11 +52,23 @@ export function svg(model,site) {
         }
         items.push('</g>');
     }
+    if (reference.length) {
+        items.push(`<g id="reference" fill="none" stroke="${color.reference}" stroke-width="${1.75/scale}">`);
+        for (const {id,points} of reference) {
+            const coords=points.map(p=>p.x+","+p.z).join(" ");
+            items.push(`<g data-route="${text(id)}"><title>${text(id)}</title><polyline points="${coords}" stroke-dasharray="${6/scale} ${5/scale}"/>`);
+            for (const p of points) items.push(`<circle cx="${p.x}" cy="${p.z}" r="${2.35/scale}" fill="${ink}"/>`);
+            items.push("</g>");
+        }
+        items.push("</g>");
+    }
     items.push('</g><g id="markers" text-anchor="middle" font-size="16" font-weight="600">');
     for (const issue of model.issues) items.push(`<g transform="translate(${round(600+(issue.at.x-center.x)*scale)} ${round(top+560-(issue.at.z-center.z)*scale)})"><title>${text(issue.message)}</title><circle r="14" fill="${ink}" stroke="#ff735b" stroke-width="3"/><text y="6">${issue.number}</text></g>`);
     items.push('</g></g>');
     let x=40;
-    for (const [label,key] of [["Road","road"],["Bridge or quay","elevated"],["Tunnel","tunnel"],["Rail","rail"],["Path","path"]]) {
+    const legend=[["Road","road"],["Bridge or quay","elevated"],["Tunnel","tunnel"],["Rail","rail"],["Path","path"]];
+    if (reference.length) legend.push(["Reference","reference"]);
+    for (const [label,key] of legend) {
         items.push(`<rect x="${x}" y="${bottom+26}" width="22" height="8" fill="${color[key]}"/><text x="${x+32}" y="${bottom+36}" font-size="16">${label}</text>`);
         x+=label.length*8+70;
     }

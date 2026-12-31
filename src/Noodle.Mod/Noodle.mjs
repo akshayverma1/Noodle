@@ -80,7 +80,8 @@ const badge = (id, pending = false) => h("div", {
     className: "noodle-badge noodle-" + id.toLowerCase() + (pending ? " noodle-pending" : ""),
     role: "img", "aria-label": id.toUpperCase()
 }, icon(id.toLowerCase(), 0, true));
-const modes = ["Connect", "Ramp", "Divide", "Move", "Draw", "Smooth", "Merge", "Slope", "Parallel", "Super Node", "Site"];
+const modes = ["Connect", "Ramp", "Divide", "Move", "Draw", "Smooth", "Merge", "Slope", "Parallel", "Super Node", "AI"];
+const modeCommands = { 1: "split", 10: "site" };
 const toolbarOrder = [3, 4, 0, 1, 2, 6, 7, 5, 8, 9, 10];
 const shortcut = bindValue("noodle", "shortcut", "");
 const supportsHistory = mode => !mode || mode === 3 || mode === 5 || mode === 7 || mode === 9;
@@ -96,7 +97,7 @@ const instructions = [
     "Pick the first node, then hover to preview the route through junctions and road changes. Click to set the other end.",
     "Pick two nodes to copy the road, track or path between them. Drag across the original to switch sides.",
     "Combine nearby nodes into one junction or separate the approaches to an existing junction.",
-    "Paint an area to show the planner where you want to work."
+    "Select a site for your AI assistant."
 ];
 
 // Keep a key that the game has already processed scoped to its original
@@ -928,14 +929,14 @@ function curveEnds(s) {
 function shape(s) {
     return stack("noodle-shape",
         shapeToggle(
-            option("Best fit", "auto", s.autoFit, "Compare smooth turns and straight runs. Use a loop if the ends face away."),
+            option(named("connect", "Best fit"), "auto", s.autoFit, "Compare smooth turns and straight runs. Use a loop if the ends face away."),
             option(named("curve", "Curve"), "curve", !s.autoFit && !s.loop && !s.straight, "Follow both lanes through a smooth bend, a U-turn or a 270° ramp around a crossing."),
             option(named("straight", "Straight"), "straight", s.straight, "Join aligned ends directly, or cut straight across between opposite directions."),
             option(named("loop", "Loop"), "loop", s.loop && !s.autoFit, "Turn back over or under the entry. Drag the circle to adjust the loop.")),
         curveEnds(s),
         s.loop ? loopControls(s) : s.b && !s.straight ?
             field("bend", "Bend", s.bend, { range: amount(s.bend, 60),
-                tip: "Drag the middle of the curve. From A to B, negative bends left and positive bends right." }) : null);
+                tip: "Drag the middle of the curve in any direction. This value shifts it left or right from A to B." }) : null);
 }
 
 function advanced(s, c) {
@@ -1162,12 +1163,14 @@ function nodeToolbar(s) {
 function network(s, c, open) {
     const split = s.mode === 1;
     if (s.mode === 10) return stack("noodle-network",
+        div("noodle-section-title", "Select site"),
         div("noodle-guide", s.strokes ? "Site selected. Keep painting to include more of the map." :
-            "Drag over the area you want the planner to see."),
+            "Drag over the area where you want your AI assistant to work."),
         field("brushSize","Brush radius",s.brushSize,{min:1,range:[1,320],tip:"Set the size of the next stroke in metres."}),
-        div("noodle-row",button("Undo stroke","undoStroke","",!s.strokes,"Remove your last stroke."),
-            button("Clear","clearSite","",!s.strokes,"Clear the whole selection.")),
-        button("Done","collapse","noodle-build",!s.strokes,"Keep this site available to the planner."));
+        div("noodle-row noodle-footer",
+            button("Undo stroke", "undoStroke", "", !s.strokes, "Remove your last stroke."),
+            button("Clear", "clearSite", "", !s.strokes, "Clear the whole selection."),
+            button("Done", "collapse", "noodle-build", !s.strokes, "Close the panel and keep this area selected.")));
     if (s.mode === 9) return stack("noodle-network",
         row("Junction", toggle(
             option("Combine", "joinNodes", !s.splitNodes, "Keep each approach and remove the sections between selected nodes."),
@@ -1207,9 +1210,9 @@ function network(s, c, open) {
                     ["Keep the current offset at each width change.", "Line up the leftmost lanes looking from A to B.",
                         "Line up the centers of the lane groups.", "Line up the rightmost lanes looking from A to B."][i])))) : null,
             field("smoothing", "Smoothing length", s.smoothing, { min: 0, range: [0, Math.max(400, s.smoothing)], precision: 1,
-                tip: "Increase this to smooth out longer bends. Set 0 to pass through every node." }),
-            field("refit", "Refit", s.refit ?? 0, { ...bounded(0, 100), unit: "%", precision: 0,
-                tip: "At 0% keep the smoothed route. Raise this to reshape the whole stretch between the two fixed ends." }),
+                tip: "Set how far each kink is smoothed along the route. Set both this and Refit to 0 to keep the original node positions." }),
+            field("refit", "Refit", s.refit ?? 0, { ...bounded(0, 100), unit: "%", precision: 1,
+                tip: "At 0% follow the smoothed route. At 100% draw a fresh curve between the same ends, keeping their directions." }),
             field("bend", "Bend", s.bend, { range: amount(s.bend, 60),
                 tip: "Move the middle of the curve sideways. Both ends stay in place." }));
         return stack("noodle-network",
@@ -1525,7 +1528,7 @@ function Workspace({ state: s, catalog: c }) {
     const tab = i => {
         const id = modes[i].toLowerCase().replace(" ", ""), label = modes[i];
         const selected = !s.toolbarOnly && mode === i;
-        return pressButton(icon(i === 9 ? "superNode" : id), selected ? "collapse" : i === 1 ? "split" : id,
+        return pressButton(icon(i === 9 ? "superNode" : id), selected ? "collapse" : modeCommands[i] ?? id,
             selected, "noodle-tool", instructions[i], false, { "aria-label": label, "data-noodle-title": label,
                 "data-noodle-shortcut": s.toolShortcuts?.[i] || undefined });
     };

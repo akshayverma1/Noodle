@@ -11,12 +11,12 @@ namespace Noodle.Core
         internal sealed class CornerBend
         {
             internal int[] Ends;
-            internal int Grip;
             internal bool Eased;
         }
 
         private readonly CornerBend bend;
-        public LanePose BendPoint => bend == null ? At(Length * .5) : Points[bend.Grip];
+        private readonly int grip;
+        public LanePose BendPoint => grip < 0 ? At(Length * .5) : Points[grip];
 
         internal IEnumerable<double> TransitionEnds()
         {
@@ -31,12 +31,13 @@ namespace Noodle.Core
         // Move the original plan along the handle axis instead. The weight
         // (1 - u²)^4 is one at the grip, zero with three zero derivatives at
         // both contacts. Thus position, direction, curvature and rate match.
-        internal bool TryBendCorner(double amount, out ConnectPath path)
+        public bool TryMoveBend(double bend, double along, out ConnectPath path)
         {
             path = null;
+            if (measured || Crossing != null || !LanePose.Finite(bend) || !LanePose.Finite(along)) return false;
             double half = Length / 2;
             var mid = At(half);
-            double nx = -mid.Ty, ny = mid.Tx, scale = 1 / half;
+            double nx = along * mid.Tx - bend * mid.Ty, ny = along * mid.Ty + bend * mid.Tx, scale = 1 / half;
             int grip = Array.BinarySearch(stations, half);
             bool insert = grip < 0;
             if (insert)
@@ -55,10 +56,10 @@ namespace Noodle.Core
                 var p = i == grip ? mid : Points[source];
                 double u = i == grip ? 0 : (stations[source] - half) * scale;
                 double w = 1 - u * u;
-                double shift = amount * w * w * w * w;
-                double d1 = -8 * amount * scale * u * w * w * w;
-                double d2 = 8 * amount * scale * scale * w * w * (7 * u * u - 1);
-                double d3 = 48 * amount * scale * scale * scale * u * w * (3 - 7 * u * u);
+                double shift = w * w * w * w;
+                double d1 = -8 * scale * u * w * w * w;
+                double d2 = 8 * scale * scale * w * w * (7 * u * u - 1);
+                double d3 = 48 * scale * scale * scale * u * w * (3 - 7 * u * u);
                 // Differentiate in the original station, then convert the
                 // tangent and curvature rate to distance on the edited path.
                 double vx = p.Tx + d1 * nx, vy = p.Ty + d1 * ny, speed2 = vx * vx + vy * vy;
@@ -82,7 +83,7 @@ namespace Noodle.Core
                 ends[i] = insert && last >= grip ? last + 1 : last;
             }
             path = new ConnectPath(plan, new List<Clothoid>(), z0, z1, EntryGrade,
-                bend: new CornerBend { Grip = grip, Eased = Eased, Ends = ends });
+                bend: new CornerBend { Eased = Eased, Ends = ends }, grip: grip);
             return true;
         }
     }

@@ -4,7 +4,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { randomUUID } from "node:crypto";
 import { send } from "./mailbox.mjs";
-import { corridor, projectRoutes, registerTraces } from "./planning.mjs";
+import { corridor } from "./planning.mjs";
+import { registerTraces, referenceFit } from "./reference.mjs";
 import { planting } from "./site.mjs";
 import * as schema from "./schema.mjs";
 import * as draftSchema from "./design-schema.mjs";
@@ -23,7 +24,9 @@ const server = new McpServer({ name: "noodle", version: "0.1.0" }, {
         "Offline Noodle project. Call draft with no arguments to reopen the network or change named routes and junctions. Review and export designs without running Cities II." : [
         "Design in the currently loaded Cities II city. Survey first, using overview for large sites. Work in metres, x and z on the ground, offset relative to terrain.",
         "Read the user's brief and images to choose the topology. Use locate for place names, survey for existing edges, and draft for a custom graph of named routes. Use distance along a named route instead of hand-placing nodes.",
+        "For a reference image, mark each route in travel order with align_reference. Check referenceFit for unexpected crossings and drift before changing heights. If two exits cross in the wrong order, check which side of the junction they leave and their order across it.",
         "Use auto for a gentle connection, slide only where a takeoff may shift, and ramp along a curved route until a point or auto. For close parallel branches set the junction gap and fit together. Inspect alignment and clearance before building. Only use nudge for small optional corrections.",
+        "Check groundOffset at shared junctions. A deep open cut can show through the pavement. For a surface fork, try shifting the split along the slope or adjusting the junction grade. Inspect the low point and both ends after building. Keep any requested spot grading separate from the network.",
         "Read numbered clearance, grade, building and barrier reports. Use review_design on a draft before build_design. When a fork needs a Super Node, keep its original taper. Use plan for individual in-game tool actions.",
         "Use route_corridor for a new alignment and plan for existing road edits. A port's to list indexes the other ports from zero. A map shows buried routes as dashed lines.",
         "Look at affected assets, grade and lane routes before applying. Preserve existing structures unless asked to change them. Never assume a batch rolled back. Survey and capture to verify."
@@ -38,7 +41,7 @@ const current = id => {
 };
 
 function tool(name, description, inputSchema, run, readOnlyHint = true) {
-    if (project && name!=="draft" && name!=="export_design") return;
+    if (project && name!=="draft" && name!=="export_design" && name!=="align_reference") return;
     server.registerTool(name, { description, inputSchema, annotations: { readOnlyHint, openWorldHint: false } },
         async (input, { signal }) => {
             try {
@@ -53,7 +56,7 @@ function tool(name, description, inputSchema, run, readOnlyHint = true) {
         });
 }
 
-tool("locate", "Find a named district, road, building, bridge or the player's Site brush. Returns matches with map bounds and compass directions. Look up a district first, then use near with kind bridge to find a crossing nearby. No camera movement.",schema.locate,
+tool("locate", "Find a named district, road, building, bridge or the area marked in the AI panel. Returns matches with map bounds and compass directions. Look up a district first, then use near with kind bridge to find a crossing nearby. No camera movement.",schema.locate,
     async ({map,...input},options)=>{
         const result = await send("locate",input,options);
         const candidate = result.matches?.[0];
@@ -61,7 +64,7 @@ tool("locate", "Find a named district, road, building, bridge or the player's Si
         return result;
     });
 
-tool("survey", "Survey around the camera, coordinates or Site brush. Returns city, live road IDs, names, lanes, cubic curves, structures and terrain. North is +Z and east is +X. Cache a detailed site for drafts with compact=true. Overview only counts open ends and assets.", schema.survey,
+tool("survey", "Survey around the camera, coordinates or the area marked in the AI panel. Returns city, live road IDs, names, lanes, cubic curves, structures and terrain. North is +Z and east is +X. Cache a detailed site for drafts with compact=true. Overview only counts open ends and assets.", schema.survey,
     async (input, options) => {
         const site = await send("survey", {...input,overview:input.compact ? false : input.overview}, options);
         if (site.error) return site;
@@ -91,18 +94,19 @@ tool("catalog", "Search currently available roads, rail, paths or static objects
 tool("inspect_routes", "Check the live lane graph for a list of sections or a square around a centre. Reports grade, bridges, tunnels, directed routes and open ports you can use as anchors. Ports and routes are relative to the selected sections. This checks lane connectivity, not simulated traffic.", schema.inspect,
     (spec,options)=>send("inspect_routes",spec,options));
 
-tool("align_reference", "Turn image marks into steps. For a capture or map, supply its view ID. For an external image, match two landmarks to world coordinates, or four ground points for perspective. Trace a few representative points in travel order. Pixel v grows down. Supply offsets for bridges or tunnels.", schema.reference,
+tool("align_reference", "Map image pixels to editable routes. Match two landmarks for a plan or four for perspective, or use a capture view. Mark each route in travel order and link shared ends explicitly. Use ramp with a release mark to follow a curved parent, loop for a crossing turn or follow for parallel tracks. Pixel v grows down. Pass the returned draft to draft with the survey city if available. Keep reference to check drift and crossing changes. Draw steps remain available for single lines.", draftSchema.reference,
     async (spec,options)=>{
         if (!spec.view) return registerTraces(spec);
-        if (spec.landmarks) throw new Error("Choose the game view or two landmarks.");
+        if (spec.landmarks) throw new Error("Choose a view or landmarks.");
+        if (project) throw new Error("Use landmarks to align an image in an offline project.");
         if (!surveyed) throw new Error("Survey the current city in this session first.");
         if (spec.view===lastMap?.view && lastMap.city===surveyed.city)
             return registerTraces({...spec,landmarks:lastMap.landmarks});
-        const pixels = spec.traces.flatMap(t=>t.points);
+        const pixels = spec.traces.flatMap(t=>t.points).concat((spec.junctions??[]).flatMap(j=>[j.back,j.front]));
         const projected = await send("project",{city:surveyed.city,view:spec.view,pixels},options);
         if (projected.error) return projected;
         const positions = new Map(pixels.map((p,i)=>[p,projected.points[i]]));
-        return {steps:projectRoutes(spec,p=>({...positions.get(p),offset:p.offset ?? 0}))};
+        return registerTraces(spec,p=>positions.get(p));
     });
 
 async function surveySite(city,center,radius,options,trees = false) {
@@ -145,6 +149,7 @@ tool("draft","Fast, read-only Noodle.Core mockup. Omit city for flat ground or r
         drafts.set(id,{site,spec,model});
         while (drafts.size>32) drafts.delete(drafts.keys().next().value);
         const result={design:id,solveMs:Math.round(performance.now()-start),stage:"mockup",...brief(model)};
+        if (spec.reference?.length) result.referenceFit=referenceFit(model,spec.reference);
         if (geometry) result.model=model;
         if (map) {
             const lines=drawing(model);
@@ -155,12 +160,12 @@ tool("draft","Fast, read-only Noodle.Core mockup. Omit city for flat ground or r
     });
 
 tool("export_design","Export editable intent or the solved 3D model with logical nodes, cubic curves, clearances and issues. Use schema for input JSON Schema, model-schema for output JSON Schema, or svg for a layered plan. Project includes intent and the complete cached survey to reopen offline with server.mjs --project file.json.",draftSchema.exportDesign,
-    async ({design:id,format,source})=>{
+    async ({design:id,format,source,showReference})=>{
         const {model:draft,site,spec,measured}=current(id);
         const model=source==="game" ? measured : draft;
         if (!model && (format==="svg" || format==="model"))
             throw new Error("Run review_design or build_design successfully before exporting game geometry.");
-        if (format==="svg") return {svg:(await import("./svg.mjs")).svg(model,site)};
+        if (format==="svg") return {svg:(await import("./svg.mjs")).svg(model,site,showReference?spec.reference:undefined)};
         if (format==="intent") return {intent:exportIntent(spec,site)};
         if (format==="project") return {project:snapshot(spec,site)};
         if (format==="schema") return {schema:draftSchema.intentSchema()};
@@ -226,6 +231,8 @@ async function gameDesign({city,design:id,map,geometry,allowSideEffects},options
                 result.measured.supports={...report,...check(actual,result.measured.issues)};
             }
             record.measured=measuredModel(model,curves,result.measured,actual,preview.applied?"built":"preview");
+            if (record.measured && record.spec.reference?.length)
+                result.measured.referenceFit=referenceFit(record.measured,record.spec.reference);
             if (map) {
                 const {framing}=await import("./map.mjs");
                 const lines=record.measured ? drawing(record.measured) : curves;

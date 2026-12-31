@@ -6,17 +6,149 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { intent, intentSchema, networkModel } from "./design-schema.mjs";
+import { z } from "zod/v4";
+import { intent, intentSchema, networkModel, reference } from "./design-schema.mjs";
 import { design, flat, mergeIntent, operation } from "./model.mjs";
 import { flip, measure, nearest, station, portion, tangent } from "./curve.mjs";
 import { step } from "./schema.mjs";
 import { svg } from "./svg.mjs";
 import { bindIntent, exportIntent } from "./bindings.mjs";
 import { snapshot } from "./project.mjs";
+import { registerTraces, referenceFit } from "./reference.mjs";
 
 const road = {id:"ramp",kind:"connect",network:"highway-1",from:{x:-600,z:5,y:2},to:{x:600,z:-5,y:2}};
 const rail = {id:"rail",kind:"connect",network:"Double Train Track",from:{x:0,z:-500},to:{x:0,z:500}};
 const highway = {id:"highway",kind:"connect",network:"highway-3",from:{x:-600,z:0,y:12},to:{x:600,z:40,y:12},bend:25};
+
+test("a traced straight continues into a curved rail alignment in the same connection", async () => {
+    const landmarks=[{u:0,v:0,world:{x:0,z:0}},{u:100,v:0,world:{x:100,z:0}}];
+    const trace={network:"Double Train Track",straightSpans:[0],
+        points:[{u:0,v:0},{u:86,v:0},{u:211,v:24},{u:408,v:84}]};
+    const {steps,draft}=registerTraces(z.strictObject(reference).parse({landmarks,traces:[trace]}));
+    assert.equal(step.parse(steps[0]).points[1].straight,true);
+    assert.equal(steps[0].points[2].straight,undefined);
+    const model=await design(intent.parse(draft));
+    assert.deepEqual(model.routes[0].solvers,["ThroughSolver"]);
+    const [approach,curve]=model.sections;
+    assert.ok(approach.curve.every(p=>Math.abs(p.z)<1e-6));
+    assert.ok(Math.abs(approach.curve.at(-1).x-86)<1e-6);
+    assert.ok(Math.abs(curve.curve[1].z)<1e-6 && Math.abs(curve.curve.at(-1).z)>1);
+    draft.routes[0].straightSpans=[3];
+    assert.throws(()=>intent.parse(draft),/spans from zero/);
+});
+
+test("an image of a fork across a railway becomes an ordered draft in either orientation", async () => {
+    const p=(u,v,offset)=>({u,v,...offset!=null?{offset}:{}});
+    for (const angle of [.3,2.71]) {
+        const landmarks=[{u:0,v:0,world:{x:100,z:40}},
+            {u:100,v:0,world:{x:100+100*Math.cos(angle),z:40+100*Math.sin(angle)}}];
+        const spec={landmarks,junctions:[{id:"fork",back:p(250,200),front:p(310,200),gap:.5,offset:12}],
+            traces:[
+                {id:"bottom",network:"highway-1",from:{junction:"fork"},points:[p(310,200),p(495,244),p(740,349,12)]},
+                {id:"west",network:"highway-2",to:{junction:"fork"},points:[p(20,200,12),p(250,200)]},
+                {id:"top",network:"highway-1",from:{junction:"fork"},points:[p(310,200),p(495,156),p(740,51,12)]},
+                {id:"track",network:"Quad Train Track",mode:"rail",straight:true,
+                    points:[p(605,0),p(605,200),p(605,400)]}
+            ]};
+        const {draft,steps}=registerTraces(spec);
+        assert.equal(steps.length,4);
+        const [bottom,west,top]=draft.routes;
+        assert.equal(bottom.from.order,1);
+        assert.equal(top.from.order,0);
+        assert.equal(west.to.side,"back");
+        assert.equal(bottom.via[0].offset,undefined);
+        assert.equal(spec.traces[0].from.order,undefined);
+        const m=await design(draft);
+        assert.equal(m.routes.length,4);
+        const check=referenceFit(m,draft.reference);
+        assert.equal(check.crossings.length,2);
+        assert.ok(check.crossings.every(p=>p.extra===0 && p.b==="track" && Number.isFinite(p.shift)));
+        assert.ok(check.routes.find(r=>r.id==="track").maxError<=.002);
+        assert.ok(m.routes.find(r=>r.id==="track").maxGrade<.001);
+        assert.ok(m.routes.find(r=>r.id==="bottom").maxGrade<.001);
+        const crossed=mergeIntent(draft,{routes:[{...bottom,from:{...bottom.from,order:0}},
+            {...top,from:{...top.from,order:1}}]});
+        const changes=referenceFit(await design(crossed),crossed.reference);
+        assert.ok(changes.crossings.some(c=>c.a==="bottom" && c.b==="top" && c.extra===1));
+    }
+});
+
+test("image marks drive a curved exit, a parallel rail pair and a loop through their native solvers", async () => {
+    const p=(u,v)=>({u,v}),landmarks=[{u:0,v:0,world:{x:0,z:0}},{u:100,v:0,world:{x:100,z:0}}];
+    const trace={landmarks,traces:[
+        {id:"main",network:"highway-3",points:[p(0,0),p(220,30),p(485,25),p(800,-80)]},
+        {id:"exit",network:"highway-1",kind:"ramp",from:{route:"main"},release:2,taper:100,gap:.5,
+            points:[p(125,20),p(208,43),p(395,49),p(519,81),p(680,190)]},
+        {id:"track",network:"Double Train Track",kind:"follow",along:"main",side:"left",gap:8,
+            points:[p(65,-21),p(200,-3),p(470,-5)]},
+        {id:"loop",network:"highway-1",kind:"loop",side:"left",radius:82,crossing:"under",clearance:9,
+            points:[p(0,560),p(50,560),p(178,470),p(210,560),p(260,560)]}
+    ]};
+    const {draft}=registerTraces(z.strictObject(reference).parse(trace));
+    const exit=draft.routes[1];
+    assert.deepEqual(exit.from,{route:"main",near:{x:125,z:-20}});
+    assert.deepEqual(exit.until,{x:395,z:-49});
+    assert.deepEqual(exit.via,[{x:519,z:-81}]);
+    const model=await design(draft);
+    const arm=main(model,"exit");
+    assert.ok(arm.solvers.includes("ParallelFork"));
+    assert.ok(arm.alignment.release>395 && arm.alignment.release<400);
+    assert.ok(main(model,"track").solvers.includes("ParallelFit"));
+    assert.ok(main(model,"loop").solvers.includes("LoopSolver"));
+    const comparison=referenceFit(model,draft.reference);
+    assert.ok(comparison.routes.find(r=>r.id==="exit").maxError<1.1);
+    assert.equal(comparison.crossings.length,1);
+    const crossing=comparison.crossings.find(p=>p.a==="loop" && p.b==="loop");
+    assert.equal(crossing.extra,1);
+    assert.equal(crossing.solved.length,1);
+    trace.traces[1].release=4;
+    const free=registerTraces(trace).draft;
+    assert.equal(free.routes[1].to,undefined);
+    assert.equal(free.routes[1].via,undefined);
+    assert.ok(main(await design(free),"exit").solvers.includes("ParallelFork"));
+    trace.traces[1].release=7;
+    assert.throws(()=>registerTraces(trace),/release/);
+});
+
+test("ramp and reversed companion follow changes in surveyed width, centre and height",async()=>{
+    const world=flat();
+    world.roads=[12,16,20].map((width,i)=>({edge:(22+i)+".3",width,network:"highway-2",mode:"road",
+        forward:2,back:0,start:"n"+i,end:"n"+(i+1),
+        curve:[0,40,80,120].map(x=>({x:x+i*120,z:i*2,y:i*.27}))}));
+    const m=networkModel.parse(await design({routes:[
+        {id:"spine",kind:"existing",edges:world.roads.map(r=>r.edge)},
+        {id:"branch",kind:"ramp",network:"highway-1",from:{route:"spine",at:20},until:324,taper:100,gap:.5},
+        {id:"copy",kind:"follow",network:"highway-1",along:"spine",start:335,until:24,gap:.5}
+    ]},world));
+    assert.deepEqual(main(m,"spine").edges.map(e=>e.width),[12,16,20]);
+    assert.deepEqual(main(m,"branch").end,{x:324,z:-11.5,y:.54});
+    assert.deepEqual(main(m,"copy").start,{x:335,z:19.5,y:.54});
+    assert.deepEqual(main(m,"copy").end,{x:24,z:11.5,y:0});
+});
+
+test("clearance fitting can resolve more than eight independent crossings without moving a locked road",async()=>{
+    const tracks=Array.from({length:11},(_,j)=>({id:"cross"+j,kind:"connect",network:"highway-1",
+        straight:true,over:["main"],from:{x:j*120,z:-540},to:{x:j*120,z:540}}));
+    const m=await design({routes:[{id:"main",kind:"connect",network:"highway-2",
+        from:{x:-220,z:0},to:{x:1600,z:0},lockHeight:true},...tracks],resolve:true});
+    assert.equal(m.issues.length,0);
+    assert.equal(m.crossings.length,tracks.length);
+    assert.ok(m.crossings.every(c=>c.above!=="main" && c.actual>=8));
+    assert.ok(main(m,"main").sections.every(i=>m.sections[i].curve.every(p=>p.y===0)));
+});
+
+test("a two-axis bend moves the actual handle at the same fixed ends", async () => {
+    for (const auto of [false,true]) {
+        const r={id:"new",kind:"connect",network:"highway-1",from:{x:0,z:0,bearing:"east"},
+            to:{x:360,z:0,bearing:"east"},bend:25,bendAlong:35,auto};
+        const m=await design({routes:[r]});
+        const path=measure(m.sections.map(s=>s.curve));
+        const point={x:215,z:-25},grip=station(path,nearest(path,point));
+        assert.ok(Math.hypot(grip.x-point.x,grip.z-point.z)<.12);
+        assert.equal(m.routes[0].start.x,0);
+        assert.equal(m.routes[0].end.x,360);
+    }
+});
 const exit = {id:"exit",kind:"ramp",network:"highway-1",from:{route:"highway",at:210},follow:true,taper:148};
 const site=flat();
 const main = (model,id)=>model.routes.find(r=>r.id===id);
@@ -381,14 +513,19 @@ test("unregistered stdio client can draft, revise and export without the game",a
             assert.ok(!reply.isError,reply.content[0].text.slice(0,300));
             return JSON.parse(reply.content[0].text);
         };
-        const m=await call("draft",{routes:[road,rail],map:true});
+        const m=await call("draft",{routes:[road,rail],map:true,reference:[{id:rail.id,points:[{x:0,z:-500},{x:0,z:500}]}]});
         assert.equal(m.issues.length,1);
         const n=await call("draft",{base:m.design,routes:[{...road,over:["rail"]}]});
         assert.equal(n.issues.length,0);
         const exported=(await call("export_design",{design:m.design})).model;
         assert.equal(networkModel.parse(exported).issues.length,1);
         assert.ok((await call("export_design",{design:n.design,format:"model-schema"})).schema.properties.sections);
-        assert.ok((await call("export_design",{design:n.design,format:"svg"})).svg.startsWith("<svg"));
+        const clean=(await call("export_design",{design:n.design,format:"svg"})).svg;
+        assert.ok(clean.startsWith("<svg"));
+        assert.doesNotMatch(clean,/id="reference"/);
+        const overlay=(await call("export_design",{design:n.design,format:"svg",showReference:true})).svg;
+        assert.match(overlay,/id="reference"/);
+        assert.match(overlay,/polyline points="0,-500 0,500"/);
         const {project}=await call("export_design",{design:n.design,format:"project"});
         assert.equal(project.schema,"noodle.project/1");
         assert.equal(project.site.flat,true);
@@ -408,7 +545,7 @@ test("a portable project opens without live operations, retaining surveyed eleva
     try {
         await client.connect(new StdioClientTransport({command:process.execPath,args:[server,"--project",path]}));
         const {tools}=await client.listTools();
-        assert.deepEqual(tools.map(t=>t.name).sort(),["draft","export_design"]);
+        assert.deepEqual(tools.map(t=>t.name).sort(),["align_reference","draft","export_design"]);
         const run=async args=>{
             const reply=await client.callTool({name:"draft",arguments:args});
             assert.ok(!reply.isError,reply.content[0].text.slice(0,300));
@@ -450,6 +587,17 @@ test("shared junctions order mouths by width and maintain grade in either direct
     assert.equal(exit.startBearing,90);
     assert.equal(model.sections[incoming.sections.at(-1)].end,model.sections[exit.sections[0]].start);
     assert.ok(Math.abs(tangent(model.sections[incoming.sections.at(-1)].curve,1).grade+2)<.01);
+});
+test("a sloping shared junction reports its low point against the original ground without blocking cuts",async()=>{
+    const model=await design(fork,flat(10));
+    const {min,max,low}=model.junctions[0].groundOffset;
+    assert.equal(min,-1);
+    assert.equal(max,1);
+    assert.equal(low.x,-50);
+    assert.equal(low.y,9);
+    assert.equal(model.issues.length,0);
+    const partial=await design(fork,{...flat(10),flat:false,radius:40});
+    assert.equal(partial.junctions[0].groundOffset,undefined);
 });
 test("crossings through a shared deck are checked, including after revising only the junction",async()=>{
     const base=mergeIntent(null,{...fork,routes:[...fork.routes,{...rail,from:{x:0,z:-160,y:9},to:{x:0,z:160,y:9}}]});

@@ -1,16 +1,6 @@
 // Keep vision and style interpretation with the client. Metric registration,
 // grade sampling and obstacle scoring are deterministic.
-import { distance, lerp, round, imageFrame, sample, depth, obstacles, waterSurface } from "./site.mjs";
-
-export function registerTraces(spec) {
-    const {project,...scale} = imageFrame(spec.landmarks);
-    return {...scale,steps:projectRoutes(spec,p=>({...project(p),offset:p.offset ?? 0}))};
-}
-
-export function projectRoutes({traces = []}, project) {
-    if (!traces.length) throw new Error("Mark at least one route on the reference.");
-    return traces.map(t=>({kind:"draw",network:t.network,points:t.points.map(project)}));
-}
+import { distance, lerp, round, sample, depth, obstacles, waterSurface } from "./site.mjs";
 
 // Rank corridors before asking Noodle to fit the final curve. Obstacles are
 // oriented footprints expanded by half the road width and the requested margin.

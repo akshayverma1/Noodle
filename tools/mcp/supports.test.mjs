@@ -34,6 +34,20 @@ const falling=[
 const bench=[
     {...column(0,0),sections:[0,1],object:"1.1",owner:"11.2",size:{x:3,z:3,y:15.65},yaw:90},
     {role:"horizontal",owner:"11.2",object:"2.1",sections:[0,1],size:{x:10,y:2,z:3},at:{x:0,y:15.65,z:0},yaw:90}];
+test("the old hillside cannot hide a new cutting from a bridge support",()=>{
+    for (const mode of ["road","rail"]) {
+        const cut={...rail,mode,structure:"surface",curve:line(0,-100,-5,0,200)};
+        const spans=[...falling.slice(0,2),cut];
+        const {changes,proposed}=seatColumns(plan,flat(),spans,bench);
+        assert.equal(changes.length,1);
+        assert.ok(Math.abs(proposed[1].at.x)>5.5);
+        // After construction the foot is lowered to the new surface.
+        const post={...proposed[0],at:{...proposed[0].at,y:-5},size:{...proposed[0].size,y:proposed[0].size.y+5}};
+        assert.equal(checkColumns(plan,flat(),spans,[post],[]).conflicts,0);
+        spans[2]={...cut,structure:"tunnel"};
+        assert.deepEqual(seatColumns(plan,flat(),spans,bench).changes,[]);
+    }
+});
 test("a sloping deck carries the whole assembly to a clear station without changing its curves",()=>{
     const before=JSON.stringify([falling,bench]);
     const {changes,proposed}=seatColumns(plan,flat(),falling,bench);
@@ -63,6 +77,22 @@ test("a generated split can be crossed only along the same continuous elevated d
         }
     }
 });
+test("support search reaches the far side of a wide rail yard without stacking caps",()=>{
+    const span=(x,d)=>({...deck,structure:"elevated",curve:line(x,0,18.65,d,0)});
+    const spans=[span(-40,40),span(0,40),span(40,60),{...rail,width:132}];
+    const fixed={...bench[1],object:"3.1",owner:"12.2",at:{x:68,y:15.65,z:0},retained:true};
+    for (const other of [[],[fixed]]) {
+        const {proposed,changes}=seatColumns(plan,flat(),spans,[...bench,...other]);
+        assert.equal(changes.length,1);
+        assert.equal(checkColumns(plan,flat(),spans,proposed,[]).conflicts,0);
+        assert.ok(proposed[1].at.x>67.5 && proposed[1].at.x<=80);
+        if (other.length) {
+            assert.deepEqual(proposed[2],fixed);
+            assert.ok(proposed[1].at.x>fixed.at.x+3);
+        } else assert.ok(proposed[1].at.x<69);
+    }
+});
+
 test("outdoor lots can need a support adjustment even when the deck passes far overhead",()=>{
     const site={...flat(),objects:[{object:"12.9",kind:"building",name:"Tennis Court",at:{x:0,z:0,y:0},size:{x:14,z:20,y:2},yaw:18}]};
     const spans=falling.slice(0,2);

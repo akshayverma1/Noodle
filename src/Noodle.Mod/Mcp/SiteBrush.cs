@@ -61,7 +61,7 @@ namespace Noodle.Mod
 
         internal (float3 center, float radius) Bounds()
         {
-            if (Empty) throw new InvalidOperationException("Paint a site with Noodle’s Site tool first.");
+            if (Empty) throw new InvalidOperationException("Mark an area in Noodle’s AI panel first.");
             var low = new float2(float.PositiveInfinity);
             var high = new float2(float.NegativeInfinity);
             foreach (var stroke in Strokes)

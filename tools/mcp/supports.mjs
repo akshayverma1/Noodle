@@ -56,7 +56,11 @@ export function columnIndex(model,site,alignment) {
             if (distance(p,a)>length+radius+r.width*.5) continue;
             const t=((p.x-a.x)*(b.x-a.x)+(p.z-a.z)*(b.z-a.z))/(length*length);
             const q=mix(a,b,Math.max(0,Math.min(1,t)));
-            if (q.y<p.y-2 || q.y>top+1) continue;
+            // A new surface section cuts the bank down to the carriageway.
+            // The old terrain sample at a candidate foot can still be several
+            // metres above that cut. Only a buried line can safely pass below.
+            const openCut=r.number!=null && r.structure==="surface";
+            if ((!openCut && q.y<p.y-2) || q.y>top+1) continue;
             const gap=diskGap(p,radius,span.corners);
             if (gap>=0 || gap>=found.get(r.id)?.gap) continue;
             found.set(r.id,{id:r.id,mode:r.mode,name:r.name,section:r.section,at:{x:round(p.x),z:round(p.z),y:round(q.y)},gap:round(gap)});
@@ -93,6 +97,11 @@ export function checkColumns(model,site,alignment,supports,issues) {
     return {columns:columns.length,conflicts};
 }
 
+// Search up to one highway span. The game adapter also checks the actual
+// 3D movement of each member, including off-centre legs on wider bridges.
+const reach=80;
+const withinReach=(part,at,top)=>Math.hypot(distance(part.at,at),part.at.y+(post(part)?part.size.y:0)-top)<89.95;
+
 // Work in the local frame of a deck. At a multi-arm junction the physical
 // ends can be tens of metres from the owner. The deck's own axis supplies
 // the safe longitudinal range instead of jumping to one of its branches.
@@ -118,7 +127,7 @@ function* deckStations(model,alignment,cap) {
         // change. Ignore storage direction and stay within the same run.
         for (const [span,start] of [[spans[0],first],[spans[1],last]]) {
             const route=model.sections[span.part]?.route;
-            let current=span,end=start,remaining=65;
+            let current=span,end=start,remaining=reach;
             const seen=new Set(spans);
             while (remaining>0) {
                 const c=current.curve,tail=c[3-end],n=Math.ceil(length(c));
@@ -151,12 +160,13 @@ const post=o=>o.role==="vertical" || o.role==="standalone";
 const radius=o=>Math.max(o.size.x,o.size.z)*.5;
 const bearingOf=(p,cap)=>Math.abs(turn(cap.yaw,p.bearing))>90 ? (p.bearing+180)%360 : p.bearing;
 
-function resolveAssembly({model,site,alignment,test,all,blocked},group) {
+function resolveAssembly({model,site,alignment,test,all,caps,blocked},group) {
     const legs=group.filter(post), cap=group.find(o=>o.role==="horizontal");
     if (!cap || !legs.length || legs.length>2 || group.length!==legs.length+1 ||
         group.some(o=>o.retained) || !legs.some(o=>test(o).length)) return;
     const half=cap.size.x/2;
-    const around=all.filter(o=>o.owner!==cap.owner && distance(o.at,cap.at)<86+half);
+    const around=all.filter(o=>o.owner!==cap.owner && distance(o.at,cap.at)<reach+6+half);
+    const nearby=caps.filter(o=>o!==cap && distance(o.at,cap.at)<reach+(o.size.z+cap.size.z)/2+1);
     const room=(o,p)=>!around.some(k=>distance(k.at,p)<radius(o)+radius(k)+.7);
     const cost=(offset,expected)=>(offset-expected)**2;
     let best;
@@ -171,9 +181,13 @@ function resolveAssembly({model,site,alignment,test,all,blocked},group) {
     if (legs.length===2) legs.sort((a,b)=>lateral(a)-lateral(b));
     for (const p of seats) {
         const move=distance(p,cap.at);
-        if (best && move*move>=best.score || move>65) break;
+        if (best && move*move>=best.score || move>reach) break;
         const yaw=bearingOf(p,cap);
         const top=p.y-drop;
+        // The legs may fit on either side of the next post, while their
+        // caps would occupy the same stretch of the underside of the deck.
+        if (!withinReach(cap,p,top) || nearby.some(o=>Math.abs(o.at.y-top)<Math.max(o.size.y,cap.size.y) &&
+            distance(o.at,p)<(o.size.z+cap.size.z)*.5+.3)) continue;
         const candidates=legs.map((leg,i)=>{
             const r=radius(leg), limit=half-r-.08;
             if (limit<0) return [];
@@ -187,7 +201,8 @@ function resolveAssembly({model,site,alignment,test,all,blocked},group) {
                 const pos=polar(p,yaw+90,h), foot=sample(site,pos);
                 const at={x:pos.x,y:foot,z:pos.z};
                 const column={...leg,at,size:{...leg.size,y:top-foot}};
-                if (column.size.y<.25 || !room(column,pos) || blocked({...pos,y:foot}) || test(column,.24).length) continue;
+                if (column.size.y<.25 || !withinReach(leg,pos,top) || !room(column,pos) ||
+                    blocked({...pos,y:foot}) || test(column,.24).length) continue;
                 list.push({h,score:cost(h,desired)*3,object:leg.object,at:{...at,y:top},yaw});
             }
             return list.sort((a,b)=>a.score-b.score);
@@ -209,6 +224,7 @@ export function seatColumns(model,site,alignment,supports) {
     const groups=new Map(), all=[];
     const proposed=supports.map(o=>({...o,size:{...o.size}}));
     const byId=new Map(proposed.map(o=>[o.object,o]));
+    const caps=proposed.filter(o=>o.role==="horizontal");
     for (const o of proposed) {
         const k=o.owner+":"+o.group;
         if (!groups.has(k)) groups.set(k,[]);
@@ -218,7 +234,7 @@ export function seatColumns(model,site,alignment,supports) {
     const blocked=obstacles({...site,objects:site.objects.filter(o=>o.support)},2,{roads:false});
     const changes=[];
     for (const group of groups.values()) {
-        const moves=resolveAssembly({model,site,alignment,test,all,blocked},group);
+        const moves=resolveAssembly({model,site,alignment,test,all,caps,blocked},group);
         if (!moves) continue;
         for (const {object,at,yaw} of moves) {
             const o=byId.get(object);

@@ -12,17 +12,17 @@ namespace Noodle.Core
         private static readonly double[] Fractions = { .26, .18, .35, .43, .10 };
 
         /// <summary>
-        /// Grade is in percent. Bend shifts the midpoint in metres, positive to the right.
+        /// Grade is in percent. Bend shifts the middle to the right, along shifts it forward.
         /// Straight mode uses the chord direction. A failed G2 solve returns false without
         /// substituting a different curve. The caller checks lane eligibility and clearance.
         /// </summary>
         public static bool TrySolve(LanePose a, LanePose b, out ConnectPath path,
             bool straight = false, double entryGrade = 0, double bend = 0,
-            bool eased = false, double transition = .26)
+            bool eased = false, double transition = .26, double along = 0)
         {
             path = null;
             double distance = a.DistanceTo(b);
-            if (!a.IsValid || !b.IsValid || !LanePose.Finite(entryGrade) || !LanePose.Finite(bend)
+            if (!a.IsValid || !b.IsValid || !LanePose.Finite(entryGrade) || !LanePose.Finite(bend) || !LanePose.Finite(along)
                 || !(transition >= .1 && transition <= .45) || !(distance >= .1 && distance <= (MaxSamples - 1) * SampleSpacing)) return false;
 
             ConnectPath curve;
@@ -42,25 +42,50 @@ namespace Noodle.Core
                 curve = new ConnectPath(points, pieces, a.Z, b.Z, entryGrade);
             }
             else if (HeadOn(a, b)) return false;
-            else if (LoopSolver.TryCorner(a, b, distance, entryGrade, eased, transition, out curve))
+            else if (TryTurn(a, b, distance, entryGrade, eased, transition, out curve))
             {
-                if (Abs(bend) >= .01 && !curve.TryBendCorner(bend, out curve)) return false;
+                if ((Abs(bend) >= .01 || Abs(along) >= .01) && !curve.TryMoveBend(bend, along, out curve)) return false;
             }
             else if (ReturnTurn(a, b) || !TryBlend(a, b, out curve, eased, transition, entryGrade)) return false;
-            else if (Abs(bend) >= .01 && curve.Length >= 1)
+            else if ((Abs(bend) >= .01 || Abs(along) >= .01) && curve.Length >= 1)
             {
                 var m = curve.At(curve.Length * .5);
                 double k = m.Curvature - 15 * bend / (curve.Length * curve.Length + 6 * bend * bend);
-                var mid = new LanePose(m.X - m.Ty * bend, m.Y + m.Tx * bend, m.Z, m.Tx, m.Ty, k);
+                var mid = new LanePose(m.X - m.Ty * bend + m.Tx * along,
+                    m.Y + m.Tx * bend + m.Ty * along, m.Z, m.Tx, m.Ty, k);
                 var points = new List<LanePose>();
                 var pieces = new List<Clothoid>();
-                if (!AppendFit(a, mid, points, pieces, eased, transition) ||
-                    !AppendFit(mid, b, points, pieces, eased, transition)) return false;
-                curve = new ConnectPath(points, pieces, a.Z, b.Z, entryGrade);
+                if (!AppendFit(a, mid, points, pieces, eased, transition)) return false;
+                int grip = points.Count - 1;
+                if (!AppendFit(mid, b, points, pieces, eased, transition)) return false;
+                curve = new ConnectPath(points, pieces, a.Z, b.Z, entryGrade, grip: grip);
             }
             if (!LanePose.Finite(curve.ExitGrade) || !LanePose.Finite(curve.At(curve.Length * .5).Z)) return false;
             path = curve;
             return true;
+        }
+
+        // A turn constructed between tangent rays unwinds each end to a
+        // straight first. At a break in a curved road that creates two extra
+        // dips in curvature. Also fit the end curvatures directly and compare
+        // the full turns, including any countersteering and the two joins.
+        private static bool TryTurn(LanePose a, LanePose b, double distance, double grade, bool eased,
+            double transition, out ConnectPath path)
+        {
+            bool returning = ReturnTurn(a, b);
+            bool curved = Abs(a.Curvature) + Abs(b.Curvature) > 1e-8 ||
+                eased && Abs(a.CurvatureRate) + Abs(b.CurvatureRate) > 1e-9;
+            if (!curved || returning)
+                return LoopSolver.TryCorner(a, b, distance, grade, eased, transition, out path);
+
+            TryBlend(a, b, out path, eased, transition, grade, corner: true);
+            if (LoopSolver.TryCorner(a, b, distance, grade, eased, transition, out var corner))
+            {
+                double radius = Max(1, distance * .5);
+                if (path == null || AlignmentQuality.Measure(corner).Cost(radius) + 1e-6 <
+                    AlignmentQuality.Measure(path).Cost(radius)) path = corner;
+            }
+            return path != null;
         }
 
         // Parallel carriageways going in opposite directions can be joined

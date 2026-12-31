@@ -62,7 +62,7 @@ function asRun(items) {
         if (i && (reverse ? e.end : e.start)!==next)
             throw new Error("The selected edges do not form a continuous run at " + e.edge + ".");
         next = reverse ? e.start : e.end;
-        return {edge:e.edge,reverse,curve:reverse ? e.curve.slice().reverse() : e.curve};
+        return {edge:e.edge,width:e.width,reverse,curve:reverse ? e.curve.slice().reverse() : e.curve};
     });
     return pieces;
 }
@@ -115,6 +115,7 @@ function resolve(p, first, routes, edgeMap, site, junctions) {
         pose = {...hit,width:route.width,link:{route:p.route,s:hit.s}};
         if (route.existing) {
             const e = route.pieces[hit.i];
+            pose.width = e.width;
             pose.link.edge = e.edge;
             pose.link.t = e.reverse ? 1-hit.t : hit.t;
         }
@@ -163,11 +164,25 @@ function rampGuide(spec, origin, routes, fraction) {
     return {parent,s,separate,lateral,finish:Math.max(0,Math.min(parent.length,finish))};
 }
 
+// Use the shoulder of each selected section. A connected lane drop can
+// shift both the centre and the width, even within the taper.
+function corridor(parent,start,end) {
+    const indices=[];
+    const curves=portion(parent,start,end,indices);
+    const widths=indices.map(i=>parent.pieces?.[i].width??parent.width);
+    const width=widths[0];
+    const staggered=parent.existing && curves.some((c,i)=>i && (widths[i]!==width ||
+        distance(curves[i-1][3],c[0])>.001 || Math.abs(curves[i-1][3].y-c[0].y)>.001));
+    return {curves,width,offsets:(offset,side)=>staggered ?
+        widths.map(w=>offset+side*(w-width)/2) : undefined};
+}
+
 async function arm(spec, origin, type, entry, guide, left, release) {
     if (origin.bearing==null) throw new Error("Start a ramp on a route or supply the approach bearing.");
     const direction = (spec.side ? spec.side==="right" : !left) ? 1 : -1;
     const sign = entry ? -1 : 1;
-    const width = guide?.parent.width ?? origin.width ?? type.width;
+    const runGuide = guide && corridor(guide.parent,guide.s,release);
+    const width = runGuide?.width ?? origin.width ?? type.width;
     const gap = spec.gap ?? 4;
     let offset = direction * sign * ((width+type.width)/2+gap);
     let mouth = (spec.mouth ?? 0)*direction*sign;
@@ -179,15 +194,16 @@ async function arm(spec, origin, type, entry, guide, left, release) {
     const rise=afterTaper && spec.rise!=null ? spec.rise*sign : undefined;
     let result, rampProfile=afterTaper;
     if (guide) {
-        const {parent,s,separate,lateral} = guide;
+        const {separate,lateral} = guide;
         if (separate) {
             mouth = lateral;
             offset = spec.gap==null ? mouth : (Math.sign(lateral)||direction*sign)*((width+type.width)/2+gap);
         }
         const constant = Math.abs(offset-mouth)<.005;
         rampProfile=afterTaper && !constant;
-        result = await solve({kind:constant?"follow":"curvedRamp",curves:portion(parent,s,release),
-            mouth,offset,width:type.width,taper,angle:spec.angle??0,
+        const connectedOffsets=runGuide.offsets(offset,separate && Math.sign(lateral) || direction*sign);
+        result = await solve({kind:constant && !connectedOffsets?"follow":"curvedRamp",curves:runGuide.curves,
+            mouth,offset,connectedOffsets,width:type.width,taper,angle:spec.angle??0,
             grade:rampProfile && spec.grade!=null ? spec.grade*sign : undefined,rise});
         if (separate) {
             const [a,b] = result.curves[0];
@@ -231,11 +247,15 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions, release
     if (spec.kind==="follow") {
         const ref = routes.get(spec.along);
         if (!ref) throw new Error("Choose a route to follow.");
-        const start = spec.start ?? "start", finish = spec.until ??
+        const locate=p=>typeof p==="object" ? nearest(ref,p) : p;
+        const start = locate(spec.start) ?? "start", finish = locate(spec.until) ??
             (spec.length!=null ? station(ref,start).s+spec.length : "end");
-        const run = portion(ref,start,finish);
-        const offset = ((ref.width+type.width)*.5+(spec.gap ?? 4))*(spec.side==="left" ? -1 : 1);
-        const result = await solve({kind:"follow",curves:run,width:type.width,offset});
+        const run = corridor(ref,start,finish);
+        const side = spec.side==="left" ? -1 : 1;
+        const offset = ((run.width+type.width)*.5+(spec.gap ?? 4))*side;
+        const connectedOffsets = run.offsets(offset,side);
+        const result = await solve({kind:connectedOffsets?"curvedRamp":"follow",curves:run.curves,
+            width:type.width,mouth:offset,offset,connectedOffsets});
         body = spec.reverse ? flip(result.curves) : result.curves;
         solvers.push(result.solver);
     } else {
@@ -261,8 +281,10 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions, release
             else { head = result.curves; from = end(measure(head),true); }
         }
         if (from && to) {
+            const straight=spec.straightSpans?.length ? Array.from({length:via.length+1},(_,i)=>spec.straightSpans.includes(i)) : undefined;
             const result = await solve({kind:spec.kind==="loop" ? "loop" : "connect",points:[from,...via,to],
-                width:type.width,bend:spec.bend,straight:spec.straight,eased:spec.eased ?? options.eased,
+                width:type.width,bend:spec.bend,bendAlong:spec.bendAlong,straight:spec.straight||straight?.length===1,
+                straightSpans:via.length?straight:undefined,eased:spec.eased ?? options.eased,
                 entry:endpointGrade(from),exit:endpointGrade(to),ease:spec.ease,
                 auto:spec.auto,preferredRadius:spec.preferredRadius,rail:type.mode==="rail",foot:type.mode==="path",
                 allowLoop:spec.allowLoop ?? spec.kind!=="ramp",radius:spec.radius,right:spec.side ? spec.side==="right" : undefined,

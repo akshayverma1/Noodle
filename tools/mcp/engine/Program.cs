@@ -30,14 +30,14 @@ record Point(double X, double Z, double Y, double? Bearing = null, double Curvat
 
 record Bound(int Span, double T, double Height, bool Above);
 record Request(string Kind, Point[]? Points, Point[][]? Curves, double Width = 10,
-    double Bend = 0, double Turn = 0, double? Grade = null, double? Rise = null,
+    double Bend = 0, double BendAlong = 0, double Turn = 0, double? Grade = null, double? Rise = null,
     double? Entry = null, double? Exit = null, double? Ease = null, bool Straight = false,
     bool Eased = true, double? Taper = null, double Run = 0, double Offset = 0,
     double Mouth = 0, double Angle = 0, double? Radius = null, bool? Right = null,
     bool Over = true, double Clearance = 10, double Limit = 6, double[]? Stations = null,
     double[]? Heights = null, double[]? Samples = null, int[]? FixedNodes = null, Bound[]? Bounds = null,
     bool Auto = false, bool AllowLoop = true, double? PreferredRadius = null, bool Rail = false, bool Foot = false,
-    int Pivot = 0, double Stiffness = 35)
+    int Pivot = 0, double Stiffness = 35, double[]? ConnectedOffsets = null, bool[]? StraightSpans = null)
 {
     double Preference => PreferredRadius ?? AlignmentSolver.Preference(Rail, Foot);
     LanePose[][] Survey() => Curves!.Select(c => c.Select(p => p.Pose()).ToArray()).ToArray();
@@ -91,7 +91,7 @@ record Request(string Kind, Point[]? Points, Point[][]? Curves, double Width = 1
         if (Kind == "curvedRamp")
         {
             if (!ParallelFork.TryFollow(Survey(), Mouth, Offset, Taper ?? 100, Width / 2, out var arm, Angle,
-                grade: Grade, rise: Rise))
+                grade: Grade, rise: Rise, connectedOffsets: ConnectedOffsets))
                 throw new ArgumentException("The ramp cannot follow this bend. Shorten the stretch or change the gap.");
             return new { solver = "ParallelFork", curves = Geometry(arm.Segments), taper = arm.TaperLength };
         }
@@ -117,10 +117,14 @@ record Request(string Kind, Point[]? Points, Point[][]? Curves, double Width = 1
         LanePose a = p[0].Pose(bearing), b = p[^1].Pose(bearing);
         ConnectPath? path = null;
         string solver;
-        bool auto = Auto && !Straight && Kind == "connect" && p.Length == 2 && Bend == 0;
+        bool adjusted = Bend != 0 || BendAlong != 0;
+        bool auto = Auto && !Straight && Kind == "connect" && p.Length == 2;
         if (auto)
+        {
             AlignmentSolver.TryConnect(a, b, out path, Preference, Entry ?? 0, Eased, gradeLimit: Limit);
-        if (Kind == "loop" || auto && AllowLoop &&
+            if (adjusted && path != null) path.TryMoveBend(Bend, BendAlong, out path);
+        }
+        if (Kind == "loop" || auto && !adjusted && AllowLoop &&
             (path == null || Math.Abs(a.Z - b.Z) * 100 > Limit * path.Length))
         {
             var span = Math.Sqrt(Math.Pow(b.X-a.X, 2) + Math.Pow(b.Y-a.Y, 2));
@@ -140,10 +144,10 @@ record Request(string Kind, Point[]? Points, Point[][]? Curves, double Width = 1
         else
         {
             if (path != null) solver = "AlignmentSolver";
-            else if (!auto && p.Length == 2 && ConnectSolver.TrySolve(a, b, out path, Straight, Entry ?? 0, Bend, Eased))
+            else if (!auto && p.Length == 2 && ConnectSolver.TrySolve(a, b, out path, Straight, Entry ?? 0, Bend, Eased, along: BendAlong))
                 solver = "ConnectSolver";
-            else if (Bend == 0 && ThroughSolver.TrySolve(p.Select(x => x.Pose(bearing)).ToArray(),
-                out path, Eased, lockStart: p[0].Bearing.HasValue, lockEnd: p[^1].Bearing.HasValue))
+            else if (!adjusted && ThroughSolver.TrySolve(p.Select(x => x.Pose(bearing)).ToArray(),
+                out path, Eased, lockStart: p[0].Bearing.HasValue, lockEnd: p[^1].Bearing.HasValue, straight: StraightSpans))
                 solver = "ThroughSolver";
             else throw new ArgumentException("The end directions cannot be joined with this bend. Allow more room or specify a point to pass through.");
             var target = Rise.HasValue ? a.Z + Rise.Value : Grade is double grade && grade != 0 ? a.Z + grade * path.Length / 100 : b.Z;

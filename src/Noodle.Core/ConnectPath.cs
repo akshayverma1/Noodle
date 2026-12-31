@@ -219,9 +219,10 @@ namespace Noodle.Core
         internal ConnectPath(List<LanePose> plan, List<Clothoid> pieces, double z0, double? z1, double grade,
             bool isLoop = false, LoopCrossing crossing = null,
             VerticalCurve vertical = null, NativeSegment[] surveyCurves = null, int[] lastSamples = null,
-            double fitGradeLimit = double.PositiveInfinity, bool corner = false, CornerBend bend = null)
+            double fitGradeLimit = double.PositiveInfinity, bool corner = false, CornerBend bend = null, int grip = -1)
         {
             IsLoop = isLoop;
+            this.grip = grip;
             this.bend = bend;
             IsCorner = corner;
             FitGradeLimit = fitGradeLimit;
@@ -312,7 +313,7 @@ namespace Noodle.Core
             if (vertical == null || Math.Abs(vertical.Length - Length) > 1e-6 || measured || Crossing != null)
                 throw new ArgumentException("A vertical curve must span the whole plan.");
             return new ConnectPath(new List<LanePose>(Points), new List<Clothoid>(Pieces),
-                vertical.Start, vertical.End, vertical.Grade(0), IsLoop, vertical: vertical, corner: IsCorner, bend: bend);
+                vertical.Start, vertical.End, vertical.Grade(0), IsLoop, vertical: vertical, corner: IsCorner, bend: bend, grip: grip);
         }
 
         public double GradeForMidpoint(double zMid) =>

@@ -13,19 +13,74 @@ namespace Noodle.Mod
         // width. Headless callers may use the picked poses directly instead.
         private readonly bool fitAtContacts;
         private LoopCrossing alignment;
-        private (bool? bend, (double x, double y)? centre, double? radius)? pendingLoop;
+        private (bool? bend, (double x, double y)? centre, double? radius, LanePose origin)? pendingLoop;
         internal bool CentreMoved => alignment?.Repositioned == true;
         internal void MoveCentre(double x, double y, bool? bend = null)
         {
+            if (!Loop || alignment == null || B == null || Path?.Crossing == null) return;
+            LanePose origin;
+            if (!bend.HasValue) origin = LoopSolver.ArcCentre(Path);
+            else if (!LoopSolver.TryBendCentre(Path, bend.Value, out origin, out _)) return;
+            pendingLoop = (bend, (x, y), null, origin);
+            Refit(keepContacts: true);
+        }
+        internal void DragRadius(double radius)
+        {
             if (!Loop || alignment == null || B == null) return;
-            pendingLoop = (bend, (x, y), null);
+            pendingLoop = (null, null, Math.Max(MinimumRadius, radius), default);
             Refit(keepContacts: true);
         }
         private void SetApproach(bool first, double? radius)
         {
             if (!Loop || alignment == null || B == null || alignment.BendRadius(first) == 0) return;
-            pendingLoop = (first, null, radius);
+            pendingLoop = (first, null, radius, default);
             Refit(keepContacts: true);
+        }
+
+        // A drag can reach the edge of a feasible region in one frame.
+        // Keep the furthest valid part of the stroke, then try sliding the
+        // remaining movement along the boundary. Only successful trials
+        // change the result. Typed dimensions are never silently shortened.
+        internal static bool DragWithin(double x, double y, Func<double, double, bool> place, bool slide = true)
+        {
+            double length = Math.Sqrt(x * x + y * y);
+            if (!(length > .001 && length < double.PositiveInfinity)) return false;
+            if (place(x, y)) return true;
+            double lo = 0, hi = 1;
+            for (int i = 0; i < 13 && (hi - lo) * length > .04; i++)
+            {
+                double mid = (lo + hi) / 2;
+                if (place(x * mid, y * mid)) lo = mid;
+                else hi = mid;
+            }
+            if (slide && (1 - lo) * length > .04)
+            {
+                double dx = x * (1 - lo), dy = y * (1 - lo);
+                bool Slide(double a, double b) => a * a + b * b > .0001 &&
+                    place(x * lo + a, y * lo + b);
+                // Try the nearer of the two axis projections first. Diagonal
+                // projections allow a horizontal stroke to slide up a slope.
+                if (Math.Abs(dx) > .01 && Math.Abs(dy) > .01 &&
+                    (Math.Abs(dx) >= Math.Abs(dy) ? Slide(dx, 0) || Slide(0, dy) :
+                        Slide(0, dy) || Slide(dx, 0))) return true;
+                double a = (dx + dy) * .5, b = (dx - dy) * .5;
+                if (Math.Abs(a) >= Math.Abs(b) ? Slide(a, a) || Slide(b, -b) :
+                    Slide(b, -b) || Slide(a, a)) return true;
+            }
+            return lo > 0;
+        }
+
+        internal void MoveBend(ConnectPath display, double across, double along)
+        {
+            if (Loop || Straight || B == null || display == null) return;
+            double start = Bend, forward = BendAlong;
+            if (DragWithin(across, along, (x, y) =>
+            {
+                if (!TryCurve(display.At(0), display.At(display.Length), out _, start + x, forward + y)) return false;
+                Bend = start + x;
+                BendAlong = forward + y;
+                return true;
+            })) Refit(keepContacts: true);
         }
         internal ConnectSession(bool fitAtContacts = false) => this.fitAtContacts = fitAtContacts;
         internal HighwayLanes A { get; private set; }
@@ -203,7 +258,7 @@ namespace Noodle.Mod
             if (A == null || B == null || A.Rail || Straight || CentreMoved) return false;
             if (!Loop)
             {
-                if (!AutomaticFork || Bend != 0 || branchRetries >= 3 ||
+                if (!AutomaticFork || HasBend || branchRetries >= 3 ||
                     !(A.Along && UseStockForkA || B.Along && UseStockForkB)) return false;
                 ++branchRetries;
                 Refit(keepContacts: true);
@@ -273,6 +328,8 @@ namespace Noodle.Mod
         internal int Transition { get; private set; } = DesignValue.DefaultTransition;
         internal int Revision { get; private set; }
         internal double Bend { get; private set; }
+        internal double BendAlong { get; private set; }
+        private bool HasBend => Bend != 0 || BendAlong != 0;
         internal double Grade { get; private set; }
         internal bool ByHeight { get; private set; }
         internal bool AutoGrade => !explicitGrade && !ByHeight;
@@ -328,7 +385,7 @@ namespace Noodle.Mod
             HoldingPicks = Slide = Eased = false;
             Spiral = DesignValue.DefaultSpiral;
             Transition = DesignValue.DefaultTransition;
-            Bend = 0;
+            Bend = BendAlong = 0;
         }
 
         internal void RemapChoices(Func<int, int> remap)
@@ -382,6 +439,7 @@ namespace Noodle.Mod
             if (BalanceCount > 0) UpdateBalance(BalanceCount);
             destinationFirst = false;
             Bend = -Bend;
+            BendAlong = -BendAlong;
             alignment = null;
             if (Loop) Right = !Right;
             Refit();
@@ -514,7 +572,7 @@ namespace Noodle.Mod
 
         // An automatic fit can have a nonzero grade, lane changes, a large
         // radius or a left turn. Only explicit overrides need resetting.
-        internal bool CanResetValues => Bend != 0 || !AutoGrade || !AutomaticBalance || AfterA != 0 || AfterB != 0 ||
+        internal bool CanResetValues => HasBend || !AutoGrade || !AutomaticBalance || AfterA != 0 || AfterB != 0 ||
             LaneA != (A?.NearestLane ?? 0) || LaneB != (B?.NearestLane ?? 0) ||
             !AlignA || !AlignB || ReversedA || ReversedB || Over || Slide || explicitSide ||
             explicitClearance || !AutoRadius || CentreMoved || pendingLoop.HasValue ||
@@ -526,7 +584,7 @@ namespace Noodle.Mod
             Right = AlignA = AlignB = AutomaticBalance = AutoRadius = true;
             alignment = null;
             Radius = 51;
-            Bend = 0;
+            Bend = BendAlong = 0;
             Clearance = OnGrid(DeckHeight);
             ClearGrade();
         }
@@ -656,6 +714,7 @@ namespace Noodle.Mod
                     case "a" when A != null: LaneA = DesignValue.Whole(number, 1, A.Count); break;
                     case "b" when B != null: LaneB = DesignValue.Whole(number, 1, B.Count); break;
                     case "bend": Bend = number; break;
+                    case "bendAlong": BendAlong = number; break;
                     case "grade": explicitGrade = true; ByHeight = false; Grade = number; break;
                     case "rise": ByHeight = true; Rise = number; break;
                     case "changeA" when A != null: AutomaticBalance = false; ChangeA = DesignValue.LaneChange(number); AfterA = BalanceCount = 0; break;
@@ -674,7 +733,7 @@ namespace Noodle.Mod
             else if (command == "straight" || command == "curve" || command == "loop" || command == "auto")
             {
                 AutoFit = command == "auto";
-                if (AutoFit) Bend = 0;
+                if (AutoFit) Bend = BendAlong = 0;
                 explicitShape = true;
                 Straight = command == "straight";
                 Loop = command == "loop";
@@ -745,18 +804,20 @@ namespace Noodle.Mod
         }
 
         internal bool TryCurve(LanePose a, LanePose b, out ConnectPath path) =>
-            AutoFit && Bend == 0
-                ? AlignmentSolver.TryConnect(a, b, out path, AlignmentSolver.Preference(A.Rail, A.Path),
-                    Grade, Eased, Transition * .01, AutoGradeLimit)
-                : ConnectSolver.TrySolve(a, b, out path, Straight, Grade, Bend, Eased, Transition * .01);
+            TryCurve(a, b, out path, Bend, BendAlong);
+
+        private bool TryCurve(LanePose a, LanePose b, out ConnectPath path, double bend, double along)
+        {
+            if (!AutoFit) return ConnectSolver.TrySolve(a, b, out path, Straight, Grade, bend, Eased, Transition * .01, along);
+            if (!AlignmentSolver.TryConnect(a, b, out path, AlignmentSolver.Preference(A.Rail, A.Path),
+                Grade, Eased, Transition * .01, AutoGradeLimit)) return false;
+            return bend == 0 && along == 0 || path.TryMoveBend(bend, along, out path);
+        }
 
         private void Refit(bool keepContacts = false)
         {
-            if (AutoFit && B != null && !keepContacts)
-            {
-                if (Bend != 0) AutoFit = false;
-                else Loop = !CanJoinDirectly(JoinPose(true, true, CanReverseA), JoinPose(false, true, CanReverseB));
-            }
+            if (AutoFit && B != null && !keepContacts && !HasBend)
+                Loop = !CanJoinDirectly(JoinPose(true, true, CanReverseA), JoinPose(false, true, CanReverseB));
             if (!keepContacts && (!CentreMoved || !Loop || B == null || !(UseStockForkA || UseStockForkB) || JoinAngle.HasValue))
                 branchRetries = 0;
             if (!keepContacts) { HoldingPicks = false; pendingLoop = null; supportRetries = 0; }
@@ -782,7 +843,7 @@ namespace Noodle.Mod
                 Error = "These lanes face away from the connection. Choose Loop to turn back.";
             else if (!TryCurve(a, b, out var path))
             {
-                if (AutoFit)
+                if (AutoFit && !HasBend)
                 {
                     Loop = true;
                     if (!fitAtContacts) FitLoop(JoinPose(true, false, false), JoinPose(false, false, false),
@@ -844,30 +905,47 @@ namespace Noodle.Mod
             double contactA = gradeA?.Invoke() ?? 0, contactB = gradeB?.Invoke() ?? 0;
             flatStart = Math.Max(flatStart, tangentA);
             flatEnd = Math.Max(flatEnd, tangentB);
+            bool Fit(double radius, bool? side, double gradeLimit, Func<ConnectPath, bool> check, out ConnectPath path) =>
+                LoopSolver.TryCrossing(a, b, radius, side, Over, Clearance, explicitGrade ? Grade : 0,
+                    ByHeight ? Rise : (double?)null, out path, Eased, Spiral * .01, halfWidth, check, previous,
+                    clampToMinimum: true, flatStart: flatStart, flatEnd: flatEnd, gradeLimit: gradeLimit,
+                    tangentStart: tangentA, tangentEnd: tangentB, contactGradeA: contactA, contactGradeB: contactB);
             ConnectPath result = null;
             if (pendingLoop.HasValue)
             {
                 var edit = pendingLoop.Value;
                 pendingLoop = null;
-                // Keep the last viable preview if the target would push
-                // the deck past an approach or introduce a second crossing.
                 if (edit.centre.HasValue)
                 {
                     var target = edit.centre.Value;
-                    if (edit.bend.HasValue)
-                        LoopSolver.TryMoveBend(previous, edit.bend.Value, target.x, target.y, out result, accept);
-                    else LoopSolver.TryReposition(previous, target.x, target.y, out result, accept);
+                    var at = edit.origin;
+                    DragWithin(target.x - at.X, target.y - at.Y, (dx, dy) =>
+                    {
+                        ConnectPath trial;
+                        bool ok = edit.bend.HasValue ?
+                            LoopSolver.TryMoveBend(previous, edit.bend.Value, at.X + dx, at.Y + dy, out trial, accept) :
+                            LoopSolver.TryReposition(previous, at.X + dx, at.Y + dy, out trial, accept);
+                        if (ok) result = trial;
+                        return ok;
+                    });
+                }
+                else if (!edit.bend.HasValue)
+                {
+                    double initial = previous.Radius;
+                    DragWithin(edit.radius.Value - initial, 0, (change, _) =>
+                    {
+                        if (!Fit(Math.Max(MinimumRadius, initial + change), previous.Right, double.PositiveInfinity, accept, out var trial))
+                            return false;
+                        result = trial;
+                        return true;
+                    }, slide: false);
+                    if (result != null) AutoRadius = false;
                 }
                 else LoopSolver.TryResizeBend(previous, edit.bend.Value, edit.radius, out result, accept);
             }
-            if (result == null && !LoopSolver.TryCrossing(a, b, Radius, explicitSide ? Right : (bool?)null, Over, Clearance,
-                explicitGrade ? Grade : 0, ByHeight ? Rise : (double?)null, out result, Eased, Spiral * .01, halfWidth, accept, previous,
-                clampToMinimum: true, flatStart: flatStart, flatEnd: flatEnd, gradeLimit: limit, tangentStart: tangentA, tangentEnd: tangentB,
-                    contactGradeA: contactA, contactGradeB: contactB) &&
-                (accept == null || !LoopSolver.TryCrossing(a, b, Radius, explicitSide ? Right : (bool?)null, Over, Clearance,
-                    explicitGrade ? Grade : 0, ByHeight ? Rise : (double?)null, out result, Eased, Spiral * .01, halfWidth, previous: previous,
-                    clampToMinimum: true, flatStart: flatStart, flatEnd: flatEnd, gradeLimit: limit, tangentStart: tangentA, tangentEnd: tangentB,
-                    contactGradeA: contactA, contactGradeB: contactB)))
+            bool? side = explicitSide ? Right : (bool?)null;
+            if (result == null && !Fit(Radius, side, limit, accept, out result) &&
+                (accept == null || !Fit(Radius, side, limit, null, out result)))
             {
                 Error = Slide ? "Move either point farther along the road or reverse the loop." :
                     "Move either point farther along the road or allow the ends to slide.";

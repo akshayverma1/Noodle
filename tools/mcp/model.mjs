@@ -110,6 +110,25 @@ function structure(route,curve,site) {
     if (Math.max(...values)<=-2*limit && Math.min(...values)<=-3*limit) return "tunnel";
     return "surface";
 }
+// Compare the shared portion of a fork with the ground before construction.
+// The game can leave small patches of terrain through a long recessed node.
+// Keep the measurements separate from clearance and the player's grade limits.
+function groundOffset(j,site) {
+    let low, min=Infinity, max=-Infinity;
+    for (const arm of j.approaches) for (const c of arm.curves) {
+        const n=Math.max(1,Math.ceil(length(c)/4));
+        for (let i=0;i<=n;i++) {
+            const p=at(c,i/n);
+            if (!site.flat && (Math.abs(p.x-site.center.x)>site.radius || Math.abs(p.z-site.center.z)>site.radius))
+                return;
+            const offset=p.y-sample(site,p);
+            if (offset<min) { min=offset; low=p; }
+            max=Math.max(max,offset);
+        }
+    }
+    if (low) return {min:round(min),max:round(max),low:position(low)};
+}
+
 function materialize(routes,site,pass,analysis,fixes,edits) {
     const nodes = [], sections = [], paths = [], index = new Map();
     function node(p,link) {
@@ -155,7 +174,7 @@ function materialize(routes,site,pass,analysis,fixes,edits) {
         const {id,network,mode,width,existing,estimatedWidth,solvers} = route;
         if (existing) {
             paths.push({id,network,mode,width,length:round(route.length),existing:true,
-                edges:route.pieces.map(p=>({edge:p.edge,reverse:p.reverse,curve:p.curve}))});
+                edges:route.pieces.map(p=>({edge:p.edge,reverse:p.reverse,width:p.width,curve:p.curve}))});
             continue;
         }
         const initial = sections.length;
@@ -186,7 +205,8 @@ function materialize(routes,site,pass,analysis,fixes,edits) {
     return {schema:"noodle.network/1",units:"m",axes:{x:"east",z:"north",y:"up",bearing:"clockwise from north"},
         city:site.city,site:site.flat ? {ground:site.ground} : {center:site.center,radius:site.radius},
         leftHandTraffic:site.leftHandTraffic,routes:paths,nodes,sections,
-        changes:pass.changes,junctions:fixes,crossings:analysis.crossings,issues:analysis.issues};
+        changes:pass.changes,junctions:fixes.map(j=>({...j,groundOffset:groundOffset(j,site)})),
+        crossings:analysis.crossings,issues:analysis.issues};
 }
 
 export async function design(input,site=flat()) {

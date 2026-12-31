@@ -44,6 +44,15 @@ export async function checkPicker(catalog, state, render) {
             return;
         }
         const content = rect(one(".noodle-editor .noodle-content"));
+        if (!state.mode && !state.historyReview && one(".noodle-connect")) {
+            const choices = all(".noodle-connect .noodle-shape-row button");
+            check(choices.map(b => b.textContent).join("|") === "Best fit|Curve|Straight|Loop", "Missing Connect shape");
+            for (const b of choices) {
+                const label = rect(b.querySelector("span")), box = rect(b);
+                check(label.width > 0 && label.left >= box.left - 1 && label.right <= box.right + 1 &&
+                    box.left >= content.left - 1 && box.right <= content.right + 1, "Clipped shape " + b.textContent);
+            }
+        }
         edge(rect(switches).left - content.left, 14 * rem, "Left panel padding");
         const first = one(".noodle-editor .noodle-content > :first-child");
         edge(rect(first).top - content.top, 14 * rem, "Top inset in tool " + state.mode);

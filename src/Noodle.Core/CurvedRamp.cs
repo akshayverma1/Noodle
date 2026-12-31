@@ -10,11 +10,24 @@ namespace Noodle.Core
         // is distance along that road, not distance along its first tangent.
         public static bool TryFollow(IReadOnlyList<LanePose[]> guide, double mouth, double offset,
             double taper, double halfWidth, out ParallelFork fork, double approachDegrees = 0,
-            bool clearJunction = false, double? grade = null, double? rise = null)
+            bool clearJunction = false, double? grade = null, double? rise = null,
+            IReadOnlyList<double> connectedOffsets = null)
         {
             fork = null;
-            if (!(halfWidth >= 0) || !LanePose.Finite(mouth) || !LanePose.Finite(grade ?? 0) ||
-                !LanePose.Finite(rise ?? 0) || !ConnectPath.TryFromBeziers(guide, out var road)) return false;
+            if (guide == null || !(halfWidth >= 0) || !LanePose.Finite(mouth) || !LanePose.Finite(grade ?? 0) ||
+                !LanePose.Finite(rise ?? 0)) return false;
+            // Only a surveyed run with known shared nodes can cross a stagger
+            // between road centres. The new ramp itself must be continuous.
+            ConnectPath road;
+            if (connectedOffsets != null)
+            {
+                if (connectedOffsets.Count != guide.Count) return false;
+                // Pitched decks can stagger the mouths vertically too. The
+                // surveyed profile may jump, the finished ramp never can.
+                road = ConnectPath.ExistingProfile(guide);
+                if (road == null) return false;
+            }
+            else if (!ConnectPath.TrySurvey(guide, out road)) return false;
             taper = Min(taper, road.Length);
             double run = road.Length - taper;
             if (run < .001) { taper = road.Length; run = 0; }
@@ -27,26 +40,88 @@ namespace Noodle.Core
             // An offset of a cubic is generally not a cubic. Transform its
             // derivative too, then subdivide where the intermediate gap or
             // heading would drift. This also handles a taper across a seam.
-            bool Project(NativeSegment local, double t, out LanePose p, out double dz)
+            // Use metres along the guide for both the taper and parallel run.
+            // Recovered x need not be linear after nearby cubics are joined.
+            bool OffsetAt(double s, int i, out LanePose p, out double dz)
             {
-                var point = local.At(t, out double speed);
-                var axis = road.At(point.X);
-                double scale = ParallelFit.OffsetScale(axis, point.Y);
-                double dx = speed * point.Tx, dy = speed * point.Ty;
-                p = new LanePose(axis.X - axis.Ty * point.Y, axis.Y + axis.Tx * point.Y,
-                    matchHeight ? axis.Z : road.At(0).Z, dx * scale * axis.Tx - dy * axis.Ty,
-                    dx * scale * axis.Ty + dy * axis.Tx);
-                dz = matchHeight ? dx * road.GradeAt(point.X) * .01 : 0;
-                return p.IsValid && dx > 0 && scale > halfWidth * Abs(axis.Curvature) && LanePose.Finite(dz);
+                double y = connectedOffsets?[i] ?? offset, dy = 0;
+                if (s < taper)
+                {
+                    int j = 0;
+                    while (j + 1 < lateral.Segments.Count && lateral.Segments[j].D.X < s) ++j;
+                    var section = lateral.Segments[j];
+                    double t = (s - section.A.X) / (section.D.X - section.A.X);
+                    var point = section.At(t, out double speed);
+                    for (int step = 0; step < 4 && Abs(point.X - s) > 1e-7; ++step)
+                    {
+                        t = Max(0, Min(1, t + (s - point.X) / (point.Tx * speed)));
+                        point = section.At(t, out speed);
+                    }
+                    y += point.Y - offset;
+                    dy = point.Ty / point.Tx;
+                }
+                var axis = road.At(s);
+                double scale = ParallelFit.OffsetScale(axis, y);
+                p = new LanePose(axis.X - axis.Ty * y, axis.Y + axis.Tx * y,
+                    matchHeight ? axis.Z : road.At(0).Z, scale * axis.Tx - dy * axis.Ty,
+                    scale * axis.Ty + dy * axis.Tx);
+                dz = matchHeight ? road.GradeAt(s) * .01 : 0;
+                return p.IsValid && scale > halfWidth * Abs(axis.Curvature) && LanePose.Finite(dz);
             }
             LanePose Handle(LanePose p, double dz, double fraction) =>
                 new LanePose(p.X + p.Tx * fraction, p.Y + p.Ty * fraction, p.Z + dz * fraction, 1, 0);
 
-            bool Fit(NativeSegment local, double from, double to, int depth)
+            // Offsetting two slightly different headings leaves a gap or
+            // overlap at their node. Ease across just that neighbourhood,
+            // keeping the actual offsets, grades and directions on both sides.
+            var ends = new double[guide.Count];
+            var blends = new (double reach, NativeSegment curve)[guide.Count];
+            for (int i = 0; i < guide.Count; ++i)
+            {
+                var section = road.SurveySection(i);
+                ends[i] = section.End;
+                if (i == 0) continue;
+                double seam = section.Start;
+                var a = road.At(seam);
+                var b = section.First;
+                double turn = Sqrt((a.Tx - b.Tx) * (a.Tx - b.Tx) + (a.Ty - b.Ty) * (a.Ty - b.Ty));
+                double shift = a.DistanceTo(b) + Abs((connectedOffsets?[i] ?? offset) - (connectedOffsets?[i - 1] ?? offset));
+                if (turn < 1e-5 && shift < .001 && Abs(a.Z - b.Z) < .001 &&
+                    Abs(a.Curvature - b.Curvature) * Abs(offset) < .001 &&
+                    (!matchHeight || Abs(road.GradeAt(seam) - road.GradeAt(seam + .0001)) < .05)) continue;
+                double room = Min(section.End - seam, seam - (i == 1 ? 0 : ends[i - 2]));
+                double heightStep = matchHeight ? Abs(a.Z - b.Z) : 0;
+                double reach = Min(.48 * room, Min(40, 6 + 120 * turn + 8 * Sqrt(shift) + 12 * heightStep));
+                if (!OffsetAt(seam - reach, i - 1, out var l, out var zl) ||
+                    !OffsetAt(seam + reach, i, out var r, out var zr)) return false;
+                blends[i] = (reach, new NativeSegment(new[] {
+                    l, Handle(l, zl, 2 * reach / 3), Handle(r, zr, -2 * reach / 3), r }));
+            }
+
+            bool Project(double s, out LanePose p, out double dz)
+            {
+                int i = System.Array.BinarySearch(ends, s);
+                if (i < 0) i = Min(~i, ends.Length - 1);
+                for (int j = Max(i, 1); j <= Min(i + 1, ends.Length - 1); ++j)
+                {
+                    var (reach, curve) = blends[j];
+                    double d = s - ends[j - 1];
+                    if (reach == 0 || Abs(d) > reach) continue;
+                    double t = .5 * (1 + d / reach);
+                    var q = curve.At(t, out double speed);
+                    speed /= 2 * reach;
+                    p = new LanePose(q.X, q.Y, q.Z, q.Tx * speed, q.Ty * speed);
+                    dz = speed * curve.GradeAt(t) * .01;
+                    return p.IsValid && !q.FoldsInsideEdge(2 * halfWidth) && LanePose.Finite(dz);
+                }
+                return OffsetAt(s, i, out p, out dz);
+            }
+
+            bool Fit(double from, double to, int depth)
             {
                 if (curves.Count >= NativeFit.MaxSegments * 2 ||
-                    !Project(local, from, out var a, out double za) ||
-                    !Project(local, to, out var b, out double zb)) return false;
+                    !Project(from, out var a, out double za) ||
+                    !Project(to, out var b, out double zb)) return false;
                 double span = to - from;
                 var controls = new[] { a, Handle(a, za, span / 3), Handle(b, zb, -span / 3), b };
                 var fit = new NativeSegment(controls);
@@ -54,7 +129,7 @@ namespace Noodle.Core
                 for (int i = 1; i < 16 && !split; ++i)
                 {
                     double t = i / 16d;
-                    if (!Project(local, from + span * t, out var q, out _)) return false;
+                    if (!Project(from + span * t, out var q, out _)) return false;
                     var trial = fit.At(t);
                     double sin = Abs(q.Tx * trial.Ty - q.Ty * trial.Tx) / Sqrt(q.Tx * q.Tx + q.Ty * q.Ty);
                     split = !trial.IsValid || trial.DistanceTo(q) > .018 || Abs(trial.Z - q.Z) > .02 ||
@@ -62,19 +137,17 @@ namespace Noodle.Core
                 }
                 if (!split) { curves.Add(controls); return true; }
                 double mid = (from + to) / 2;
-                return depth < 9 && Fit(local, from, mid, depth + 1) && Fit(local, mid, to, depth + 1);
+                return depth < 9 && Fit(from, mid, depth + 1) && Fit(mid, to, depth + 1);
             }
 
             foreach (var section in lateral.Segments)
-                if (!Fit(section, 0, 1, 0)) return false;
+                if (!Fit(section.A.X, section.D.X, 0)) return false;
             int mark = curves.Count;
             if (run > 0)
             {
-                LanePose Point(double u) => new LanePose(taper + u * run, offset, 0, 1, 0);
-                var line = new NativeSegment(new[] { Point(0), Point(1d / 3), Point(2d / 3), Point(1) });
                 int count = (int)Ceiling(run / NativeFit.MaxLength);
                 for (int j = 0; j < count; ++j)
-                    if (!Fit(line, (double)j / count, (double)(j + 1) / count, 0)) return false;
+                    if (!Fit(taper + run * j / count, taper + run * (j + 1) / count, 0)) return false;
             }
             var chosen = SpanReduction.Reduce(curves, i => i == mark, out var index, halfWidth, .022);
             if (chosen.Length > NativeFit.MaxSegments) return false;

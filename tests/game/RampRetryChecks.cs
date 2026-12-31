@@ -58,6 +58,7 @@ namespace Noodle.Mod
     {
         private Bezier4x3 retryBend;
         private Bezier4x3 followBend;
+        private float3 followFirst, followLast;
 
         // Test transient links without waiting for a real city's cleanup pass.
         private void CheckReplacementData()
@@ -189,11 +190,13 @@ namespace Noodle.Mod
             }
 
             editorChecks.Enqueue(("Empty upgrade data and live attachments", 0, step => CheckReplacementData()));
-            foreach (bool bend in new[] { false, true })
+            foreach (var road in new[] { "straight", "bend", "chain" })
             {
+                bool bend = road == "bend", chain = road == "chain";
                 float3 end = default;
                 float2 direction = default;
-                editorChecks.Enqueue((bend ? "Follow a highway bend to an interior B with a 0.5 m gap" :
+                editorChecks.Enqueue((chain ? "Follow three turning sections across two changes in heading" :
+                    bend ? "Follow a highway bend to an interior B with a 0.5 m gap" :
                     "Follow a highway across three sections to an interior B", 33, step =>
                 {
                     if (step == 0)
@@ -202,8 +205,8 @@ namespace Noodle.Mod
                         tool.Command("reset");
                         tool.Command("defaults");
                         anarchy(true);
-                        var edge = GradeEdge(bend ? retryBend.a : EditorRow(0, 0), true);
-                        var target = bend ? edge : GradeEdge(EditorRow(3, 0), false);
+                        var edge = GradeEdge(chain ? followFirst : bend ? retryBend.a : EditorRow(0, 0), true);
+                        var target = bend ? edge : GradeEdge(chain ? followLast : EditorRow(3, 0), false);
                         var c = em.GetComponentData<Game.Net.Curve>(target).m_Bezier;
                         end = MathUtils.Position(c, .88f);
                         direction = math.normalize(MathUtils.Tangent(c.xz, .88f));
@@ -228,6 +231,7 @@ namespace Noodle.Mod
                             throw new Exception("The ramp missed its chosen gap or the tangent at B");
                         if (!d.FollowHeight || Math.Abs(p.Z-end.y) > .05)
                             throw new Exception("The ramp did not match the height at B");
+                        tool.CheckFollowGrip(desired, direction);
                         tool.Command("set-grade:4");
                     }
                     if (step == 33)

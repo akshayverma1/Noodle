@@ -1372,6 +1372,20 @@ namespace Noodle.AdapterTests
             sweep.Edit("loop");
             Check(sweep.Path?.Crossing != null && Joins(sweep), "Loop explicitly adds a crossing");
             sweep.Edit("curve");
+            var originalGrip = sweep.Path.BendPoint;
+            sweep.MoveBend(sweep.Path, -4, 12);
+            var placed = sweep.Path.BendPoint;
+            Check(Near(placed.X, originalGrip.X + 4 * originalGrip.Ty + 12 * originalGrip.Tx) &&
+                Near(placed.Y, originalGrip.Y - 4 * originalGrip.Tx + 12 * originalGrip.Ty) && Joins(sweep),
+                "Drag a return bend forward and sideways while holding both contacts");
+            sweep.ResetValues();
+            Check(Near(sweep.BendAlong, 0) && Near(sweep.Path.BendPoint.X, originalGrip.X) &&
+                Near(sweep.Path.BendPoint.Y, originalGrip.Y), "Reset the free bend");
+            sweep.Edit("set-bend:-4");
+            sweep.Edit("set-bendAlong:12");
+            Check(Near(sweep.Path.BendPoint.X, placed.X) && Near(sweep.Path.BendPoint.Y, placed.Y) && Joins(sweep),
+                "The two Connect inputs reproduce the same bend as dragging the handle");
+            sweep.ResetValues();
             sweep.Edit("bend+");
             Check(sweep.Bend > 0 && sweep.Path?.Crossing == null && Joins(sweep),
                 "Manual Curve and Bend preserve the two picks");
@@ -1517,6 +1531,26 @@ namespace Noodle.AdapterTests
             arms.MoveCentre(centerB.X - 8, centerB.Y, false);
             Twin();
             Check(arms.CanResetValues, "Dragging a loop approach enables reset");
+            // Simulate a hard limit on one coordinate, then drag along it
+            // without first walking the mouse back from the rejected point.
+            double px = 0, py = 0;
+            bool Limit(double x, double y)
+            {
+                if (y > 3) return false;
+                (px, py) = (x, y);
+                return true;
+            }
+            Check(ConnectSession.DragWithin(-9, 100, Limit) && Near(px, -9) && py > 2.94 && py <= 3,
+                "A diagonal drag slides along the first limit");
+            Check(LoopSolver.TryBendCentre(arms.Path, false, out var initialGrip, out _), "Lost exit grip");
+            arms.MoveCentre(initialGrip.X - 700, initialGrip.Y, false);
+            Twin();
+            Check(LoopSolver.TryBendCentre(arms.Path, false, out var limitGrip, out _) &&
+                limitGrip.X < initialGrip.X - 1 && limitGrip.X > initialGrip.X - 699, "Overshoot stops at a reachable bend");
+            arms.MoveCentre(limitGrip.X + 2, limitGrip.Y, false);
+            Twin();
+            Check(LoopSolver.TryBendCentre(arms.Path, false, out var insideGrip, out _) &&
+                Near(insideGrip.X, limitGrip.X + 2), "The next stroke moves away from the limit immediately");
             arms.ResetValues();
             Twin();
             Check(!arms.CanResetValues && arms.Loop && arms.A == a && arms.B == opposite &&
