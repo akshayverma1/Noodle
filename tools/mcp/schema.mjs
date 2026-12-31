@@ -25,9 +25,11 @@ export const bendOffset = {
     bend: number.optional().describe("Shift the middle of the curve in metres, positive to the right in travel order."),
     bendAlong: number.optional().describe("Move the bend along its middle tangent in metres. Combine with bend for a free two-axis adjustment.")
 };
+export const balance = z.enum(["auto", "add", "keep", "remove"]).optional()
+    .describe("Auto uses a dedicated lane for each ramp lane where possible. Add widens the common side, keep shares lanes, remove narrows the through side.");
 const connection = {
     ...link, network: network.optional(), a: z.int().positive().optional(), b: z.int().positive().optional(),
-    keepLanes: flag, angle: number.optional()
+    keepLanes: flag, balanceA: balance, balanceB: balance, angle: number.optional()
 };
 const arm = { ...consent, from: anchor, lanes: z.int().positive().optional(), gap: number.optional(),
     taper: number.positive().optional(), run: number.nonnegative().optional(), rise: number.optional() };
@@ -54,7 +56,7 @@ export const step = z.discriminatedUnion("kind", [
     op("ramp", { ...arm, side, entry: flag, separateBarriers: flag, network: network.optional(), rampAngle: number.optional(),
         followTo:anchor.optional().describe("Point B on the through road. Follow its bends and height to B. This replaces run and rampAngle."),
         grade:number.optional().describe("Set the ramp grade after the level taper. Positive raises the free end. Overrides matching the main route's height."),
-        balance: z.enum(["auto", "add", "keep", "remove"]).optional() }),
+        balance }),
     op("divide", arm),
     op("merge", { ...link, network: network.optional(), taper: number.positive().optional(), run: number.nonnegative().optional() }),
     op("parallel", { ...link, gap: number.optional(), side, reverse: flag }),

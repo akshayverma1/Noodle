@@ -701,14 +701,14 @@ function laneTip(s, end) {
         const name = changing === 1 ? "Lane " + selected : "Lanes " + range(selected, count, changing);
         return name + (exit ? changing === 1 ? " ends" : " end" : changing === 1 ? " begins" : " begin") + " at " + end + ".";
     }
-    const n = s.connectorLanes, merge = !exit && s.alongB && s.changeB > 0 && s.mergeLane > 0;
+    const n = s.connectorLanes, lane = exit ? s.exitLane : s.mergeLane;
     const first = s["firstLane" + end];
     if (first > 0) return end + " uses lanes " + first + "–" + (first + n - 1) + " of " + count + ".";
-    const total = merge ? count + s.changeB : count;
-    const group = n > 1 && (merge ? s.changeB : -s.changeA) === n;
-    if (group && (merge || exit && s.alongA))
-        return (merge ? "Merge lanes " : "Exit lanes ") + range(merge ? s.mergeLane : selected, total, n) + " of " + total + ".";
-    if (merge) return "Merge into lane " + s.mergeLane + " of " + total + ".";
+    const change = s["along" + end] ? s["change" + end] : 0;
+    const total = count + Math.max(0, change);
+    if (n > 1 && Math.abs(change) === n)
+        return (exit ? "Exit lanes " : "Merge lanes ") + range(lane || selected, total, n) + " of " + total + ".";
+    if (change > 0 && lane > 0) return (exit ? "Exit from lane " : "Merge into lane ") + lane + " of " + total + ".";
     return end + " uses lane " + selected + " of " + count + ".";
 }
 function roadControl(s, c, id, open, compact = false) {
@@ -833,7 +833,7 @@ function laneChanges(s, c, open) {
             roadControl(s, c, "after" + id, open, true));
     }
     const balanceTip = ["A", "B"].filter(id => s["along" + id]).map(id =>
-        changeTip(id, s.balanced ? s["change" + id] : id === "A" ? -n : n)).join(" ");
+        changeTip(id, s.balanced ? s["change" + id] : n)).join(" ");
     return div("noodle-block", div("noodle-row noodle-section-title", div("noodle-label", "Lane maths"),
         pressButton(named("balance", "Balance"), s.balanced ? "keep" : "balance", s.balanced, "noodle-quiet noodle-balance",
             s.balanced ? balanceTip + " Turn off to keep the original lanes." : s.canBalance ? balanceTip
@@ -1269,7 +1269,7 @@ function network(s, c, open) {
     const action = s.rampChange, laneCount = n === 1 ? "a lane" : lanes(n);
     const change = s.onRamp ? "after the merge" : "before the exit";
     const floor = split ? s.gapFloor ?? 0 : 0;
-    const first = split && (s.path || s.rail || s.sharedRamp) ? null : roadControl(s, c, "firstRoad", open, "role");
+    const first = split && (s.path || s.rail) ? null : roadControl(s, c, "firstRoad", open, "role");
     const second = roadControl(s, c, "secondRoad", open, "role");
     const follow = split && (s.canFollow || s.followRamp) ? row(s.onRamp ? "Before the merge" : "After the split", toggle(
         option("Straight", "freeRamp", !s.followRamp, "Set the branch angle and length of the straight section."),
@@ -1296,9 +1296,9 @@ function network(s, c, open) {
                     if (s.secondChoice) set("secondRoad", s.secondChoice);
                 },
                 tip: "Choose how many lanes leave or join the main road. The ramp type updates to match." }),
-            s.sharedRamp ? div("noodle-summary", "Shared ramp · Keep both approaches") : div("noodle-row noodle-policy-heading", div("noodle-label", "Main road lanes"), div("noodle-summary", main)),
-            s.sharedRamp ? null : div("noodle-row noodle-policy", toggle(
-                option("Auto", "ramp-auto", action === 2, "Use a regular road with the right lane count. If none is available, keep the main road and share its outside lane."),
+            div("noodle-row noodle-policy-heading", div("noodle-label", "Main road lanes"), div("noodle-summary", main)),
+            div("noodle-row noodle-policy", toggle(
+                option("Auto", "ramp-auto", action === 2, "Use lanes that already begin or end here, or add " + laneCount + " " + change + ". Share a lane if no wider road fits."),
                 option("Add " + n, "ramp-add", action === 1, "Widen the main road by " + laneCount + " " + change + "."),
                 option("Keep", "ramp-keep", action === 0, "Keep the main road the same width. Through traffic can share the ramp lane."),
                 option("Remove " + n, "ramp-remove", action === -1, "Use " + laneCount + " for the ramp by narrowing the main road " +

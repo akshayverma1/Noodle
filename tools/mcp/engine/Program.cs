@@ -56,7 +56,8 @@ record Request(string Kind, Point[]? Points, Point[][]? Curves, double Width = 1
         {
             var q = AlignmentQuality.Measure(Survey());
             return new { radius = double.IsFinite(q.Radius) ? (double?)q.Radius : null,
-                q.Variation, q.Turn, q.Sweep, q.Reversals, cost = q.Cost(Preference) };
+                q.Variation, q.Turn, q.Sweep, q.Reversals, counterTurn = q.CounterTurn * 180 / Math.PI,
+                cost = q.Cost(Preference) };
         }
         if (Kind == "move")
         {
@@ -119,11 +120,9 @@ record Request(string Kind, Point[]? Points, Point[][]? Curves, double Width = 1
         string solver;
         bool adjusted = Bend != 0 || BendAlong != 0;
         bool auto = Auto && !Straight && Kind == "connect" && p.Length == 2;
-        if (auto)
-        {
-            AlignmentSolver.TryConnect(a, b, out path, Preference, Entry ?? 0, Eased, gradeLimit: Limit);
-            if (adjusted && path != null) path.TryMoveBend(Bend, BendAlong, out path);
-        }
+        if (p.Length == 2 && Kind == "connect")
+            AlignmentSolver.TryJoin(a, b, out path, auto, Straight, Preference, Entry ?? 0, Eased, Bend, BendAlong,
+                gradeLimit: Limit);
         if (Kind == "loop" || auto && !adjusted && AllowLoop &&
             (path == null || Math.Abs(a.Z - b.Z) * 100 > Limit * path.Length))
         {
@@ -143,11 +142,9 @@ record Request(string Kind, Point[]? Points, Point[][]? Curves, double Width = 1
         if (path?.IsLoop == true) solver = "LoopSolver";
         else
         {
-            if (path != null) solver = "AlignmentSolver";
-            else if (!auto && p.Length == 2 && ConnectSolver.TrySolve(a, b, out path, Straight, Entry ?? 0, Bend, Eased, along: BendAlong))
-                solver = "ConnectSolver";
-            else if (!adjusted && ThroughSolver.TrySolve(p.Select(x => x.Pose(bearing)).ToArray(),
-                out path, Eased, lockStart: p[0].Bearing.HasValue, lockEnd: p[^1].Bearing.HasValue, straight: StraightSpans))
+            if (path != null) solver = auto ? "AlignmentSolver" : "ConnectSolver";
+            else if (!adjusted && AlignmentSolver.TryGuided(p.Select(x => x.Pose(bearing)).ToArray(),
+                out path, Preference, Eased, lockStart: p[0].Bearing.HasValue, lockEnd: p[^1].Bearing.HasValue, straight: StraightSpans))
                 solver = "ThroughSolver";
             else throw new ArgumentException("The end directions cannot be joined with this bend. Allow more room or specify a point to pass through.");
             var target = Rise.HasValue ? a.Z + Rise.Value : Grade is double grade && grade != 0 ? a.Z + grade * path.Length / 100 : b.Z;

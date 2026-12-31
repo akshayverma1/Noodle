@@ -2,8 +2,9 @@
 // so a mark on a preview is also a valid location for a subsequent edit.
 import { createCanvas } from "@napi-rs/canvas";
 import { distance, sample, depth, round } from "./site.mjs";
+import { laneDividers,laneLabels,laneSchedule } from "./lane-labels.mjs";
 
-const width = 1200, size = 1152, x0 = 24, y0 = 80, height = y0+size+90;
+const width = 1200, size = 1152, x0 = 24, y0 = 80, bottom = y0+size+90;
 const ink = "#0e1c26", paper = "#edf3ef", muted = "#a7b8bf";
 const palette = {
     road:paper, elevated:"#ffb267", tunnel:"#cfabff", rail:"#55dafa", path:"#a6e68e",
@@ -55,12 +56,16 @@ function terrainLayer(site,center,radius) {
     return {layer,min:round(min),max:round(max),contour};
 }
 
-export function renderMap(site,curves=[],frame=site,issues=[]) {
+export function renderMap(site,curves=[],frame=site,issues=[],routes=[]) {
     const {center,radius} = frame;
     if (!Number.isFinite(2*radius) || !Number.isFinite(size/radius) || radius<=0)
         throw new Error("Choose a map with a positive width.");
     const scale = size/(2*radius);
     const point = p=>[x0+size/2+(p.x-center.x)*scale,y0+size/2-(p.z-center.z)*scale];
+    const schedule=laneSchedule(curves,routes);
+    // Keep every lane change, including runs hidden under another road.
+    // For city-scale imports beyond a raster canvas, SVG keeps all rows.
+    const height=bottom+schedule.height<=16384 ? bottom+schedule.height : bottom;
     const canvas = createCanvas(width,height), ctx = canvas.getContext("2d");
     function label(text,x,y,font=16,fill=paper,align="left") {
         ctx.font = (font>18?"bold ":"")+font+"px Segoe UI, sans-serif";
@@ -111,6 +116,8 @@ export function renderMap(site,curves=[],frame=site,issues=[]) {
                 stroke(r,color+"55",w);
                 stroke(r,color,Math.max(2,w*.56),[7,8]);
             } else stroke(r,color,w);
+            if (!existing) for (const line of laneDividers(r,site.leftHandTraffic,scale))
+                stroke(line,ink+"9e",line.median?1.25:.7,line.median?[]:[4,5]);
             if (existing || r.structure==="tunnel" || Boolean(r.forward)===Boolean(r.back) ||
                 distance(r.curve[0],r.curve[3])*scale<Math.max(32,w*4) || w<5) continue;
             const [a,b,c,d] = r.curve.map(point);
@@ -133,6 +140,25 @@ export function renderMap(site,curves=[],frame=site,issues=[]) {
         ctx.lineWidth=2*stroke.radius*scale;
         ctx.lineCap="round"; ctx.setLineDash([]); ctx.strokeStyle="#4dcdff51"; ctx.stroke();
     }
+    for (const tag of laneLabels(curves,site.roads,point,[x0,y0,x0+size,y0+size],issues)) {
+        const {x,y,w,angle,d,text,context}=tag;
+        ctx.save();
+        if (context && curves.length) ctx.globalAlpha=.76;
+        ctx.translate(x,y); ctx.rotate(angle);
+        ctx.setLineDash([]);
+        const stroke=context ? "#afc4c9" : "#ffdf9e";
+        if (d) {
+            ctx.beginPath(); ctx.moveTo(0,-d); ctx.lineTo(0,0);
+            ctx.strokeStyle=ink; ctx.lineWidth=3; ctx.stroke();
+            ctx.strokeStyle=stroke; ctx.lineWidth=1.25; ctx.stroke();
+            ctx.fillStyle=ink; ctx.beginPath(); ctx.arc(0,-d,3,0,Math.PI*2); ctx.fill();
+        }
+        ctx.beginPath(); ctx.roundRect(-w,-10,w*2,20,6);
+        ctx.fillStyle=ink; ctx.fill();
+        ctx.strokeStyle=stroke; ctx.lineWidth=1; ctx.stroke();
+        label(text,0,5,14,context?stroke:paper,"center");
+        ctx.restore();
+    }
     for (const issue of issues) {
         const [x,y] = point(issue.at);
         ctx.beginPath(); ctx.arc(x,y,13,0,2*Math.PI);
@@ -151,12 +177,23 @@ export function renderMap(site,curves=[],frame=site,issues=[]) {
         label(name,left+24,baseline);
         left+=ctx.measureText(name).width+48;
     }
-    label("Dashed lines run underground",x0,baseline+31,15,muted);
+    label("←2  3→   Lanes in each direction      ·      Dashed lines run underground",x0,baseline+31,15,muted);
     label("Centre   "+round(center.x)+"   /   "+round(center.z),width-x0,baseline+31,15,muted,"right");
     const end = width-x0, start = end-grid*scale;
     ctx.fillStyle=paper; ctx.fillRect(start,baseline-7,end-start,3);
     ctx.fillRect(start,baseline-13,2,9); ctx.fillRect(end-2,baseline-13,2,9);
     label(grid+" m",start-8,baseline,16,paper,"right");
+    if (height>bottom) {
+        label("Road lanes",x0,bottom+20,19);
+        label("From the start of each route   ·   ← back   /   forward →",x0+135,bottom+20,16,muted);
+        for (const {id,text,range,x,y} of schedule.rows) {
+            ctx.font="16px Segoe UI, sans-serif";
+            ctx.textAlign="left"; ctx.fillStyle=paper;
+            ctx.fillText(id,x0+x,bottom+y,287);
+            label(range,x0+x+447,bottom+y,16,muted,"right");
+            label(text,x0+x+535,bottom+y,16,"#ffdf9e","right");
+        }
+    }
     const landmarks = [
         {u:x0,v:y0,world:{x:center.x-radius,z:center.z+radius}},
         {u:x0+size,v:y0+size,world:{x:center.x+radius,z:center.z-radius}}

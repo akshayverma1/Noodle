@@ -323,6 +323,33 @@ async function run(task) {
             await plan(task,trace.steps);
             break;
         }
+        case "lanes": {
+            // A fresh test pad. Check the city after placement, independently
+            // of the counts returned by the planning layer.
+            for (const manual of [false,true]) {
+                const z=manual?230:-230, label=manual?"explicit":"automatic";
+                const [a,b]=await plan(label+"-roads",[
+                    draw(highway,p(-310,z+54),p(-190,z+54)),draw(highway,p(190,z-54),p(310,z-54))]);
+                const [ramp]=await plan(label+"-link",[{kind:"connect",network:"highway-1",
+                    from:edge(a.edges.at(-1),.5),to:edge(b.edges[0],.5),a:2,b:1,
+                    ...manual?{balanceA:"remove",balanceB:"keep"}:{}}]);
+                assert.ok(ramp.applied);
+                const {roads}=await call("survey",{center:center(),radius:450,samples:5},label+"-survey");
+                const arms=new Map();
+                for (const e of roads) {
+                    if (e.mode!=="road" || Math.abs(e.curve[0].z-p(0,z).z)>115) continue;
+                    for (const [n,forward,back] of [[e.start,e.forward,e.back],[e.end,e.back,e.forward]]) {
+                        if (!arms.has(n)) arms.set(n,[]);
+                        arms.get(n).push(back-forward);
+                    }
+                }
+                const forks=[...arms.values()].filter(group=>group.length===3).map(g=>g.sort((a,b)=>b-a));
+                assert.ok(forks.some(g=>String(g)===(manual?"2,-1,-1":"3,-1,-2")),JSON.stringify(forks));
+                assert.ok(forks.some(g=>String(g)===(manual?"2,1,-2":"2,1,-3")),JSON.stringify(forks));
+                console.log("PASS "+label+" lane counts at A and B",forks);
+            }
+            break;
+        }
         case "connect": {
             const [a,b] = await plan("ends",[draw(highway,p(-188,-30),p(-100,-30)),draw(highway,p(100,30),p(188,30))]);
             await plan(task,[{ kind:"connect", from:edge(a.edges.at(-1),1), to:edge(b.edges[0],0), bend:5 }]);

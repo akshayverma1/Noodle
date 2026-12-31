@@ -75,7 +75,7 @@ namespace Noodle.Core
             // overlap at their node. Ease across just that neighbourhood,
             // keeping the actual offsets, grades and directions on both sides.
             var ends = new double[guide.Count];
-            var blends = new (double reach, NativeSegment curve)[guide.Count];
+            var seams = new List<(double At, double Reach)>();
             for (int i = 0; i < guide.Count; ++i)
             {
                 var section = road.SurveySection(i);
@@ -85,36 +85,61 @@ namespace Noodle.Core
                 var a = road.At(seam);
                 var b = section.First;
                 double turn = Sqrt((a.Tx - b.Tx) * (a.Tx - b.Tx) + (a.Ty - b.Ty) * (a.Ty - b.Ty));
-                double shift = a.DistanceTo(b) + Abs((connectedOffsets?[i] ?? offset) - (connectedOffsets?[i - 1] ?? offset));
-                if (turn < 1e-5 && shift < .001 && Abs(a.Z - b.Z) < .001 &&
-                    Abs(a.Curvature - b.Curvature) * Abs(offset) < .001 &&
-                    (!matchHeight || Abs(road.GradeAt(seam) - road.GradeAt(seam + .0001)) < .05)) continue;
-                double room = Min(section.End - seam, seam - (i == 1 ? 0 : ends[i - 2]));
+                double left = connectedOffsets?[i - 1] ?? offset, right = connectedOffsets?[i] ?? offset;
+                double shift = ForkSolver.Offset(a, left).DistanceTo(ForkSolver.Offset(b, right));
                 double heightStep = matchHeight ? Abs(a.Z - b.Z) : 0;
-                double reach = Min(.48 * room, Min(40, 6 + 120 * turn + 8 * Sqrt(shift) + 12 * heightStep));
-                if (!OffsetAt(seam - reach, i - 1, out var l, out var zl) ||
-                    !OffsetAt(seam + reach, i, out var r, out var zr)) return false;
-                blends[i] = (reach, new NativeSegment(new[] {
-                    l, Handle(l, zl, 2 * reach / 3), Handle(r, zr, -2 * reach / 3), r }));
+                if (turn < 1e-5 && shift < .001 && heightStep < .001 &&
+                    Abs(a.Curvature * left - b.Curvature * right) < .001 &&
+                    (!matchHeight || Abs(road.GradeAt(seam) - road.GradeAt(seam + .0001)) < .05)) continue;
+                // A cubic side shift d over length L has peak curvature
+                // 6d/L^2 on straight approaches. Aim for a 200 m radius
+                // when space permits, even across short native subdivisions.
+                double reach = Min(40, Max(6 + 120 * turn + 12 * heightStep, Sqrt(300 * shift)));
+                seams.Add((seam, reach));
+            }
+
+            int Section(double s)
+            {
+                int i = System.Array.BinarySearch(ends, s);
+                return i < 0 ? Min(~i, ends.Length - 1) : i;
+            }
+
+            var blends = new (double Start, double End, NativeSegment Curve)[seams.Count];
+            for (int i = 0; i < seams.Count; i++)
+            {
+                var seam = seams[i];
+                // Borrow room on the other side when A or B clips one
+                // end. Ordinary cuts on the same shoulder need no buffer.
+                double lo = i == 0 ? 0 : (seams[i - 1].At + seam.At) / 2;
+                double hi = i + 1 == seams.Count ? road.Length : (seam.At + seams[i + 1].At) / 2;
+                double span = Min(hi - lo, 2 * seam.Reach);
+                double begin = Max(lo, Min(hi - span, seam.At - span / 2)), end = Min(hi, begin + span);
+                if (!(span > 0) || !OffsetAt(begin, Section(begin), out var l, out var zl) ||
+                    !OffsetAt(end, Section(end), out var r, out var zr)) return false;
+                blends[i] = (begin, end, new NativeSegment(new[] {
+                    l, Handle(l, zl, span / 3), Handle(r, zr, -span / 3), r }));
             }
 
             bool Project(double s, out LanePose p, out double dz)
             {
-                int i = System.Array.BinarySearch(ends, s);
-                if (i < 0) i = Min(~i, ends.Length - 1);
-                for (int j = Max(i, 1); j <= Min(i + 1, ends.Length - 1); ++j)
+                int lo = 0, hi = blends.Length;
+                while (lo < hi)
                 {
-                    var (reach, curve) = blends[j];
-                    double d = s - ends[j - 1];
-                    if (reach == 0 || Abs(d) > reach) continue;
-                    double t = .5 * (1 + d / reach);
+                    int mid = (lo + hi) / 2;
+                    if (blends[mid].End < s) lo = mid + 1;
+                    else hi = mid;
+                }
+                if (lo < blends.Length && blends[lo].Start <= s)
+                {
+                    var (begin, end, curve) = blends[lo];
+                    double t = (s - begin) / (end - begin);
                     var q = curve.At(t, out double speed);
-                    speed /= 2 * reach;
+                    speed /= end - begin;
                     p = new LanePose(q.X, q.Y, q.Z, q.Tx * speed, q.Ty * speed);
                     dz = speed * curve.GradeAt(t) * .01;
                     return p.IsValid && !q.FoldsInsideEdge(2 * halfWidth) && LanePose.Finite(dz);
                 }
-                return OffsetAt(s, i, out p, out dz);
+                return OffsetAt(s, Section(s), out p, out dz);
             }
 
             bool Fit(double from, double to, int depth)

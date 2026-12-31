@@ -103,6 +103,27 @@ namespace Noodle.Tests
                     connectedOffsets: new[] { 10.5, 12.5, 12.5, 14.5 }) &&
                 Abs(climbed.Path.At(climbed.Path.Length).Z - pitched.Last()[3].Z) < .001,
                 "Follow blends staggered heights without relaxing the checks on new curves");
+
+            // One lane appears just before B. The artificial subdivisions
+            // of the approach should not force a tight wiggle in the ramp.
+            LanePose[] Line(double x, double y, double end) => Enumerable.Range(0,4)
+                .Select(i => P(x + (end - x) * i / 3, y)).ToArray();
+            foreach (bool reverse in new[] { false, true })
+            foreach (int side in new[] { -1, 1 })
+            foreach (double tail in new[] { .5, 1, 16, 60 })
+            {
+                var parts = new[] { Line(0,0,38), Line(38,0,74), Line(74,0,76), Line(76,2 * side,76 + tail) };
+                var facing = reverse ? parts.Reverse().Select(c => c.Reverse().ToArray()).ToArray() : parts;
+                var offsets = new double[] { 12, 12, 12, 14 }.Select(q => q * side * (reverse ? -1 : 1)).ToArray();
+                if (reverse) Array.Reverse(offsets);
+                Check(ParallelFork.TryFollow(facing, offsets[0], offsets[0], 70, 4, out var follow,
+                    connectedOffsets: offsets), "Follow near the end of a widening");
+                var path = follow.Path;
+                Check(Abs(path.At(0).Y - (reverse ? 16 : 12) * side) < .001 &&
+                    Abs(path.At(path.Length).Y - (reverse ? 12 : 16) * side) < .001,
+                    "the widening kept both selected points");
+                Check(AlignmentQuality.Measure(path).Radius > 160, "the widening used the available approach");
+            }
         }
 
         private static void Reconnect()
@@ -125,6 +146,15 @@ namespace Noodle.Tests
                     fit.Segments.All(c => c.At(.5).Curvature * side > 0), "native turn changed direction");
                 Check(AlignmentSolver.TryConnect(a, b, out var best, 120, eased: eased) &&
                     AlignmentQuality.Measure(best).Variation < 1e-6, "Best fit flattened a continuous turn");
+                foreach (var target in new[] { 12d, 120d, 240d })
+                {
+                    Check(AlignmentSolver.TryJoin(a, b, out var direct, false, false, target, 0, eased) &&
+                        AlignmentQuality.Measure(direct).CounterTurn < 1e-7, "mode changed a direct curve");
+                    var guide = At(.35 * sweep);
+                    Check(AlignmentSolver.TryGuided(new[] { a, guide, b }, out var via, target, eased, true, true) &&
+                        via.Points.Any(p => p.DistanceTo(guide) < .001) &&
+                        AlignmentQuality.Measure(via).CounterTurn < 1e-7, "guided arc changed direction");
+                }
             }
             // A steadily tightening turn, then a genuine change of direction.
             // Both outcomes should respect what the two adjacent roads imply.
@@ -141,6 +171,11 @@ namespace Noodle.Tests
                     "curvature lost on noncircular gap");
                 Check(AlignmentQuality.Measure(path).Reversals == (sign < 0 ? 1 : 0),
                     "wrong number of steering changes");
+                var mark = path.At(.43 * path.Length);
+                Check(AlignmentSolver.TryGuided(new[] { a, mark, b }, out var through, 240, eased, true, true) &&
+                    through.Points.Any(p => p.DistanceTo(mark) < .001) &&
+                    AlignmentQuality.Measure(through).Reversals == (sign < 0 ? 1 : 0),
+                    "fixed guide introduced countersteering on a varying curve");
             }
         }
 

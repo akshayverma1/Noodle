@@ -232,7 +232,7 @@ namespace Noodle.Mod
                     else if (!ring)
                     {
                         test.Second = tool.Design.SecondPart;
-                        if (tool.Design.CommonCount != (index == 3 ? 1 : index == 0 || index >= 7 ? 3 : 4))
+                        if (tool.Design.CommonCount != (index == 3 ? 1 : index == 0 || index > 7 ? 3 : 4))
                             throw new Exception("Wrong common lane count");
                         if (index <= 1)
                         {
@@ -328,8 +328,8 @@ namespace Noodle.Mod
             var main = index >= 7 ? AtEnd(test.Pick.FarPosition, !entry) : AtEnd(entry ? p[0].m_Curve.d : p[0].m_Curve.a, !entry);
             var through = AtEnd(entry ? p[index >= 7 ? 0 : 1].m_Curve.a : p[test.Second - 1].m_Curve.d, entry);
             var ramp = AtEnd(entry ? p[test.Second].m_Curve.a : p[p.Length - 1].m_Curve.d, entry);
-            int count = index == 3 ? 1 : index == 0 || index >= 7 ? 3 : 4;
-            for (int i = 1; i <= (index == 3 ? 1 : index >= 7 ? 2 : 3); ++i)
+            int count = index == 3 ? 1 : index == 0 || index > 7 ? 3 : 4;
+            for (int i = 1; i <= (index == 3 ? 1 : index > 7 ? 2 : 3); ++i)
                 Route(entry ? through : main, entry ? main : through, $"A{i}->B{i}", suffix: "-through");
             Route(entry ? ramp : main, entry ? main : ramp, entry ? "A1->B" + count : "A" + count + "->B1");
         }

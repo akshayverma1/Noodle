@@ -306,6 +306,26 @@ namespace Noodle.Mod
             else
             {
                 RefreshCatalog();
+                // When several prefabs have the same lane counts, send the
+                // planner Noodle's choice. A stock street shouldn't widen
+                // into a gravel alley or a gate just because it sorted first.
+                var layouts = new HashSet<(bool highway, int lanes, int back)>();
+                var ambiguous = new HashSet<(bool highway, int lanes, int back)>();
+                foreach (var option in Highways.Entries)
+                    if (option.AutomaticRoad && !layouts.Add((option.Highway, option.Lanes, option.Back)))
+                        ambiguous.Add((option.Highway, option.Lanes, option.Back));
+                JArray Variants(HighwayCatalog.Entry road)
+                {
+                    if (!road.Road) return null;
+                    var names = new JArray();
+                    foreach (var (highway, lanes, back) in ambiguous)
+                        if (highway == road.Highway)
+                        {
+                            var variant = Highways.Variant(road.Prefab, lanes, back);
+                            if (variant != null) names.Add(variant.PrefabName);
+                        }
+                    return names;
+                }
                 foreach (var r in Highways.Entries)
                     if (Match(r.Name) || Match(r.PrefabName))
                     {
@@ -314,6 +334,14 @@ namespace Noodle.Mod
                             ["alias"] = r == Highways.PavementPath ? "path" :
                                 r.Lanes > 0 && r.Lanes <= 5 && Highways.Stock(r.Lanes) == r ? "highway-" + r.Lanes : null,
                             ["lanes"] = r.Lanes, ["back"] = r.Back, ["width"] = r.Width,
+                            ["automatic"] = r.AutomaticRoad, ["custom"] = r.Custom, ["variants"] = Variants(r),
+                            // In driver order on each carriageway. Retain
+                            // custom lane spacing and asymmetric shoulders.
+                            ["laneOffsets"] = r.Road && r.DrivingOffsets != null ? new JArray(r.DrivingOffsets) : null,
+                            ["backOffsets"] = r.Road && r.Back > 0 && (r.Reverse ? r.ForwardOffsets : r.BackwardOffsets) != null ?
+                                new JArray(r.Reverse ? r.ForwardOffsets : r.BackwardOffsets) : null,
+                            ["median"] = r.Road && r.Lanes > 0 && r.Back > 0 &&
+                                r.ForwardOffsets?.Length > 0 && r.BackwardOffsets?.Length > 0 ? r.Median(r.Reverse) : 0,
                             ["bridgeSpan"] = geometry.m_ElevatedLength, ["elevationLimit"] = geometry.m_ElevationLimit,
                             ["bridgeOnly"] = (geometry.m_Flags & Game.Net.GeometryFlags.RequireElevated) != 0,
                             ["kind"] = r.Rail ? r.Track.ToString() : r.Path ? "path" : r.Highway ? "highway" : "street" });

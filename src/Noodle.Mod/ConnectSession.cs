@@ -600,13 +600,19 @@ namespace Noodle.Mod
             Refit();
         }
 
-        // Balance each available mainline independently. Missing variants,
-        // attached roads and a single remaining lane fall back to sharing.
-        internal void SuggestBalance(int lanes, bool canDrop, bool canAdd)
+        // Give the connector its own lanes before the exit and after the
+        // merge. A missing variant at one end must not narrow the mainline
+        // or turn off the other end. Respect manual Remove and Keep.
+        internal int RequestedChange(HighwayCatalog.Entry connector, bool atA)
+        {
+            if (!AutomaticBalance && BalanceCount == 0) return atA ? ChangeA : ChangeB;
+            return connector.Road && (connector.Back == 0 || !AutomaticBalance) ? connector.Lanes : 0;
+        }
+
+        internal void SuggestBalance(int lanes, bool canAddA, bool canAddB)
         {
             if (!AutomaticBalance && BalanceCount == 0) return;
-            int a = lanes > 0 && canDrop && A?.CanChangeLanes == true && A.Count > lanes ? -lanes : 0;
-            int b = lanes > 0 && canAdd && B?.CanChangeLanes == true && B.Count + lanes <= DesignValue.MaxLanes ? lanes : 0;
+            int a = canAddA ? Gain(A, lanes) : 0, b = canAddB ? Gain(B, lanes) : 0;
             if (a != ChangeA) AfterA = 0;
             if (b != ChangeB) AfterB = 0;
             ChangeA = a;
@@ -637,10 +643,12 @@ namespace Noodle.Mod
             Refit();
         }
 
-        // The manual Balance button must be feasible at both selected ends.
+        private static int Gain(HighwayLanes road, int lanes) =>
+            road?.CanChangeLanes == true && lanes > 0 && lanes <= DesignValue.MaxLanes - road.Count ? lanes : 0;
+
         // Back can temporarily clear B while retaining A's lane choice.
-        internal bool CanBalance(int lanes) => lanes > 0 && A != null && !A.Path && !A.Rail && (!A.CanChangeLanes || A.Count > lanes) &&
-            (B == null || !B.CanChangeLanes || B.Count + lanes <= DesignValue.MaxLanes);
+        internal bool CanBalance(int lanes) => lanes > 0 && A != null && !A.Path && !A.Rail &&
+            (!A.CanChangeLanes || Gain(A, lanes) > 0) && (B?.CanChangeLanes != true || Gain(B, lanes) > 0);
 
         private void UpdateBalance(int lanes)
         {
@@ -649,12 +657,8 @@ namespace Noodle.Mod
                 ClearLaneChanges();
                 return;
             }
-            int a = A.CanChangeLanes ? -lanes : 0, b = B != null && B.CanChangeLanes ? lanes : 0;
-            if (ChangeA != a) AfterA = 0;
-            if (ChangeB != b) AfterB = 0;
-            ChangeA = a;
-            ChangeB = b;
             BalanceCount = lanes;
+            SuggestBalance(lanes, true, true);
         }
 
         internal void Reposition(HighwayLanes road, bool first)
@@ -681,10 +685,10 @@ namespace Noodle.Mod
             Refit();
         }
 
-        // A road curve is fitted again at the actual fork mouths. Either
-        // tangent can be flipped independently of the lane's travel direction.
-        private bool RoadCurve => !Straight && !Loop && A != null && !A.Rail && !A.Path;
-        internal bool CanAlign => B != null && (Path != null || Loop || RoadCurve);
+        // Refit at the physical mouths after the lane, track or path offsets
+        // are known. A rough fit at the logical node can point the wrong way.
+        private bool RefitAtMouths => !Straight && !Loop && A != null;
+        internal bool CanAlign => B != null && (Path != null || Loop || RefitAtMouths);
 
         private bool CanJoinDirectly(LanePose a, LanePose b)
         {
@@ -807,12 +811,8 @@ namespace Noodle.Mod
             TryCurve(a, b, out path, Bend, BendAlong);
 
         private bool TryCurve(LanePose a, LanePose b, out ConnectPath path, double bend, double along)
-        {
-            if (!AutoFit) return ConnectSolver.TrySolve(a, b, out path, Straight, Grade, bend, Eased, Transition * .01, along);
-            if (!AlignmentSolver.TryConnect(a, b, out path, AlignmentSolver.Preference(A.Rail, A.Path),
-                Grade, Eased, Transition * .01, AutoGradeLimit)) return false;
-            return bend == 0 && along == 0 || path.TryMoveBend(bend, along, out path);
-        }
+            => AlignmentSolver.TryJoin(a, b, out path, AutoFit, Straight,
+                AlignmentSolver.Preference(A.Rail, A.Path), Grade, Eased, bend, along, Transition * .01, AutoGradeLimit);
 
         private void Refit(bool keepContacts = false)
         {
@@ -839,7 +839,7 @@ namespace Noodle.Mod
             {
                 if (!fitAtContacts) FitLoop(a, b, A.Runway(LaneA, true), B.Runway(LaneB, false));
             }
-            else if (!RoadCurve && !CanJoinDirectly(a, b))
+            else if (!RefitAtMouths && !CanJoinDirectly(a, b))
                 Error = "These lanes face away from the connection. Choose Loop to turn back.";
             else if (!TryCurve(a, b, out var path))
             {
@@ -849,7 +849,7 @@ namespace Noodle.Mod
                     if (!fitAtContacts) FitLoop(JoinPose(true, false, false), JoinPose(false, false, false),
                         A.Runway(LaneA, true), B.Runway(LaneB, false));
                 }
-                else if (!RoadCurve) Error = "No fit for these lanes. Reduce bend or change the picks.";
+                else if (!RefitAtMouths) Error = "No fit for these lanes. Reduce bend or change the picks.";
             }
             else
                 Path = Profile(path);

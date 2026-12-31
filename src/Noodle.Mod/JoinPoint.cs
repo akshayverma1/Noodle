@@ -49,7 +49,9 @@ namespace Noodle.Mod
             Existing && Outgoing ? Source.Transition.Through : Source.Count;
         internal bool RightSide { get; private set; }
         internal int? OpenGroup { get; private set; }
-        internal int ReceivingLane => After == null ? Lane : RightSide ? ExitCount : 1;
+        // A picked lane belongs to the original road. Widening either end
+        // can move the outside lane, even on a one-lane approach.
+        internal int RampLane => After == null ? Lane : RightSide ? (Outgoing ? EntryCount : ExitCount) : 1;
         internal readonly List<Bezier4x3> Guides = new List<Bezier4x3>(2);
         internal float3? Contact;
         internal double ThroughShift;

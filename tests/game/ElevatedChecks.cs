@@ -391,7 +391,7 @@ namespace Noodle.Mod
                     {
                         fork = tool.Pending;
                         branch = design.SecondPart;
-                        Need(design.LaneAction == (join ? 1 : -1), "Bridge changed the lane option");
+                        Need(design.LaneAction == 1, "Bridge did not gain an exit lane");
                         Apply("Elevated ramp " + index);
                     }
                     if (step != 35) return;
@@ -399,8 +399,8 @@ namespace Noodle.Mod
                     var b = GradeEdge(fork.Courses[branch - 1].m_Curve.d, false);
                     var side = GradeEdge(fork.Courses[fork.Courses.Length - 1].m_Curve.d, false);
                     Deck(a); Deck(b); Deck(side);
-                    Need(HighwaySection.Read(em, a).Forward == (join ? 3 : 2) &&
-                         HighwaySection.Read(em, b).Forward == (join ? 2 : 1), "Incorrect lane counts");
+                    Need(HighwaySection.Read(em, a).Forward == 3 && HighwaySection.Read(em, b).Forward == 2 &&
+                         HighwaySection.Read(em, side).Forward == 1, "Incorrect lane counts");
                     Route(a, b); Route(a, side);
                     Need(lower != null && lower.Current(em), "The highway below the bridge changed");
                 }));
@@ -492,6 +492,7 @@ namespace Noodle.Mod
                 Route(parent, outgoing, true); Route(incoming, parent, true);
             }));
 
+            float3 widenedApproach = default;
             editorChecks.Enqueue(("Balanced connector between two bridge decks", 45, step =>
             {
                 if (step == 0)
@@ -515,11 +516,12 @@ namespace Noodle.Mod
                 }
                 if (step == 23)
                 {
-                    Need(tool.Session.ChangeA == -1 && tool.Session.ChangeB == 1, "Auto dropped the lane changes on the decks");
+                    Need(tool.Session.ChangeA == 1 && tool.Session.ChangeB == 1, "Auto missed the exit or merge lane on the decks");
+                    widenedApproach = em.GetComponentData<Curve>(tool.Pending.Start.ApproachRoad).m_Bezier.a;
                     Apply("Balance elevated highway lanes");
                 }
                 if (step != 45) return;
-                var a = GradeEdge(approach, true);
+                var a = GradeEdge(widenedApproach, true);
                 var b = GradeEdge(receive, true);
                 var endA = em.GetComponentData<Edge>(a).m_End;
                 var endB = em.GetComponentData<Edge>(b).m_End;
@@ -532,7 +534,9 @@ namespace Noodle.Mod
                     }
                     throw new Exception("Missing through road with " + count + " lanes");
                 }
-                var afterA = Through(endA, 2);
+                Need(HighwaySection.Read(em, a).Forward == 4 && HighwaySection.Read(em, b).Forward == 3,
+                    "Exit lane was not added before A or the approach to B changed");
+                var afterA = Through(endA, 3);
                 var afterB = Through(endB, 4);
                 Deck(a); Deck(b); Deck(afterA); Deck(afterB);
                 Route(a, afterA); Route(b, afterB); Route(a, afterB);

@@ -4,6 +4,7 @@ import { distance, sample } from "./site.mjs";
 import { measure, length, split, flip, heading, radians, polar, turn, at, tangent, station, portion, nearest } from "./curve.mjs";
 import { solve } from "./solver.mjs";
 import { placeJunctions } from "./junction.mjs";
+import { catalogType, laneContact, sharedLanes, shoulderGuide, variant } from "./lanes.mjs";
 import { fitGuides, guideChanges, structureCost } from "./alignment.mjs";
 
 export const directions = ["north","northeast","east","southeast","south","southwest","west","northwest"];
@@ -14,6 +15,8 @@ const end = (route,last) => station(route,last ? "end" : "start");
 
 export function networkType(spec, site) {
     const name = spec.network;
+    if (spec.lanes && ["highway","street"].includes(name))
+        return variant({family:name,mode:"road"},spec.lanes,site,true);
     const type = site.catalog?.find(n => n.network===name || n.label===name || n.alias===name);
     const road = site.roads.find(e => e.network===name);
     const lanes = /^highway-([1-5])$/.exec(name)?.[1];
@@ -22,9 +25,12 @@ export function networkType(spec, site) {
     const mode = type ? type.kind==="path" ? "path" : ["street","highway"].includes(type.kind) ? "road" : "rail" :
         road?.mode ?? spec.mode ?? (/rail|track|train|subway|tram/i.test(name) ? "rail" : /path/i.test(name) ? "path" : "road");
     const width = type?.width ?? road?.width ?? spec.width ?? (lanes ? 4*Number(lanes)+6 : mode==="rail" ? 12 : mode==="path" ? 4 : 14);
-    return { network:type?.network ?? name, mode, width, bridgeSpan:type?.bridgeSpan,
+    const base = mode==="road" && type ? catalogType(type,site) : {
+        network:type?.network ?? name, mode, width, bridgeSpan:type?.bridgeSpan,
+        family:/highway/i.test(name) ? "highway" : "street", median:0,
         elevationLimit:type?.elevationLimit,bridgeOnly:type?.bridgeOnly,estimatedWidth:!type && !road && !spec.width,
         forward:type?.lanes ?? road?.forward ?? Number(lanes ?? 1), back:type?.back ?? road?.back ?? 0 };
+    return spec.lanes ? variant(base,spec.lanes,site,true) : base;
 }
 
 const streetKey = text => text?.normalize("NFD").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
@@ -99,6 +105,11 @@ function existing(spec, edgeMap) {
         pieces.reverse();
         for (const p of pieces) { p.curve=p.curve.slice().reverse(); p.reverse=!p.reverse; }
     }
+    for (const p of pieces) {
+        const e=edgeMap.get(p.edge);
+        p.forward=p.reverse?e.back:e.forward;
+        p.back=p.reverse?e.forward:e.back;
+    }
     return {id:spec.id,network,mode,width,forward,back,existing:true,pieces,
         ...measure(pieces.map(p=>p.curve)),solvers:[]};
 }
@@ -138,18 +149,17 @@ function endpointGrade(p, fixed) {
 
 // In construction order both off- and on-ramps run away from the
 // shared end. A separately drawn deck already supplies the mouth offset.
-function rampGuide(spec, origin, routes, fraction) {
+function rampGuide(spec, origin, routes, fraction, options, site) {
     if (!spec.follow && !spec.along && spec.until==null) return;
-    const parent = routes.get(spec.along ?? origin.link?.route);
-    if (!parent) throw new Error("Choose a route to follow.");
+    const route = routes.get(spec.along ?? origin.link?.route);
+    if (!route) throw new Error("Choose a route to follow.");
+    const parent=shoulderGuide(route,options.routes.find(r=>r.id===route.id),site);
     const separate = spec.along && spec.along!==origin.link?.route;
     const shared = origin.link?.deck;
-    const s = !separate ? origin.link.s : shared && parent.links?.start?.deck===shared ? 0 :
+    const s = !separate && parent===route ? origin.link.s : shared && parent.links?.start?.deck===shared ? 0 :
         shared && parent.links?.end?.deck===shared ? parent.length : nearest(parent,origin);
     const p = station(parent,s);
     const sign = Math.abs(turn(p.bearing,origin.bearing+(spec.entry ? 180 : 0)))>90 ? -1 : 1;
-    const heading = p.bearing+(sign<0?180:0);
-    const lateral = (origin.x-p.x)*Math.cos(radians(heading))-(origin.z-p.z)*Math.sin(radians(heading));
     const room = sign>0 ? parent.length-s : s;
     if (room<.01) throw new Error("Pick a starting point with more road ahead.");
     // When the branch slides, the usable length changes too. Search a
@@ -161,7 +171,7 @@ function rampGuide(spec, origin, routes, fraction) {
         s+sign*((spec.taper??(separate?0:110))+(spec.run??0) || room);
     if ((finish-s)*sign<.01 || (finish-s)*sign>room+.005)
         throw new Error("Choose a release point ahead of the ramp in construction order.");
-    return {parent,s,separate,lateral,finish:Math.max(0,Math.min(parent.length,finish))};
+    return {parent,s,separate,finish:Math.max(0,Math.min(parent.length,finish))};
 }
 
 // Use the shoulder of each selected section. A connected lane drop can
@@ -171,13 +181,13 @@ function corridor(parent,start,end) {
     const curves=portion(parent,start,end,indices);
     const widths=indices.map(i=>parent.pieces?.[i].width??parent.width);
     const width=widths[0];
-    const staggered=parent.existing && curves.some((c,i)=>i && (widths[i]!==width ||
+    const staggered=parent.pieces && curves.some((c,i)=>i && (widths[i]!==width ||
         distance(curves[i-1][3],c[0])>.001 || Math.abs(curves[i-1][3].y-c[0].y)>.001));
     return {curves,width,offsets:(offset,side)=>staggered ?
         widths.map(w=>offset+side*(w-width)/2) : undefined};
 }
 
-async function arm(spec, origin, type, entry, guide, left, release) {
+async function arm(spec, origin, type, entry, guide, left, release, contact) {
     if (origin.bearing==null) throw new Error("Start a ramp on a route or supply the approach bearing.");
     const direction = (spec.side ? spec.side==="right" : !left) ? 1 : -1;
     const sign = entry ? -1 : 1;
@@ -185,7 +195,7 @@ async function arm(spec, origin, type, entry, guide, left, release) {
     const width = runGuide?.width ?? origin.width ?? type.width;
     const gap = spec.gap ?? 4;
     let offset = direction * sign * ((width+type.width)/2+gap);
-    let mouth = (spec.mouth ?? 0)*direction*sign;
+    let mouth = (spec.mouth!=null ? spec.mouth*direction : contact?.mouth??0)*sign;
     const taper=spec.taper??110;
     const run=guide ? Math.abs(release-guide.s)-taper : spec.run??0;
     // With a free tip and room beyond the taper, use Ramp's own vertical
@@ -194,7 +204,12 @@ async function arm(spec, origin, type, entry, guide, left, release) {
     const rise=afterTaper && spec.rise!=null ? spec.rise*sign : undefined;
     let result, rampProfile=afterTaper;
     if (guide) {
-        const {separate,lateral} = guide;
+        const {separate} = guide;
+        // A cut at a lane change has two physical centres. Work in the
+        // frame of the section we actually follow, in construction order.
+        const first=runGuide.curves[0], p=first[0], h=radians(tangent(first,0).bearing);
+        const lateral=(origin.x-p.x)*Math.cos(h)-(origin.z-p.z)*Math.sin(h);
+        if (contact && spec.mouth==null) mouth+=lateral;
         if (separate) {
             mouth = lateral;
             offset = spec.gap==null ? mouth : (Math.sign(lateral)||direction*sign)*((width+type.width)/2+gap);
@@ -244,9 +259,18 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions, release
     if (spec.to?.slide) choice.landing = to.link.s;
     let head = [], tail = [], body = [], rampProfile = false;
     const first = from, last = to;
+    function contact(point,other,start) {
+        const name=point?.link?.route;
+        if (name) return laneContact(routes.get(name),options.routes.find(r=>r.id===name),
+            point,other,start,spec,type,site);
+    }
+    const entry=contact(first,via[0]??last,true), exit=contact(last,via.at(-1)??first,false);
+    from=entry?.pose??from;
+    to=exit?.pose??to;
     if (spec.kind==="follow") {
-        const ref = routes.get(spec.along);
-        if (!ref) throw new Error("Choose a route to follow.");
+        const parent = routes.get(spec.along);
+        if (!parent) throw new Error("Choose a route to follow.");
+        const ref=shoulderGuide(parent,options.routes.find(r=>r.id===parent.id),site);
         const locate=p=>typeof p==="object" ? nearest(ref,p) : p;
         const start = locate(spec.start) ?? "start", finish = locate(spec.until) ??
             (spec.length!=null ? station(ref,start).s+spec.length : "end");
@@ -269,12 +293,13 @@ async function routeFor(spec, routes, edgeMap, site, options, junctions, release
         }
         if (spec.kind==="ramp") {
             const origin = spec.entry ? to : from;
-            const guide = rampGuide(spec,origin,routes,release);
+            const guide = rampGuide(spec,origin,routes,release,options,site);
             if (guide) {
                 choice.along = guide.parent.id;
                 choice.release = guide.finish;
             }
-            const result = await arm(spec, origin,type,spec.entry,guide,site.leftHandTraffic,choice.release);
+            const result = await arm(spec, origin,type,spec.entry,guide,site.leftHandTraffic,choice.release,
+                spec.entry?exit:entry);
             rampProfile = result.rampProfile;
             solvers.push(result.solver);
             if (spec.entry) { tail = result.curves; to = end(measure(tail),false); }
@@ -418,23 +443,23 @@ export async function resolveRoutes(spec,site) {
         }
         if (pending.size===before) throw new Error("Circular references between " + [...pending.keys()].join(", ") + ". Start with a through route.");
     }
-    if (spec.junctions?.some(j=>j.fit) || spec.routes.some(r=>r.via?.some(p=>p.flex))) {
-        const fit = r=>choose(r,routes,edges,site,spec,junctions,score);
-        const edits=await fitGuides(spec,routes,fit,score);
-        // Re-evaluate dependants in graph order so no child attaches to
-        // an obsolete parent curve after an upstream guide moved.
-        const affected=new Set();
+    const fit = r=>choose(r,routes,edges,site,spec,junctions,score);
+    const move=spec.junctions?.some(j=>j.fit) || spec.routes.some(r=>r.via?.some(p=>p.flex));
+    const edits=move?await fitGuides(spec,routes,fit,score):new Map();
+    const profiles=sharedLanes(routes,spec,site);
+    if (edits.size || profiles.size) {
+        // Re-evaluate dependants in graph order so each arm sees the
+        // final guides and any lane it shares with a neighbouring ramp.
+        const affected=new Set([...edits.keys(),...profiles.keys()]);
         for (const id of routes.keys()) {
             const original=spec.routes.find(r=>r.id===id);
             const r=edits.get(id)??original;
-            if ([r.from?.route,r.to?.route,r.along].some(k=>affected.has(k))) {
+            if ([r.from?.route,r.to?.route,r.along,...(r.via??[]).map(p=>p.route)].some(k=>affected.has(k))) {
                 routes.set(id,await fit(r));
                 affected.add(id);
             }
-            if (edits.has(id)) {
-                affected.add(id);
-                routes.get(id).choice.guides=guideChanges(original,r);
-            }
+            if (edits.has(id)) routes.get(id).choice.guides=guideChanges(original,r);
+            if (profiles.has(id)) routes.set(id,{...routes.get(id),sharedLanes:profiles.get(id)});
         }
     }
     return routes;

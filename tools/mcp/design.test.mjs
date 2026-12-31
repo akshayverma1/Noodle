@@ -9,7 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { z } from "zod/v4";
 import { intent, intentSchema, networkModel, reference } from "./design-schema.mjs";
 import { design, flat, mergeIntent, operation } from "./model.mjs";
-import { flip, measure, nearest, station, portion, tangent } from "./curve.mjs";
+import { flip, measure, nearest, station, portion, tangent, polar } from "./curve.mjs";
 import { step } from "./schema.mjs";
 import { svg } from "./svg.mjs";
 import { bindIntent, exportIntent } from "./bindings.mjs";
@@ -78,7 +78,7 @@ test("image marks drive a curved exit, a parallel rail pair and a loop through t
     const trace={landmarks,traces:[
         {id:"main",network:"highway-3",points:[p(0,0),p(220,30),p(485,25),p(800,-80)]},
         {id:"exit",network:"highway-1",kind:"ramp",from:{route:"main"},release:2,taper:100,gap:.5,
-            points:[p(125,20),p(208,43),p(395,49),p(519,81),p(680,190)]},
+            points:[p(124,27),p(208,43),p(395,49),p(519,81),p(680,190)]},
         {id:"track",network:"Double Train Track",kind:"follow",along:"main",side:"left",gap:8,
             points:[p(65,-21),p(200,-3),p(470,-5)]},
         {id:"loop",network:"highway-1",kind:"loop",side:"left",radius:82,crossing:"under",clearance:9,
@@ -86,7 +86,7 @@ test("image marks drive a curved exit, a parallel rail pair and a loop through t
     ]};
     const {draft}=registerTraces(z.strictObject(reference).parse(trace));
     const exit=draft.routes[1];
-    assert.deepEqual(exit.from,{route:"main",near:{x:125,z:-20}});
+    assert.deepEqual(exit.from,{route:"main",near:{x:124,z:-27}});
     assert.deepEqual(exit.until,{x:395,z:-49});
     assert.deepEqual(exit.via,[{x:519,z:-81}]);
     const model=await design(draft);
@@ -265,8 +265,13 @@ test("an entrance follows its named parent in reverse construction order",async(
     const m=await design({routes:[highway,{...exit,from:undefined,entry:true,to:{route:"highway",at:-240},junction:"standard"}]});
     const a=main(m,"exit");
     assert.ok(a.start.x<a.end.x);
-    const base=measure(m.sections.filter(e=>e.route==="highway").map(e=>e.curve));
-    assert.ok(Math.abs(a.end.x-station(base,-240).x)<.01);
+    const nominal=await design({routes:[highway]});
+    const base=measure(nominal.sections.map(e=>e.curve));
+    const axis=station(base,-240),lane=polar(axis,axis.bearing+90,8);
+    assert.ok(Math.hypot(a.end.x-lane.x,a.end.z-lane.z)<.01);
+    const fork=m.nodes.find(x=>x.degree===3).at;
+    assert.ok(Math.hypot(fork.x-axis.x,fork.z-axis.z)<.01);
+    assert.ok(main(m,"highway").laneRuns.some(s=>s.forward===4));
     assert.equal(m.nodes.filter(x=>x.degree===3).length,1);
 });
 test("a free ramp follows the bend, holds its taper level, then eases into the requested travel grade",async()=>{

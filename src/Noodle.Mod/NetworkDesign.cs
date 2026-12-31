@@ -57,7 +57,7 @@ namespace Noodle.Mod
         internal int ThroughCount => (Pick?.Out ?? 0) - (LaneAction < 0 ? SplitLanes : 0);
         internal bool ParentReversed => LaneAction > 0 && Wider != null ? Wider.Reverse != Entry : !Pick.FromEnd;
         internal int RampLimit => Pick == null ? 1 : OneWayDivide ? Math.Max(1, Pick.Out - 1) :
-            Pick.SharedRamp ? Pick.Out : RampChange > 0 ? 31 - Pick.Out :
+            RampChange > 0 ? Math.Max(1, DesignValue.MaxLanes - Pick.Out) :
             RampChange < 0 ? Math.Max(1, Pick.Out - 1) : Pick.Out;
         internal double FirstOffset, SecondOffset;
         internal double RampAngle { get; private set; }
@@ -104,7 +104,7 @@ namespace Noodle.Mod
         private double DefaultGap => PairedArms ? 18 : CopyBeside ? 4 : 9;
         private bool DefaultRight => CopyBeside || Pick?.Right != false;
         private int DefaultSplitLanes => OneWayDivide ? Math.Max(1, Pick.Out / 2) :
-            Mode == WorkMode.Split && Pick?.Transition != null && !Pick.SharedRamp
+            Mode == WorkMode.Split && Pick?.Transition != null && !Pick.MixedThrough
             ? Math.Max(1, Pick.Out - Pick.Transition.Through) : 1;
 
         internal bool CanResetValues => Mode switch
@@ -160,9 +160,13 @@ namespace Noodle.Mod
             Along = Across = Height = 0;
         }
 
-        private int AutomaticRampChange(HighwayCatalog catalog) =>
-            Pick.Out > SplitLanes && catalog.Variant(Pick.First.Type, Pick.Out - SplitLanes, Pick.In) != null ? -1 :
-            catalog.Variant(Pick.First.Type, Pick.Out + SplitLanes, Pick.In) != null ? 1 : 0;
+        private int AutomaticRampChange(HighwayCatalog catalog)
+        {
+            // Use lanes that already begin or end here. Otherwise preserve
+            // every through lane, also when the ramp follows a bend.
+            if (Pick.Transition != null && Pick.Out - Pick.Transition.Through == SplitLanes) return -1;
+            return catalog.Variant(Pick.First.Type, Pick.Out + SplitLanes, Pick.In) != null ? 1 : 0;
+        }
 
         internal void ResetValues(HighwayCatalog catalog)
         {
@@ -173,7 +177,7 @@ namespace Noodle.Mod
             // A manually selected through road may no longer fit the
             // automatic lane count. Keep it whenever it still matches.
             if (Mode == WorkMode.Split && Pick != null && FirstChoice != 0 &&
-                !Pick.SharedRamp && !Pick.First.Rail && !Pick.First.Path &&
+                !Pick.First.Rail && !Pick.First.Path &&
                 catalog.At(FirstChoice)?.Fits(Pick.Out + AutomaticRampChange(catalog) * SplitLanes, Pick.In) != true)
                 FirstChoice = 0;
         }
@@ -256,7 +260,7 @@ namespace Noodle.Mod
             if (CopyBeside) SetCopyWidth(source);
             Sharp = CanMark && Corners.Contains(source.Node);
             Entry = source.Entry;
-            if (OneWayDivide || Mode == WorkMode.Split && source.Transition != null && !source.SharedRamp && !RampChange.HasValue)
+            if (OneWayDivide || Mode == WorkMode.Split && source.Transition != null && !source.MixedThrough && !RampChange.HasValue)
                 SplitLanes = DefaultSplitLanes;
             SplitLanes = Math.Max(1, Math.Min(RampLimit, SplitLanes));
             FirstChoice = SecondChoice = 0;
@@ -520,19 +524,28 @@ namespace Noodle.Mod
             }
             else if (split)
             {
-                LaneAction = Pick.SharedRamp ? 0 : RampChange ?? (FollowRamp ? 0 : AutomaticRampChange(catalog));
+                LaneAction = RampChange ?? AutomaticRampChange(catalog);
                 if (ThroughCount < 1 || CommonCount < SplitLanes)
                     return "The main road needs at least one lane. Add lanes, keep the current count or choose a narrower ramp.";
                 if (LaneAction > 0)
                 {
                     Wider = catalog.Variant(Pick.First.Type, CommonCount, Pick.In, FirstChoice);
                     if (Wider == null || !HighwayCatalog.Available(em, Wider.Prefab))
-                        return $"No matching {CommonCount}-lane road. Choose a wider road or keep the lanes.";
+                    {
+                        if (RampChange.HasValue || FirstChoice != 0)
+                            return $"No matching {CommonCount}-lane road. Choose a wider road or keep the lanes.";
+                        Wider = null;
+                        LaneAction = 0;
+                    }
                 }
             }
             if (!track && !path)
             {
-                First = Pick.SharedRamp ? catalog.Find(Pick.Second.Type)?.Oriented((Pick.Second.Ends.m_End == Pick.Node) != Entry) :
+                // A continuous change of road type (for example, at a bridge)
+                // can still gain a lane on the common side. Keep the other
+                // arm's exact prefab and axis unless explicitly changing it.
+                First = Pick.MixedThrough && LaneAction >= 0 && (Wider != null || FirstChoice == 0)
+                    ? catalog.Find(Pick.Second.Type)?.Oriented((Pick.Second.Ends.m_End == Pick.Node) != Entry) :
                     catalog.Variant(Pick.Second?.Type ?? Pick.First.Type, split ? ThroughCount : FirstLanes,
                     split ? Pick.In : 0, LaneAction > 0 ? 0 : FirstChoice);
                 Second = catalog.Variant(Pick.First.Type, split ? SplitLanes : SecondLanes, 0, SecondChoice);
@@ -560,6 +573,7 @@ namespace Noodle.Mod
             float3 logical = atJoin ? em.GetComponentData<Node>(Pick.Node).m_Position : p;
             var d = Pick.Direction;
             var source = Pick.First;
+            bool keepAxis = Pick.MixedThrough && first.Prefab == Pick.Second.Type;
             var origin = new LanePose(p.x, -p.z, p.y, d.x, -d.y);
 
             var courses = new List<NetCourse>();
@@ -569,7 +583,7 @@ namespace Noodle.Mod
             void Add(NetCourse course, Entity prefab, Entity original = default)
             {
                 var shape = em.GetComponentData<NetGeometryData>(prefab);
-                if (Pick.SharedRamp && original != Entity.Null) ElevationProfile.KeepOffsets(em, ref course, original);
+                if (Pick.MixedThrough && original != Entity.Null) ElevationProfile.KeepOffsets(em, ref course, original);
                 else ElevationProfile.SetOffsets(ref data, ref course, shape.m_ElevationLimit);
                 courses.Add(course);
                 types.Add(prefab);
@@ -606,7 +620,7 @@ namespace Noodle.Mod
                 RampCentre = p + Offset(MathUtils.Right(d), (float)lanes);
                 FirstOffset = first.ShiftFrom(catalog.Find(source.Type), source.Width, !Pick.FromEnd,
                     first.Reverse != Entry, armRight);
-                if (Pick.SharedRamp)
+                if (keepAxis)
                 {
                     var mouth = Pick.Second.Ends.m_End == Pick.Node ? Pick.Second.Axis.d : Pick.Second.Axis.a;
                     FirstOffset = math.dot(mouth.xz - p.xz, MathUtils.Right(d));
@@ -766,9 +780,9 @@ namespace Noodle.Mod
                 var change = Pick.Transition;
                 if (change != null && change.Wide == source && first.Prefab == change.Narrow.Type)
                     shift = change.Correction(Right) * (Entry ? -1 : 1);
-                if (!Pick.SharedRamp) c = RoadPlan.OffsetAxis(c, (float)(backwards ? -shift : shift));
+                if (!keepAxis) c = RoadPlan.OffsetAxis(c, (float)(backwards ? -shift : shift));
                 var outgoing = RoadPlan.Course(c, backwards ? Pick.Other : Pick.Node, backwards ? Pick.Node : Pick.Other, 0, 1);
-                var far = Pick.HoldLast || Pick.SharedRamp ? em.GetComponentData<Node>(Pick.Other).m_Position : (backwards ? c.a : c.d);
+                var far = Pick.HoldLast || keepAxis ? em.GetComponentData<Node>(Pick.Other).m_Position : (backwards ? c.a : c.d);
                 outgoing.m_StartPosition.m_Position = backwards ? far : logical;
                 outgoing.m_EndPosition.m_Position = backwards ? logical : far;
                 ConnectPath.TryFromBeziers(new[] { Points(backwards ? MathUtils.Invert(c) : c) }, out Other);

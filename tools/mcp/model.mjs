@@ -5,6 +5,7 @@ import { improve, review } from "./review.mjs";
 import { intent } from "./design-schema.mjs";
 import { decks } from "./junction.mjs";
 import { bindIntent } from "./bindings.mjs";
+import { checkLanes, laneRuns, prepareLanes } from "./lanes.mjs";
 
 export function flat(ground=0,leftHandTraffic=false) {
     return {flat:true,ground,leftHandTraffic,roads:[],objects:[],center:{x:0,z:0},
@@ -27,28 +28,6 @@ export function mergeIntent(previous,patch,drop=[]) {
         result[key]=[...byName.values()];
     }
     return intent.parse(result);
-}
-
-function pinJunctions(routes) {
-    const pins = new Map();
-    for (const r of routes.values()) for (const link of Object.values(r.links ?? {})) {
-        if (!link?.route || link.edge) continue;
-        if (!pins.has(link.route)) pins.set(link.route,new Set());
-        pins.get(link.route).add(link.s);
-    }
-    for (const [id,anchors] of pins) {
-        const r = routes.get(id);
-        const cuts = [...anchors].filter(s=>s>.01 && s<r.length-.01).sort((a,b)=>a-b);
-        if (!cuts.length) continue;
-        const spans = [];
-        let start = 0;
-        for (const s of [...cuts,r.length]) {
-            if (s-start<.01) continue;
-            spans.push(...portion(r,start,s));
-            start = s;
-        }
-        Object.assign(r,measure(spans));
-    }
 }
 
 // A Super Node carries several mouths. Collapse only the stretch in which
@@ -155,7 +134,9 @@ function materialize(routes,site,pass,analysis,fixes,edits) {
         // Automatic support cuts near an offset mouth can disconnect the
         // first native section. Give the game a real midpoint on the same
         // cubic, preserving both controls and the logical junction.
-        const maxSpan=route.bridgeSpan>1 ? .95*route.bridgeSpan : 72;
+        const part=route.pieces ? route.stations.findIndex(v=>v>(s+e)*.5)-1 : -1;
+        const layout=route.pieces?.[part]??route;
+        const maxSpan=layout.bridgeSpan>1 ? .95*layout.bridgeSpan : 72;
         if ((from || to || first?.deck || last?.deck) && e-s>maxSpan) {
             const [a,b]=split(c,.5);
             const middle=s+length(a);
@@ -164,16 +145,19 @@ function materialize(routes,site,pass,analysis,fixes,edits) {
             return;
         }
         const id = sections.length;
-        const start=node(from ?? first?.point ?? c[0],first?.binding ?? first);
-        const end=node(to ?? last?.point ?? c[3],last?.binding ?? last);
+        const a=part>=0 && Math.abs(s-route.stations[part])<.01 ? {...layout.start,y:c[0].y} : c[0];
+        const b=part>=0 && Math.abs(e-route.stations[part+1])<.01 ? {...layout.end,y:c[3].y} : c[3];
+        const start=node(from ?? first?.point ?? a,first?.binding ?? first);
+        const end=node(to ?? last?.point ?? b,last?.binding ?? last);
         const station = round(s);
-        sections.push({id,route:route.id,network:route.network,mode:route.mode,width:route.width,forward:route.forward,back:route.back,
+        sections.push({id,route:route.id,network:layout.network,mode:route.mode,width:layout.width,
+            forward:layout.forward,back:layout.back,...layout.reversed?{reversed:true}:{},
             station,endStation:round(e),start,end,structure:structure(route,c,site),curve:c.map(xyz)});
     }
     for (const route of routes.values()) {
         const {id,network,mode,width,existing,estimatedWidth,solvers} = route;
         if (existing) {
-            paths.push({id,network,mode,width,length:round(route.length),existing:true,
+            paths.push({id,network,mode,width,length:round(route.length),existing:true,...mode==="road"?{laneRuns:laneRuns(route.pieces)}:{},
                 edges:route.pieces.map(p=>({edge:p.edge,reverse:p.reverse,width:p.width,curve:p.curve}))});
             continue;
         }
@@ -193,7 +177,7 @@ function materialize(routes,site,pass,analysis,fixes,edits) {
             logical=edit.point;
         }
         const built = sections.slice(initial);
-        paths.push({id,network,mode,width,estimatedWidth,solvers,quay:route.quay,
+        paths.push({id,network,mode,width,estimatedWidth,solvers,quay:route.quay,...mode==="road"?{laneRuns:laneRuns(built)}:{},
             length:round(route.length),start:position(route.curves[0][0]),end:position(route.curves.at(-1)[3]),
             startBearing:round(tangent(route.curves[0],0).bearing),endBearing:round(tangent(route.curves.at(-1),1).bearing),
             ...analysis.metrics.get(id),sections:built.map(x=>x.id)});
@@ -215,14 +199,16 @@ export async function design(input,site=flat()) {
     for (const r of spec.routes) for (const name of [...(r.over??[]),...(r.under??[])])
         if (!routes.has(name) && !spec.junctions?.some(j=>j.id===name) && !site.roads.some(e=>e.edge===name))
             throw new Error("Unknown crossing route " + name + ".");
-    pinJunctions(routes);
+    prepareLanes(routes,spec,site);
     const pass=await improve(routes,site,spec);
     const {edits,fixes}=junctions(routes,spec,pass);
     const analysis=await review(routes,site,spec,pass);
     for (const fix of fixes) if (Math.abs(fix.mouths[0].y-fix.mouths[1].y)>.3)
         analysis.issues.push({kind:"junction-slope",number:analysis.issues.length+1,at:fix.at,route:fix.route,
             message:"These branches meet the deck at different heights. Check the cross slope in the preview."});
-    return materialize(routes,site,pass,analysis,fixes.concat(decks(routes).map(r=>r.record)),edits);
+    const model=materialize(routes,site,pass,analysis,fixes.concat(decks(routes).map(r=>r.record)),edits);
+    model.laneChecks=checkLanes(model,site);
+    return model;
 }
 
 export function brief(model) {
@@ -239,5 +225,13 @@ export function operation(model,allowSideEffects) {
     if (!model.sections.length) throw new Error("The draft contains no new sections.");
     const quays=new Map(model.routes.map(r=>[r.id,r.quay]));
     return {kind:"model",allowSideEffects,nodes:model.nodes.map(({at,anchor})=>({at,anchor})),
-        sections:model.sections.map(({network,start,end,curve,route})=>({network,start,end,curve,route,quay:quays.get(route)}))};
+        sections:model.sections.map(({network,start,end,curve,route,reversed})=>{
+            let quay=quays.get(route);
+            if (reversed) {
+                [start,end]=[end,start];
+                curve=curve.slice().reverse();
+                if (quay) quay=quay==="left"?"right":"left";
+            }
+            return {network,start,end,curve,route,quay};
+        })};
 }

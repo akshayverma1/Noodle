@@ -42,7 +42,7 @@ try {
     if (Test-Path -LiteralPath 'tools/mcp/node_modules/@modelcontextprotocol/sdk') {
         $checks['Planner'] = @('dotnet','build','tools/mcp/engine','-c','Release','-v:quiet')
         $checks['MCP'] = @('node', '--test', 'tools/mcp/mailbox.test.mjs', 'tools/mcp/planning.test.mjs',
-            'tools/mcp/design.test.mjs', 'tools/mcp/supports.test.mjs')
+            'tools/mcp/design.test.mjs', 'tools/mcp/lanes.test.mjs', 'tools/mcp/supports.test.mjs')
     }
     foreach ($name in $checks.Keys) {
         $command = $checks[$name]

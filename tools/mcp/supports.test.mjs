@@ -61,6 +61,28 @@ test("a sloping deck carries the whole assembly to a clear station without chang
     assert.equal(leg.size.y,cap.at.y);
     assert.equal(JSON.stringify([falling,bench]),before);
 });
+test("an offset native cap keeps the shared node's seat depth on a grade",()=>{
+    const shifted=bench.map(o=>({...o,at:{...o.at,x:9,z:2}}));
+    const spans=[...falling.slice(0,2),{...rail,curve:line(9,-100,4,0,200)}];
+    const {changes,proposed}=seatColumns(plan,flat(),spans,shifted);
+    assert.equal(changes.length,1);
+    assert.equal(checkColumns(plan,flat(),spans,proposed,[]).conflicts,0);
+    const cap=proposed[1];
+    assert.equal(cap.at.z,0);
+    assert.ok(Math.abs(cap.at.y+cap.at.x*.03-15.65)<1e-6);
+});
+test("a width change keeps the native cap fixed and slides legs away from a lower track",()=>{
+    const spans=[{...falling[0],structure:"elevated"},
+        {...falling[1],width:16,structure:"elevated",curve:falling[1].curve.map(p=>({...p,z:p.z+2}))},
+        {...rail,width:4,curve:line(-50,-3,4,100,0)}];
+    const {changes,proposed}=seatColumns(plan,flat(),spans,bench);
+    assert.equal(changes.length,1);
+    assert.deepEqual(proposed[1].at,bench[1].at);
+    assert.ok(Math.abs(proposed[0].at.x)<1e-8);
+    assert.ok(proposed[0].at.z>.5);
+    assert.equal(checkColumns(plan,flat(),spans,proposed,[]).conflicts,0);
+});
+
 test("a generated split can be crossed only along the same continuous elevated deck",()=>{
     const span=(x,d)=>({...deck,structure:"elevated",curve:line(x,0,18.65,d,0)});
     const first=span(0,-4),last=span(0,4),next=span(48,-44);

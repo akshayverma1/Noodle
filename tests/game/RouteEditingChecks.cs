@@ -311,6 +311,8 @@ namespace Noodle.Mod
                     tool.Session.Pick(pick);
                 }
                 tool.Command("balance");
+                // Keep the four-to-three drop fixture and its undo coverage.
+                tool.Command("set-changeA:" + (automatic ? "-2" : "-1"));
             }
             if (RoadBuilderBridge.Loaded)
             {

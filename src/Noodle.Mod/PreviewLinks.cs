@@ -159,7 +159,7 @@ namespace Noodle.Mod
             bool group = join.OpenGroup.HasValue ||
                 (join.After != null || join.Existing) && available == lanes + through;
             int first = group ? join.OpenGroup ?? (join.RightSide ? through : 0) :
-                (exit ? join.Lane : join.ReceivingLane) - 1;
+                join.RampLane - 1;
             for (int i = first; i >= 0 && i < available && i < first + (group ? lanes : 1); i++)
             {
                 uint lane = 1u << i;
@@ -608,7 +608,7 @@ namespace Noodle.Mod
             if (!Chain(roads, first, second, through) || !Chain(roads, second, geometry.Count, branch))
                 return "The new lanes do not join. Adjust the straight run.";
             var outgoing = roads[through.Reverse != design.Entry ? second - 1 : first];
-            if (pick.SharedRamp && (!ElevationProfile.SameStructure(em, pick.First.Id, parent) ||
+            if (pick.MixedThrough && (!ElevationProfile.SameStructure(em, pick.First.Id, parent) ||
                 !ElevationProfile.SameStructure(em, pick.Second.Id, outgoing)))
                 return "The game would change the structure of the through road at this ramp.";
             bool divide = design.Mode == WorkMode.Divide;

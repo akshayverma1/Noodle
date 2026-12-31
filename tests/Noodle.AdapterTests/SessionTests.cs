@@ -175,37 +175,37 @@ namespace Noodle.AdapterTests
             Check(!s.CanBalance(1), "Balance needs a starting road");
             s.Pick(a);
             s.Pick(b);
-            Check(!s.CanBalance(0) && s.CanBalance(1) && s.CanBalance(2) && !s.CanBalance(3),
-                "Manual Balance requires a connector and a remaining lane at A");
+            Check(!s.CanBalance(0) && s.CanBalance(1) && s.CanBalance(2) && s.CanBalance(3) && !s.CanBalance(30),
+                "Balance widens each end within the lane limit");
             Check(a.Along && b.Along && !end.Along && s.ChangeA == 0 && s.ChangeB == 0,
                 "Wait for both road variants before changing the lane count");
             s.SuggestBalance(1, true, true);
-            Check(s.AutomaticBalance && s.ChangeA == -1 && s.ChangeB == 1, "Balance both ends by default");
+            Check(s.AutomaticBalance && s.ChangeA == 1 && s.ChangeB == 1, "Balance both ends by default");
             s.SuggestBalance(1, true, false);
-            Check(s.ChangeA == -1 && s.ChangeB == 0, "An unavailable receiving road keeps its existing lanes");
+            Check(s.ChangeA == 1 && s.ChangeB == 0, "An unavailable receiving road keeps its existing lanes");
             s.Balance(0);
             s.SuggestBalance(1, true, true);
             Check(s.ChangeA == 0 && s.ChangeB == 0, "Respect Keep after a later change to the connector");
             s.Balance(1);
-            Check(s.ChangeA == -1 && s.ChangeB == 1 && s.BalanceCount == 1, "Single-lane balance");
+            Check(s.ChangeA == 1 && s.ChangeB == 1 && s.BalanceCount == 1, "Single-lane balance");
             s.Edit("set-afterA:4");
             s.Edit("set-afterB:5");
             s.Balance(1);
             Check(s.AfterA == 4 && s.AfterB == 5, "Keep compatible through road choices");
             s.Balance(2);
-            Check(s.ChangeA == -2 && s.ChangeB == 2 && s.AfterA == 0 && s.AfterB == 0,
+            Check(s.ChangeA == 2 && s.ChangeB == 2 && s.AfterA == 0 && s.AfterB == 0,
                 "Changing connector width updates both lane groups");
-            Check(s.StepBack() && s.ChangeA == -2 && s.ChangeB == 0 && s.BalanceCount == 2,
+            Check(s.StepBack() && s.ChangeA == 2 && s.ChangeB == 0 && s.BalanceCount == 2,
                 "Undoing B keeps the exit choice");
             Check(s.CanBalance(2), "Balance at A remains valid while reselecting B");
             var candidate = s.Candidate(b);
             Check(candidate.ChangeB == 2 && s.ChangeB == 0, "Hover balances only the proposed merge");
             s.Pick(end);
-            Check(s.ChangeB == 0 && s.ChangeA == -2, "A free end has no downstream road to change");
+            Check(s.ChangeB == 0 && s.ChangeA == 2, "A free end has no downstream road to change");
             s.Reposition(b, false);
-            Check(s.ChangeB == 2 && s.ChangeA == -2, "Dragging back onto B restores its lane gain");
+            Check(s.ChangeB == 2 && s.ChangeA == 2, "Dragging back onto B restores its lane gain");
             s.Edit("set-changeB:0");
-            Check(s.BalanceCount == 0 && s.ChangeB == 0 && s.ChangeA == -2, "Keep at B leaves A alone");
+            Check(s.BalanceCount == 0 && s.ChangeB == 0 && s.ChangeA == 2, "Keep at B leaves A alone");
             s.Edit("set-changeA:1");
             s.Edit("set-changeB:-1");
             Check(s.ChangeA == 1 && s.ChangeB == -1 && s.BalanceCount == 0, "Independent lane choices");
@@ -216,13 +216,15 @@ namespace Noodle.AdapterTests
             s.Edit("set-changeA:-2");
             s.Edit("set-changeB:2");
             Check(!HighwayLanes.ChangeApproach(true, s.ChangeA) && !HighwayLanes.ChangeApproach(false, s.ChangeB) &&
-                s.ChangeA == -2 && s.ChangeB == 2, "Manual remove after A and add after B use the same group as Balance");
+                s.ChangeA == -2 && s.ChangeB == 2, "Manual remove after A and add after B remain available");
             s.Balance(2);
             s.Balance(0);
             Check(s.ChangeA == 0 && s.ChangeB == 0 && s.BalanceCount == 0, "Balance off restores both roads");
             s.Balance(1);
             s.Balance(3);
-            Check(s.ChangeA == 0 && s.ChangeB == 0 && s.BalanceCount == 0, "Never drop the entire approach");
+            Check(s.ChangeA == 3 && s.ChangeB == 3 && s.BalanceCount == 3, "A three-lane exit preserves the through lanes");
+            s.Balance(30);
+            Check(s.ChangeA == 0 && s.ChangeB == 0 && s.BalanceCount == 0, "Do not exceed the lane limit");
             s.Balance(1);
             s.Edit("set-transition:41");
             s.Edit("set-spiral:80");
@@ -477,15 +479,15 @@ namespace Noodle.AdapterTests
                 branch.Pick(StreetPick(1, true));
                 Check(roads.AutoConnector(branch, four, both) == pair, "Four lanes to two each way uses a two-lane connector");
                 branch.SuggestBalance(2, true, false);
-                Check(branch.ChangeA == -2 && branch.ChangeB == 0, "Keep B when the 4 + 2 road is missing");
+                Check(branch.ChangeA == 2 && branch.ChangeB == 0, "Keep B when the 4 + 2 road is missing");
                 branch.Balance(0);
                 branch.Balance(2);
                 branch.SuggestBalance(2, true, false);
-                Check(branch.ChangeA == -2 && branch.ChangeB == 0, "Toggling Balance preserves the partial layout");
+                Check(branch.ChangeA == 2 && branch.ChangeB == 0, "Toggling Balance preserves the partial layout");
                 branch.Balance(1);
                 branch.SuggestBalance(1, true, true);
-                Check(branch.ChangeA == -1 && branch.ChangeB == 1 && branch.A.Count == 4 &&
-                    branch.B.Count == 2, "One-lane S bend drops 4 to 3 and adds 2 to 3");
+                Check(branch.ChangeA == 1 && branch.ChangeB == 1 && branch.A.Count == 4 &&
+                    branch.B.Count == 2, "One-lane S bend adds lanes before the exit and after the merge");
                 branch.Edit("curve");
                 branch.Edit("reverseA");
                 Check(branch.CanFlipCurve(true, pair) && branch.ReversedA && !branch.ReversedB &&

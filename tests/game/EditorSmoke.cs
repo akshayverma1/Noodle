@@ -249,11 +249,12 @@ namespace Noodle.Mod
                 Select(Site(-200, -650), true, Site(-100, -644), 1);
                 Select(Site(200, -576), false, Site(100, -582), 3);
                 tool.Command("balance");
-                if (tool.Session.ChangeA != -1 || tool.Session.ChangeB != 1)
+                if (tool.Session.ChangeA != 1 || tool.Session.ChangeB != 1)
                     throw new Exception("Default balance");
                 tool.Command("road-" + tool.Highways.Standard[1]);
-                if (tool.Session.ChangeA != -2 || tool.Session.ChangeB != 2)
+                if (tool.Session.ChangeA != 2 || tool.Session.ChangeB != 2)
                     throw new Exception("Lane changes did not follow the connector");
+                tool.Command("set-changeA:-2"); // Exercise an explicit two-lane drop on the four-lane road.
                 return;
             }
             if (index == 8)
@@ -363,6 +364,9 @@ namespace Noodle.Mod
                     if (!tool.CanBuild || tool.Session.ChangeA != 0 || tool.Session.ChangeB != 0)
                         throw new Exception("Keep failed " + tool.BuildStatus);
                     tool.Command("balance");
+                    if (tool.Session.ChangeA != 1 || tool.Session.ChangeB != 1)
+                        throw new Exception("Balance should preserve the through lanes");
+                    tool.Command("set-changeA:-1");
                 }
                 if ((step == 15 || step == 26 || step == 36) && (index == 2 || index == 7))
                 {
@@ -517,7 +521,7 @@ namespace Noodle.Mod
                         Check(AtEnd(afterB.Centre.a, true), widened, $"A{i}->B{i}");
                     Check(start, widened, "A1->B4");
                     Check(start, widened, "A2->B5");
-                    if (afterB.ReceivingLane != 5 ||
+                    if (afterB.RampLane != 5 ||
                         math.distance(p[p.Length - 1].m_Curve.d, afterB.Position + new float3(0, 0, -10)) > .015f)
                         throw new Exception("Two-lane connector missed the new lane group");
                     Mod.Log.Info("PASS left exit lanes 1 and 2 merge into added right lanes 4 and 5");
@@ -534,7 +538,7 @@ namespace Noodle.Mod
                 var last = p[p.Length - 1].m_Curve.d;
                 int outside = right ? 4 : 1;
                 var contact = afterB.Position + new float3(0, 0, right ? -8 : 8);
-                if (afterB.ReceivingLane != outside || math.distance(contact, last) > .015 ||
+                if (afterB.RampLane != outside || math.distance(contact, last) > .015 ||
                     !HighwayLanes.TryPick(EntityManager, end, contact, out var receiving, out _) ||
                     receiving.Count != 4 || math.abs(receiving.Curve(outside).a.z - contact.z) > .025)
                     throw new Exception("The ramp mouth does not align with the added outside lane at B");

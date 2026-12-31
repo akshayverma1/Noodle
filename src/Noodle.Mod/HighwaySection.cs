@@ -172,7 +172,7 @@ namespace Noodle.Mod
     {
         internal HighwaySection First, Second;
         internal LaneTransition Transition;
-        internal bool SharedRamp => Transition?.Continuous == true;
+        internal bool MixedThrough => Transition?.Continuous == true;
         internal Entity Node;
         internal bool FromEnd, Interior, Entry;
         internal bool FollowEdge;
@@ -410,7 +410,7 @@ namespace Noodle.Mod
             if (mode == WorkMode.Split && AtRoadJoin(em, hitObject, hit, leftHand, entry, snap, out pick))
             {
                 message = (pick.First.Path ? "Branch the path" : pick.First.Rail ? pick.Entry ? "Join the track" : "Branch off" : pick.Entry ? "On-ramp" : "Off-ramp") +
-                    (pick.SharedRamp ? " sharing the outside lane" : pick.Transition == null ? " at this node" :
+                    (pick.Transition == null || pick.MixedThrough ? " at this node" :
                     pick.Entry ? " where the lanes begin" : " where the lanes end");
                 return true;
             }

@@ -118,21 +118,21 @@ async function surveySite(city,center,radius,options,trees = false) {
 
 // The game stays responsible for the fitted curves. Render the chosen
 // preview only, and keep its potentially large arrays out of the model input.
-async function siteMap(site,curves=[],issues=[],area=site) {
+async function siteMap(site,curves=[],issues=[],area=site,routes=[]) {
     const {renderMap} = await import("./map.mjs");
-    const {landmarks,...image} = renderMap(site,curves,area,issues);
+    const {landmarks,...image} = renderMap(site,curves,area,issues,routes);
     const view=randomUUID();
     lastMap={city:site.city,landmarks,view};
     return {...image,view,landmarks};
 }
 async function mapOf(city,options,curves,area) {
-    const {framing,renderMap} = await import("./map.mjs");
+    const {framing} = await import("./map.mjs");
     const frame = area ?? framing(curves);
     const site = await surveySite(city,frame.center,frame.radius,options);
     return siteMap(site,curves);
 }
 
-tool("draft","Fast, read-only Noodle.Core mockup. Omit city for flat ground or reuse a detailed survey. Compose named connect, extend, ramp, follow and loop routes. Use named junctions for custom splits and merges. An existing route can use a street name and compass direction or surveyed edge IDs. Set over/under to resolve crossings before a game preview. Returns stations, grades, crossings, timed changes and numbered issues. Revise a base draft with only the changes.",draftSchema.draft,
+tool("draft","Fast, read-only Noodle.Core mockup. Omit city for flat ground or reuse a detailed survey. Compose named connect, extend, ramp, follow and loop routes. Specify lanes in route order and laneChanges by station. Inspect laneRuns and directional laneChecks for shared or missing lanes. Named junctions support aligned through roads. Existing routes can use a street name and compass direction or surveyed edge IDs. Set over/under to resolve crossings. Returns grades, crossings and numbered issues. Revise a base draft with only the changes.",draftSchema.draft,
     async ({city,base,drop,map,geometry,ground,leftHandTraffic,...changes})=>{
         const start=performance.now();
         if (project && (city || ground!=null || leftHandTraffic!=null))
@@ -154,7 +154,7 @@ tool("draft","Fast, read-only Noodle.Core mockup. Omit city for flat ground or r
         if (map) {
             const lines=drawing(model);
             const {framing}=await import("./map.mjs");
-            Object.assign(result,await siteMap(site,lines,model.issues,lines.length ? framing(lines) : site));
+            Object.assign(result,await siteMap(site,lines,model.issues,lines.length ? framing(lines) : site,model.routes));
         }
         return result;
     });
@@ -236,7 +236,7 @@ async function gameDesign({city,design:id,map,geometry,allowSideEffects},options
             if (map) {
                 const {framing}=await import("./map.mjs");
                 const lines=record.measured ? drawing(record.measured) : curves;
-                Object.assign(result,await siteMap(record.site,lines,result.measured.issues??[],framing(lines)));
+                Object.assign(result,await siteMap(record.site,lines,result.measured.issues??[],framing(lines),record.measured?.routes));
             }
         } catch (e) { result.reviewWarning=e.message; }
     }

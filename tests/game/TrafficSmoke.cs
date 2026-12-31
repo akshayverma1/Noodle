@@ -102,7 +102,7 @@ namespace Noodle.Mod
                 Mod.Log.Info($"Car section {step/2+1} lane {number}/{section.Count} at {travelled:F1} m");
             }
             if (reached != itinerary.Count - 1 || observed < 12 || travelled < connector.Reference.Length * .8) return;
-            if (Has("Branch") && (firstLane != connector.Start.Lane || finalLane != connector.End.ReceivingLane))
+            if (Has("Branch") && (firstLane != connector.Start.RampLane || finalLane != connector.End.RampLane))
                 throw new InvalidOperationException($"Expected the selected outer lanes. Saw A{firstLane} to B{finalLane}");
             float previous = 0;
             foreach (int step in checkPassage)

@@ -121,7 +121,21 @@ function* deckStations(model,alignment,cap) {
         const [a,b]=spans.map(s=>s.curve);
         const first=distance(a[0],cap.at)<distance(a[3],cap.at)?0:3;
         const last=distance(b[0],cap.at)<distance(b[3],cap.at)?0:3;
-        if (distance(a[first],b[last])>.1 || distance(a[first],cap.at)>cap.size.x/2) return;
+        // Cities II can shift a cap several metres along or across the
+        // deck to clear a street. The shared node still gives us the seat
+        // height, even when the cap is farther away than half its width.
+        if (Math.abs(a[first].y-b[last].y)>.1 || distance(a[first],cap.at)>reach) return;
+        const step=distance(a[first],b[last]);
+        if (step>.1) {
+            // An auxiliary lane can move the centre by half the added
+            // width. Keep the beam in its native seat at a change of width.
+            // Only the legs can slide sideways under this beam.
+            if (step<=Math.abs(spans[0].width-spans[1].width)*.5+.1 &&
+                spans.every(s=>s.structure==="elevated") &&
+                model.sections[spans[0].part]?.route===model.sections[spans[1].part]?.route)
+                yield {...cap.at,y:a[first].y,bearing:cap.yaw};
+            return;
+        }
         // Native splits can leave a post stranded directly over a track.
         // Follow the continuous deck, stopping at a fork, portal or width
         // change. Ignore storage direction and stay within the same run.
@@ -144,7 +158,7 @@ function* deckStations(model,alignment,cap) {
                     other.width===current.width && model.sections[other.part]?.route===route;
                 for (let i=current===spans[0]?0:1;i<=remaining && i<=n-(continuous?0:6);i++) {
                     const t=end ? 1-i/n : i/n;
-                    yield {...at(c,t),bearing:tangent(c,t).bearing};
+                    yield {...at(c,t),bearing:tangent(c,t).bearing,originY:a[first].y};
                 }
                 if (!continuous) break;
                 seen.add(other);
@@ -174,7 +188,7 @@ function resolveAssembly({model,site,alignment,test,all,caps,blocked},group) {
     const seats=[...deckStations(model,alignment,cap)];
     if (!seats.length) return;
     seats.sort((a,b)=>distance(a,cap.at)-distance(b,cap.at));
-    const drop=seats[0].y-cap.at.y;
+    const drop=(seats[0].originY??seats[0].y)-cap.at.y;
     if (drop<0 || drop>10) return;
     const base=polar(cap.at,cap.yaw+90,1);
     const lateral=o=>(o.at.x-cap.at.x)*(base.x-cap.at.x)+(o.at.z-cap.at.z)*(base.z-cap.at.z);

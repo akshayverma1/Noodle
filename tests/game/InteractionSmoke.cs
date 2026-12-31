@@ -829,8 +829,8 @@ namespace Noodle.Mod
                 fitFailed = !tool.CanBuild;
                 Mod.Log.Info($"Balance with a receiving lane: {tool.CanBuild} {tool.BuildStatus}");
                 var s = tool.Session;
-                Need(s.ChangeA == -1 && s.ChangeB == 1 && s.AngleA == (s.Anarchy ? 0 : 6) && s.AngleA == s.AngleB,
-                    "Wrong angles for a lane drop and gain");
+                Need(s.ChangeA == 1 && s.ChangeB == 1 && s.AngleA == (s.Anarchy ? 0 : 6) && s.AngleA == s.AngleB,
+                    "Wrong angles for added exit and merge lanes");
                 Mod.Log.Info($"PASS Balance fork angles {s.AngleA:F1}° and {s.AngleB:F1}°, Anarchy {s.Anarchy}");
                 if (!tool.CanBuild) TracePreview();
                 tool.Command("reset");

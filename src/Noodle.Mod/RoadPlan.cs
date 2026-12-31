@@ -144,6 +144,23 @@ namespace Noodle.Mod
             ? new Bezier4x3(World(part.D), World(part.C), World(part.B), World(part.A))
             : new Bezier4x3(World(part.A), World(part.B), World(part.C), World(part.D));
 
+        internal static void BalanceLanes(EntityManager em, ConnectSession s, HighwayCatalog highways,
+            HighwayCatalog.Entry build)
+        {
+            if (!s.AutomaticBalance && s.BalanceCount == 0) return;
+            int lanes = s.RequestedChange(build, true);
+            bool CanAdd(HighwayLanes source, bool atA, int choice)
+            {
+                if (!source.CanChangeLanes || lanes <= 0) return false;
+                var prefab = source.RoadArm(HighwayLanes.ChangeApproach(atA, lanes))?.Type ??
+                    em.GetComponentData<PrefabRef>(source.Edge).m_Prefab;
+                var variant = highways.Variant(prefab, source.Count + lanes, source.Opposite, choice);
+                return variant != null && HighwayCatalog.Available(em, variant.Prefab);
+            }
+            s.SuggestBalance(lanes, CanAdd(s.A, true, s.ChangeA == lanes ? s.AfterA : 0),
+                CanAdd(s.B, false, s.ChangeB == lanes ? s.AfterB : 0));
+        }
+
         // Also used for the transient, dashed guide while aiming at B. The
         // guide issues no definitions and never enables construction.
         internal static string Align(EntityManager em, ConnectSession s, HighwayCatalog highways,
@@ -173,21 +190,7 @@ namespace Noodle.Mod
                 return s.A.Rail ? "Choose an unlocked track to build." : "Choose an unlocked road to build.";
             // Resolve each actual lane change before reading the fork angles.
             // If a variant is unavailable, that end falls back to Keep.
-            if (s.AutomaticBalance || s.BalanceCount > 0)
-            {
-                bool CanChange(HighwayLanes source, int lanes, int choice)
-                {
-                    if (!source.CanChangeLanes || lanes < 1)
-                        return false;
-                    var prefab = source.Departure?.Type ?? em.GetComponentData<PrefabRef>(source.Edge).m_Prefab;
-                    var variant = highways.Variant(prefab, lanes, source.Opposite, choice);
-                    return variant != null && HighwayCatalog.Available(em, variant.Prefab);
-                }
-                int lanes = build.Road && (build.Back == 0 || !s.AutomaticBalance) ? build.Lanes : 0;
-                s.SuggestBalance(lanes,
-                    CanChange(s.A, s.A.Count - lanes, s.ChangeA == -lanes ? s.AfterA : 0),
-                    CanChange(s.B, s.B.Count + lanes, s.ChangeB == lanes ? s.AfterB : 0));
-            }
+            BalanceLanes(em, s, highways, build);
             var error = JoinPoint.Read(em, s, true, build, out from);
             if (error != null) return error;
             error = JoinPoint.Read(em, s, false, build, out to);

@@ -10,6 +10,9 @@ namespace Noodle.Core
     {
         public readonly double Length, Peak, Variation, Turn, Sweep, Energy;
         public readonly int Reversals;
+        // Total steering against the net turn. Unlike the count above,
+        // retain sub-degree corrections on long, mostly straight runs.
+        public double CounterTurn => Max(0, Turn - Abs(Sweep)) * .5;
         public double Radius => Peak > 1e-8 ? 1 / Peak : double.PositiveInfinity;
 
         private AlignmentQuality(double length, double peak, double variation, double turn,
@@ -30,7 +33,7 @@ namespace Noodle.Core
         {
             double r = Max(1, radius);
             double tight = Max(0, r * Peak - 1);
-            return .002 * Length + Turn + 2 * Max(0, Turn - Abs(Sweep)) +
+            return .002 * Length + Turn + 4 * CounterTurn +
                 r * (.7 * Peak + .35 * Variation + .75 * Energy) +
                 tight * tight / (1 + tight) + .09 * Reversals;
         }
@@ -121,6 +124,70 @@ namespace Noodle.Core
     public static class AlignmentSolver
     {
         public static double Preference(bool rail, bool path) => rail ? 240 : path ? 12 : 120;
+
+        // The map tool and the planner use the same horizontal fit, including
+        // the user's bend adjustment. Modes change the target radius only.
+        public static bool TryJoin(LanePose a, LanePose b, out ConnectPath path, bool auto,
+            bool straight, double preferredRadius, double entryGrade, bool eased, double bend = 0,
+            double along = 0, double transition = .26, double gradeLimit = double.PositiveInfinity)
+        {
+            if (!auto || straight)
+                return ConnectSolver.TrySolve(a, b, out path, straight, entryGrade, bend, eased, transition, along);
+            if (!TryConnect(a, b, out path, preferredRadius, entryGrade, eased, transition, gradeLimit)) return false;
+            return bend == 0 && along == 0 || path.TryMoveBend(bend, along, out path);
+        }
+
+        // A fixed heading in the interpolating spline uses up the freedom
+        // normally used to match curvature. Refit the end spans with the
+        // same transition as a direct Connect. Keep the spline when fitting
+        // a conflicting fixed guide would introduce worse countersteering.
+        public static bool TryGuided(IReadOnlyList<LanePose> knots, out ConnectPath path,
+            double preferredRadius, bool eased, bool lockStart, bool lockEnd,
+            IReadOnlyList<bool> straight = null)
+        {
+            if (!ThroughSolver.TrySolve(knots, out path, eased, lockStart: lockStart,
+                lockEnd: lockEnd, straight: straight)) return false;
+            if ((!lockStart && !lockEnd) || straight != null || knots.Count < 3) return true;
+            int last = knots.Count - 1;
+            var source = path;
+            var a = knots[0];
+            var b = knots[last];
+            double mismatch = (lockStart ? Abs(source.At(0).Curvature - a.Curvature) : 0) +
+                (lockEnd ? Abs(source.At(source.Length).Curvature - b.Curvature) : 0);
+            if (mismatch < 1e-7) return true;
+            var natural = AlignmentQuality.Measure(source);
+            double best = natural.Cost(preferredRadius) + .85 * preferredRadius * mismatch;
+            foreach (var fraction in new[] { .26, .16, .4 })
+            {
+                var points = new List<LanePose>();
+                var pieces = new List<Clothoid>();
+                var start = lockStart ? a : source.At(0);
+                for (int i = 0; i < last; i++)
+                {
+                    var end = i + 1 == last && lockEnd ? b : source.At(source.EndStation(i));
+                    if (i == 0 && lockStart || i + 1 == last && lockEnd)
+                    {
+                        if (!ConnectSolver.AppendFit(start, end, points, pieces, eased, fraction)) break;
+                    }
+                    else
+                    {
+                        var arc = source.Pieces[i];
+                        if (points.Count == 0) points.Add(start);
+                        int first = points.Count - 1;
+                        for (int j = arc.First + 1; j <= arc.Last; j++) points.Add(source.Points[j]);
+                        pieces.Add(new Clothoid(arc.Start, arc.End, arc.Length, first, points.Count - 1, arc.Eased));
+                    }
+                    start = end;
+                    if (i + 1 < last) continue;
+                    var candidate = new ConnectPath(points, pieces, a.Z, b.Z, 0);
+                    var quality = AlignmentQuality.Measure(candidate);
+                    if (quality.Reversals > natural.Reversals) continue;
+                    double score = quality.Cost(preferredRadius);
+                    if (score < best) { best = score; path = candidate; }
+                }
+            }
+            return true;
+        }
 
         // All candidates keep both contacts exactly. A caller allowing the
         // take-off to slide along a road also compares these costs at each pick.

@@ -33,10 +33,8 @@ namespace Noodle.Mod
             if (Design.Active || !Session.CanAlign) return false;
             var build = Connector;
             if (build?.Road != true || Session.A.Rail || Session.A.Path || Session.B.Rail || Session.B.Path) return false;
-            bool balance = Session.AutomaticBalance || Session.BalanceCount > 0;
-            int lanes = build.Back == 0 || !Session.AutomaticBalance ? build.Lanes : 0;
-            return Request(Session.A, balance ? -lanes : Session.ChangeA, Session.ChangeA, Session.AfterA, true) ||
-                   Request(Session.B, balance ? lanes : Session.ChangeB, Session.ChangeB, Session.AfterB, false);
+            return Request(Session.A, Session.RequestedChange(build, true), Session.ChangeA, Session.AfterA, true) ||
+                   Request(Session.B, Session.RequestedChange(build, false), Session.ChangeB, Session.AfterB, false);
         }
 
         private bool Request(HighwayLanes point, int delta, int previous, int choice, bool atA)

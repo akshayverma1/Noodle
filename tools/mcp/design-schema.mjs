@@ -1,5 +1,5 @@
 import {z} from "zod/v4";
-import {city,point,pixel,imageRegistration,bendOffset} from "./schema.mjs";
+import {city,point,pixel,imageRegistration,bendOffset,balance} from "./schema.mjs";
 import {directions} from "./intent.mjs";
 
 const num=z.number(), positive=num.positive(), flag=z.boolean().optional(), name=z.string().min(1);
@@ -10,7 +10,12 @@ const bearing=z.union([num,z.enum(directions)]).describe("Compass direction or d
 const at=z.union([num,z.enum(["start","end"])]).describe("Metres from start, negative metres back from end, start, or end.");
 const free=point.extend({y:num.optional(),offset:num.optional(),bearing:bearing.optional()})
     .refine(p=>p.y==null || p.offset==null,"Choose absolute y or offset from terrain.");
-const junction=z.strictObject({id:name,at:z.union([point.extend({y:num.optional(),offset:num.optional()}),
+const deckOptions={
+    through:z.array(name).min(1).max(2).optional()
+        .describe("Keep these main arms aligned across the junction. Give one route on each side, or just the continuing route at a live approach."),
+    balance:z.enum(["auto","keep"]).optional().describe("Auto adds missing lanes on a new common road. Keep leaves every approach as specified.")
+};
+const junction=z.strictObject({id:name,...deckOptions,at:z.union([point.extend({y:num.optional(),offset:num.optional()}),
     z.strictObject({edge,t:z.union([z.literal(0),z.literal(1)])})]),bearing,
     length:positive.optional(),gap:num.nonnegative().optional(),grade:num.optional(),
     fit:num.nonnegative().optional().describe("How many metres the nearest free guide on each branch can move to smooth the split together. Defaults to zero.")})
@@ -23,7 +28,16 @@ const target=z.union([free,
         slide:num.nonnegative().optional().describe("Allow takeoff or landing to move by up to this many metres along the parent. Fixed by default.")})
         .refine(p=>p.at==null || !p.near,"Use a distance or the nearest point."),
     z.strictObject({edge,t:num.min(0).max(1),reverse:flag,bearing:bearing.optional()})]);
+const count=z.int().nonnegative();
+const lanes=z.union([z.int().positive(),z.strictObject({forward:count,back:count})])
+    .refine(n=>typeof n==="number" || n.forward+n.back>0,"Specify at least one lane.")
+    .describe("Road lanes in route order. A number means one way. For two-way roads specify forward and back. Use a network in the desired road family.");
 const common={id:name,network:name,mode:z.enum(["road","rail","path"]).optional(),
+    lanes:lanes.optional(),
+    laneChanges:z.array(z.strictObject({at:num,lanes})).optional()
+        .describe("Explicit lane counts from these stations in travel order. Use negative metres from the end. Overrides automatic widening on this road."),
+    balanceA:balance,balanceB:balance,
+    auxiliaryLength:positive.optional().describe("Length of the extra lane before an exit or after a merge, in metres."),
     width:positive.optional().describe("Offline width estimate. The live catalog takes precedence."),
     maxGrade:positive.optional(),lockHeight:flag,
     over:z.array(name).optional().describe("Named routes or edge IDs this route should cross above."),
@@ -40,7 +54,8 @@ const side=z.enum(["left","right"]).optional();
 const loop={radius:positive.optional(),side,crossing:z.enum(["over","under"]).optional(),clearance:positive.optional()};
 const ramp={
     entry:flag.describe("An exit starts at from. An entrance lands at to."),side,
-    taper:positive.optional(),gap:num.optional(),angle:num.min(0).lt(90).optional(),mouth:num.optional(),
+    taper:positive.optional(),gap:num.optional(),angle:num.min(0).lt(90).optional(),
+    mouth:num.optional().describe("Override where the ramp begins across the road, in metres towards the selected side. The default follows the outside lane."),
     follow:flag.describe("Follow the named parent through the taper, even on a bend."),
     along:name.optional().describe("For an already separated ramp at a junction, follow this adjacent route from the shared mouth."),
     junction:z.enum(["auto","standard","super"]).optional()
@@ -99,7 +114,7 @@ export const reference={
             release:z.number().int().nonnegative().optional().describe("Zero-based mark where the ramp stops following the parent. Use the last mark for a free exit or the first for a free entrance.")}),
         z.strictObject({...trace,kind:z.literal("follow"),...parallel,...vertical})
     ])).min(1).describe("Use connect by default. Use ramp to follow a parent up to a mark, loop for a crossing turn, or follow to trace a parallel run. A linked end replaces the mark. A named parent without a station snaps to the nearest mark."),
-    junctions:z.array(z.strictObject({id:name,back:pixel,front:pixel,
+    junctions:z.array(z.strictObject({id:name,back:pixel,front:pixel,...deckOptions,
         gap:num.nonnegative().optional(),offset:num.optional(),grade:num.optional(),fit:num.nonnegative().optional()}))
         .optional().describe("Mark the back and front centres of each shared deck. Link traces by junction name. Branches are ordered from the image unless you supply order.")
 };
@@ -143,9 +158,12 @@ const shared={at:xyz,length:num,changeInHeight:num,mouths:z.array(xyz),
     peakLaneGrade:num.optional().describe("Maximum grade inside the game junction, in percent."),
     laneGradeLimit:positive.optional(),
     approaches:z.array(z.strictObject({route:name,width:num,mode,curves:z.array(curve)}))};
-const summary={id:name,network:name,mode,width:positive,length:num.nonnegative()};
+const summary={id:name,network:name,mode,width:positive,length:num.nonnegative(),
+    laneRuns:z.array(z.strictObject({start:num,end:num,forward:index,back:index})).optional()
+        .describe("Lane counts along the route, in horizontal metres from the start. Back travels towards the start.")};
 const crossing=z.strictObject({a:name,b:name,at:xyz,stationA:num,stationB:num,existing:z.boolean(),
     above:name.nullable(),actual:num,required:positive,centreDistance:num});
+const flow={incoming:index,outgoing:index};
 export const networkModel=z.strictObject({
     schema:z.literal("noodle.network/1"), units:z.literal("m"),
     stage:z.enum(["preview","built"]).optional(),
@@ -155,6 +173,10 @@ export const networkModel=z.strictObject({
     axes:z.strictObject({x:z.literal("east"),z:z.literal("north"),y:z.literal("up"),bearing:z.literal("clockwise from north")}),
     city:city.optional(),site:z.union([z.strictObject({ground:num}),z.strictObject({center:xyz,radius:positive})]),
     leftHandTraffic:z.boolean(),
+    laneChecks:z.array(z.strictObject({node:index,junction:name,bearing:num,balanced:z.boolean(),
+        forward:z.strictObject(flow),back:z.strictObject(flow),
+        roads:z.array(z.strictObject({route:name,side:z.enum(["front","back"]),...flow}))})).optional()
+        .describe("Incoming and outgoing lanes per direction at a fork. Forward follows the bearing. These are counts, not a test of the game's traffic paths."),
     nodes:z.array(z.strictObject({id:index,at:xyz,degree:index,
         anchor:z.strictObject({edge,t:num,point:xyz}).optional()}))
         .describe("Logical junctions. A Super Node can have several physically offset road ends."),
@@ -164,12 +186,13 @@ export const networkModel=z.strictObject({
             quay:side.describe("Requested quay side where this route is raised. See each section for its resulting structure."),
             start:xyz,end:xyz,startBearing:num,endBearing:num,maxGrade:num,limit:positive,peakAt:num,
             alignment:z.strictObject({minRadius:num.nullable(),reversals:index,
+                counterTurn:num.optional().describe("Degrees steered against the overall turn. Includes small corrections. An intentional S-curve also has a nonzero value."),
                 takeoff:num.optional(),landing:num.optional(),release:num.optional(),along:name.optional(),
                 guides:z.array(z.strictObject({index,from:point,to:point})).optional(),
                 nudge:z.strictObject({station:num,dx:num,dz:num}).optional()}).optional()})
     ])),
     sections:z.array(z.strictObject({id:index,route:name,network:name,mode,width:positive,forward:index,back:index,
-        start:index,end:index,sourceSection:index.optional(),station:num,endStation:num,structure:z.enum(["surface","elevated","tunnel","quay-left","quay-right"]),curve}))
+        start:index,end:index,sourceSection:index.optional(),reversed:z.boolean().optional(),station:num,endStation:num,structure:z.enum(["surface","elevated","tunnel","quay-left","quay-right"]),curve}))
         .describe("Start and end index the node list. Stations are horizontal metres from the route start. Grades use percent."),
     changes:z.array(z.strictObject({route:name,station:num,target:num,peakGrade:num})),
     junctions:z.array(z.discriminatedUnion("kind",[

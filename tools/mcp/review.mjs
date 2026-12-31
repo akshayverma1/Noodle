@@ -507,7 +507,8 @@ export async function review(routes,site,spec,pass,measureAlignment=true) {
         const desired = spec.routes.find(r=>r.id===id);
         if (measureAlignment && desired) {
             const q=await quality(route,desired);
-            metrics.get(id).alignment={...route.choice,minRadius:q.radius==null?null:round(q.radius),reversals:q.reversals};
+            metrics.get(id).alignment={...route.choice,minRadius:q.radius==null?null:round(q.radius),
+                reversals:q.reversals,counterTurn:round(q.counterTurn)};
         }
         const average = (endpoint(route,true).y-endpoint(route,false).y)*100/route.length;
         if (!route.rampProfile && desired?.grade!=null && Math.abs(desired.grade-average)>.01)

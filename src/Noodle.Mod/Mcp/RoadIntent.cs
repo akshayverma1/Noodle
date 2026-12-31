@@ -201,6 +201,23 @@ namespace Noodle.Mod
                 else if (kind != "connect") throw new InvalidOperationException("Unknown network intent.");
                 if ((bool?)op["keepLanes"] == true) Session.Balance(0);
                 Values(s => Session.Edit(s), "a", "b", "angle", "bend", "bendAlong", "rise", "grade", "clearance", "radius");
+                // Resolve the default for both contacts before overriding
+                // either one, just as when clicking one control in the UI.
+                if ((op["balanceA"] != null || op["balanceB"] != null) && Connector?.Road == true)
+                {
+                    var build = Connector;
+                    RoadPlan.BalanceLanes(EntityManager, Session, Highways, build);
+                    void Adjust(string end, HighwayLanes source)
+                    {
+                        var action = (string)op["balance" + end];
+                        if (action == null || action == "auto" || !source.CanChangeLanes) return;
+                        int delta = action == "add" ? build.Lanes : action == "remove" ?
+                            -Math.Min(source.Count - 1, build.Lanes) : 0;
+                        Session.Edit("set-change" + end + ":" + delta);
+                    }
+                    Adjust("A", Session.A);
+                    Adjust("B", Session.B);
+                }
                 return;
             }
             if (Design.Pick == null || Design.AwaitingEnd) throw new InvalidOperationException(FirstReason(Design.Message));

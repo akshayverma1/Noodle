@@ -96,7 +96,7 @@ namespace Noodle.Mod
             public int trackKind;
             public int splitMainTrack, combineMainTrack;
             public int splitTrackA, splitTrackB, combineTrackA, combineTrackB;
-            public bool changeNodes, autoNodes, limitHeight, limited, tangentRamp, sharedRamp;
+            public bool changeNodes, autoNodes, limitHeight, limited, tangentRamp;
             public double gapFloor, tangentGap, rampAngle;
             public double heightLimit, levelStart, returnLength;
             public double easeIn, easeOut, peak, peakMin, peakMax, deck, deckLimit;
@@ -118,7 +118,7 @@ namespace Noodle.Mod
             public bool over;
             public double clearance, minimumClearance, firstPass, secondPass;
             public double shiftA, shiftB, roomA, roomB, slideSpan, slideTarget;
-            public int a, b, countA, countB, road, mergeLane, connectorLanes, firstLaneA, firstLaneB;
+            public int a, b, countA, countB, road, exitLane, mergeLane, connectorLanes, firstLaneA, firstLaneB;
             public bool pickingSource, oneWayDivide, oneWayMerge;
             public int existingA, existingB, suggestedRoad;
             public bool savedRoadChoices;
@@ -629,8 +629,7 @@ namespace Noodle.Mod
                 tiedStart = draft.First.Attached, tiedEnd = draft.Last.Attached,
                 elevationStep = draft.Step, defaultStep = Mod.Settings.DefaultStep, canClose = draft.CanClose, closed = draft.Closed,
                 dragging = tool.Dragging, rampLimit = d.RampLimit,
-                sharedRamp = d.Pick?.SharedRamp == true,
-                rampChange = d.Pick?.SharedRamp == true ? 0 : d.RampChange ?? 2, laneAction = d.LaneAction,
+                rampChange = d.RampChange ?? 2, laneAction = d.LaneAction,
                 commonLanes = d.CommonCount, throughLanes = d.ThroughCount,
                 onRamp = d.Entry, splitLanes = d.SplitLanes, firstRoad = (d.Wider ?? d.First)?.Index ?? 0, secondRoad = d.Second?.Index ?? 0,
                 firstChoice = d.FirstChoice, secondChoice = d.SecondChoice,
@@ -650,7 +649,7 @@ namespace Noodle.Mod
                 afterA = After(a, s.A, s.ChangeA, s.AfterA, true), afterB = After(b, s.B, s.ChangeB, s.AfterB, false),
                 a = s.LaneA, b = s.LaneB, countA = s.A?.Count ?? 0, countB = s.B?.Count ?? 0,
                 pickingSource = s.PickingSource,
-                mergeLane = tool.MergeLane, firstLaneA = tool.FirstLaneA, firstLaneB = tool.FirstLaneB,
+                exitLane = tool.ExitLane, mergeLane = tool.MergeLane, firstLaneA = tool.FirstLaneA, firstLaneB = tool.FirstLaneB,
                 existingA = s.A?.ChangedLanes ?? 0, existingB = s.B?.ChangedLanes ?? 0,
                 alignA = s.AlignA, alignB = s.AlignB,
                 correctionA = s.A?.Transition?.Correction(s.LaneA == s.A.Count) ?? 0,

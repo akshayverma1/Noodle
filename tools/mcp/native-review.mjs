@@ -5,6 +5,21 @@ import { flip, length, measure, nearest, station, tangent } from "./curve.mjs";
 import { encounters, review } from "./review.mjs";
 import { resolveRoutes } from "./intent.mjs";
 import { distance, round } from "./site.mjs";
+import { checkLanes, laneRuns } from "./lanes.mjs";
+
+// First undo the prefab's storage direction, then the deliberate reversal
+// of an asymmetric section. Counts and geometry must change together.
+function oriented(s,e) {
+    const reverse=!!s.reversed!==!!e.reversed;
+    const forward=(reverse?e.back:e.forward)??s.forward;
+    const back=(reverse?e.forward:e.back)??s.back;
+    const structure=reverse && e.structure?.startsWith("quay-") ?
+        e.structure==="quay-left"?"quay-right":"quay-left" : e.structure;
+    return {curve:reverse?e.curve.slice().reverse():e.curve,forward,back,width:e.width??s.width,structure};
+}
+function travelOrder(s,list) {
+    return !!s.reversed!==!!list[0].e.reversed?list.slice().reverse():list;
+}
 
 // The game can make an internal lane steeper than either approach.
 // Identify the deck by its incident sections. Older previews only have
@@ -42,9 +57,9 @@ export async function nativeReview({model,site,spec},alignment,profiles=[]) {
     const actual=new Map();
     for (const segment of alignment) {
         if (!byPart.has(segment.part)) byPart.set(segment.part,[]);
-        byPart.get(segment.part).push(segment);
+        byPart.get(segment.part).push({e:segment});
     }
-    const missing=[],changed=[];
+    const missing=[],changed=[],laneIssues=[],measured=[];
     const planned=await resolveRoutes(spec,site);
     for (const r of model.routes) {
         const path = planned.get(r.id);
@@ -53,11 +68,17 @@ export async function nativeReview({model,site,spec},alignment,profiles=[]) {
         for (const id of r.sections) {
             const list=byPart.get(id), expected=model.sections[id];
             if (!list) {missing.push(id);continue;}
-            const curves=list.map(s=>s.curve);
-            const made=list[0].reversed ? flip(curves) : curves;
-            pieces.push({s:expected.station,curves:made});
-            if (list.some(s=>s.structure!==expected.structure))
-                changed.push({route:r.id,section:id,expected:expected.structure,actual:[...new Set(list.map(s=>s.structure))]});
+            const spans=travelOrder(expected,list).map(({e})=>oriented(expected,e));
+            for (const [k,span] of spans.entries()) {
+                measured.push({...expected,...span,start:k?null:expected.start,end:k===spans.length-1?expected.end:null});
+                if (expected.mode==="road" && (span.forward!==expected.forward || span.back!==expected.back))
+                    laneIssues.push({kind:"lane-mismatch",route:r.id,at:span.curve[0],
+                        message:r.id+" has "+span.forward+" lanes forward and "+span.back+" back here. The plan calls for "+
+                            expected.forward+" forward and "+expected.back+" back."});
+            }
+            pieces.push({s:expected.station,curves:spans.map(a=>a.curve),widths:spans.map(a=>a.width)});
+            if (spans.some(s=>s.structure!==expected.structure))
+                changed.push({route:r.id,section:id,expected:expected.structure,actual:[...new Set(spans.map(s=>s.structure))]});
         }
         for (const j of model.junctions) {
             if (j.kind==="junction") continue;
@@ -72,7 +93,8 @@ export async function nativeReview({model,site,spec},alignment,profiles=[]) {
         const curves=pieces.sort((a,b)=>a.s-b.s).flatMap(x=>x.curves);
         // Retain the authored choices (including Move), but measure the
         // actual curvature, reversals and grades of the game preview.
-        actual.set(r.id,{...path,...measure(curves),choice:r.alignment});
+        const widths=pieces.flatMap(p=>p.curves.map((_,k)=>({width:p.widths?.[k]??path.width})));
+        actual.set(r.id,{...path,...measure(curves),pieces:widths,choice:r.alignment});
     }
     if (missing.length) return {missing,warning:"Unmatched preview sections. Inspect the game view."};
     // Keep junction distances aligned with the actual native cuts.
@@ -85,7 +107,9 @@ export async function nativeReview({model,site,spec},alignment,profiles=[]) {
     const {issues,crossings,metrics}=await review(actual,site,spec,pass);
     for (const issue of model.issues) if (issue.kind==="junction-slope") issues.push({...issue,number:issues.length+1});
     const junctions=laneGrades(model,alignment,profiles,issues);
-    return {issues,crossings,structureChanges:changed,junctions,
+    for (const issue of laneIssues) issues.push({...issue,number:issues.length+1});
+    const laneChecks=checkLanes({...model,sections:measured},site);
+    return {issues,crossings,structureChanges:changed,junctions,laneChecks,
         routes:[...metrics].filter(([id])=>actual.has(id)).map(([id,stat])=>({id,...stat,length:round(actual.get(id).length)}))};
 }
 
@@ -102,19 +126,18 @@ export function measuredModel(model,alignment,review,supports,stage) {
     for (const s of model.sections) {
         const pieces=byPart.get(s.id);
         if (!pieces?.length) return;
-        if (pieces[0].e.reversed) pieces.reverse();
         const ids=[];
         let start=s.start, a=s.station;
-        for (const {e,i} of pieces) {
-            const curve=e.reversed ? e.curve.slice().reverse() : e.curve;
+        for (const {e,i} of travelOrder(s,pieces)) {
+            const span=oriented(s,e);
+            const {curve}=span;
             const last=ids.length===pieces.length-1;
             const b=last?s.endStation:a+length(curve);
             const end=last?s.end:nodes.length;
             if (!last) nodes.push({id:end,at:curve[3],degree:2});
             const id=sections.length;
             indices.set(i,id);
-            sections.push({...s,id,curve,start,end,station:round(a),endStation:round(b),
-                width:e.width,structure:e.structure,sourceSection:s.id});
+            sections.push({...s,...span,id,start,end,station:round(a),endStation:round(b),sourceSection:s.id});
             ids.push(id);
             start=end;
             a=b;
@@ -128,11 +151,13 @@ export function measuredModel(model,alignment,review,supports,stage) {
         const ordered=remap(r.sections);
         const first=sections[ordered[0]].curve, last=sections[ordered.at(-1)].curve;
         return {...r,...stats.get(r.id),sections:ordered,start:first[0],end:last[3],
+            ...r.mode==="road"?{laneRuns:laneRuns(ordered.map(id=>sections[id]))}:{},
             startBearing:round(tangent(first,0).bearing),endBearing:round(tangent(last,1).bearing)};
     });
     const junctions=model.junctions.slice();
     for (const {index,...profile} of review.junctions??[]) junctions[index]={...junctions[index],...profile};
     const measured={...model,stage,nodes,sections,routes,junctions,crossings:review.crossings,
+        laneChecks:review.laneChecks??model.laneChecks,
         issues:review.issues.map(i=>i.sections ? {...i,sections:remap(i.sections)} : i)};
     if (supports) {
         measured.supportStage=review.supports?.stage??stage;

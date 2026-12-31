@@ -221,7 +221,7 @@ namespace Noodle.Mod
                     }
                     if (step == 17)
                     {
-                        if (!d.FollowRamp || d.Path == null || tool.Pending == null || !tool.CanBuild)
+                        if (!d.FollowRamp || d.LaneAction != 1 || d.Path == null || tool.Pending == null || !tool.CanBuild)
                             throw new Exception(d.Message + " " + tool.BuildStatus);
                         var p = d.Path.At(d.Path.Length);
                         var offset = (d.Right ? 1 : -1) * (.5f * (d.First.Width + d.Second.Width) + .5f);
@@ -269,15 +269,20 @@ namespace Noodle.Mod
                 if (step == 18)
                 {
                     fork = tool.Pending;
-                    if (fork == null || !d.FollowRamp || d.EndPick == null || d.Rise <= 0)
+                    if (fork == null || !d.FollowRamp || d.EndPick == null || d.Rise <= 0 || d.LaneAction != 1)
                         throw new Exception("No rising Follow ramp. " + tool.BuildStatus);
                     Apply("Commit a curved Follow ramp");
                 }
                 if (step == 42)
                 {
-                    var a = GradeEdge(followBend.a, true);
+                    // The original two-lane axis is not the centre of the
+                    // widened approach. Inspect the actual placed road too.
+                    var a = GradeEdge(fork.Courses[0].m_Curve.a, true);
                     var through = GradeEdge(followBend.d, false);
                     var end = GradeEdge(fork.Courses[fork.Courses.Length - 1].m_Curve.d, false);
+                    if (HighwaySection.Read(em, a).Forward != 3 || HighwaySection.Read(em, through).Forward != 2 ||
+                        HighwaySection.Read(em, end).Forward != 1)
+                        throw new Exception("Expected three lanes to feed two through lanes and one exit lane");
                     if (end == through || !PathProbe.Check(World, a, through, out _) || !PathProbe.Check(World, a, end, out _))
                         throw new Exception("Through or ramp path missing after Follow");
                     tool.Command("reset");
@@ -293,6 +298,7 @@ namespace Noodle.Mod
                     tool.Command("defaults");
                     anarchy(true);
                     Pick(GradeEdge(retryBend.a, true), MathUtils.Position(retryBend, .5f));
+                    tool.Command("ramp-remove");
                 }
                 if (step == 15)
                 {
@@ -342,6 +348,7 @@ namespace Noodle.Mod
                         $"objects {Count<SubReplacement>()}, nodes {Count<ConnectedNode>()}, buildings {Count<ConnectedBuilding>()}");
                     anarchy(false);
                     Pick(node, em.GetComponentData<Node>(node).m_Position);
+                    tool.Command("ramp-remove");
                 }
                 if (step == 84)
                 {

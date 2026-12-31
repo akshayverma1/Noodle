@@ -111,7 +111,8 @@ namespace Noodle.Mod
         internal HighwayCatalog.Entry SourceType(HighwayLanes road) => road != null && EntityManager.HasComponent<PrefabRef>(road.Edge)
             ? Highways.Find(EntityManager.GetComponentData<PrefabRef>(road.Edge).m_Prefab) : null;
         internal HighwayCatalog.Entry Connector => Highways.Connector(Session, SourceType(Session.A), SourceType(Session.B));
-        internal int MergeLane => plan?.End?.ReceivingLane ?? 0;
+        internal int ExitLane => plan?.Start?.RampLane ?? 0;
+        internal int MergeLane => plan?.End?.RampLane ?? 0;
         internal int FirstLaneA => plan?.Start?.OpenGroup + 1 ?? 0;
         internal int FirstLaneB => plan?.End?.OpenGroup + 1 ?? 0;
         // The live step is shared. Leave it alone when resetting a tool
